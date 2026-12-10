@@ -152,3 +152,42 @@ test("the shared recap and news digest are built from the public list, never eve
   // The public list is the one in this public repository.
   assert.match(agent, /function publicMoversList\(\) \{\n  return \{ symbols: \[\.\.\.DEFAULT_MOVERS_WATCHLIST\], names: \{ \.\.\.DEFAULT_MOVER_COMPANY_NAMES \} \};/);
 });
+
+test("a job that crashes puts only the kind of failure in the status row every account can read", () => {
+  const JOBS = ["tools/price-agent.js", "tools/deal-agent.js", "tools/backup-database.mjs", "tools/reconcile-balances.mjs"];
+  const copies = JOBS.map((file) => {
+    const src = read(file);
+    const start = src.indexOf("function crashKind(err) {");
+    assert.ok(start >= 0, `${file} has no crashKind`);
+    return src.slice(start, src.indexOf("\n}\n", start) + 2);
+  });
+  for (const copy of copies) assert.equal(copy, copies[0], "the four copies of crashKind have drifted apart");
+  const { crashKind } = evaluate(copies[0], {}, ["crashKind"]);
+
+  // Made-up row, account id and folder: what a raw message would have leaked.
+  const row = "Failing row contains (ZQXW, 2026-12-01, 12.5, 7d1e5a3c-0b2f-4c6e-9a8d-1f2e3d4c5b6a)";
+  const cases = [
+    [new Error(`Supabase UPSERT daily_prices -> HTTP 400: {"code":"23514","details":"${row}"}`), "a request was refused (HTTP 400)"],
+    [new Error("Supabase GET watchlist_symbols?select=symbol&symbol=in.(ZQXW) -> HTTP 500"), "a request was refused (HTTP 500)"],
+    [new Error(`account_activity: HTTP 503 ${row}`), "a request was refused (HTTP 503)"],
+    [Object.assign(new Error("ENOSPC: no space left on device, open '/Users/someone/personal-finance-backups/x.json.gz'"), { code: "ENOSPC" }), "a file on the server could not be read or written"],
+    [Object.assign(new Error("This operation was aborted"), { name: "AbortError" }), "a network request failed or timed out"],
+    [new TypeError("fetch failed"), "a network request failed or timed out"],
+    [new TypeError("Cannot read properties of undefined (reading 'ZQXW')"), "an unexpected error"],
+    ["a thrown string naming ZQXW", "an unexpected error"],
+  ];
+  for (const [err, expected] of cases) {
+    const said = crashKind(err);
+    assert.equal(said, expected);
+    assert.doesNotMatch(said, /ZQXW|7d1e5a3c|someone|Failing row/);
+  }
+
+  // And the writers use it: no raw message reaches a status detail.
+  for (const file of JOBS) {
+    const src = read(file);
+    assert.doesNotMatch(src, /detail = `[^`]*\$\{crashError\.message\}/, `${file} writes a raw crash message`);
+    assert.doesNotMatch(src, /report\("failed", `[^`]*\$\{err\.message\}/, `${file} writes a raw failure message`);
+    assert.match(src, /crashKind\((crashError|err)\)\}\. The full error is in the server log\./, `${file} does not report through crashKind`);
+  }
+  assert.doesNotMatch(read("tools/sync-server.sh"), /report [a-z]+ "[^"]*\$CLONE_DIR/, "the sync job puts this machine's folder path in the status row");
+});

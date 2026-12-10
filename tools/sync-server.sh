@@ -257,7 +257,9 @@ sync_once() {
     # configurable, and a wrong value must fail rather than delete.
     if [ -e "$CLONE_DIR" ]; then
       say "$CLONE_DIR exists and is not a clone"
-      report degraded "Cannot sync: $CLONE_DIR exists and is not a clone of the repository. Still running $(short "$deployed")."
+      # The path names this machine's user, and the status row is readable by
+      # every account, so the folder is named only in this log line above.
+      report degraded "Cannot sync: the clone folder exists and is not a clone of the repository. Still running $(short "$deployed")."
       return 1
     fi
     say "cloning $REPO_URL"

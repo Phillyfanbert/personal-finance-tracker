@@ -124,6 +124,25 @@ async function databaseSize() {
   }
 }
 
+// agent_run_status is readable by every signed-in account, so a crash is put
+// there by KIND only, never as err.message. A refused write echoes the row it
+// refused ("Failing row contains (AAPL, ..., <account id>)"), a read names its
+// filters in the path, and a file error names a folder on this machine. The
+// whole error still goes to this job's own log. The same function is in all
+// four jobs that write that table; tests/security.test.mjs runs each copy.
+function crashKind(err) {
+  const msg = String(err?.message ?? err ?? "");
+  const http = /\bHTTP (\d{3})\b/.exec(msg);
+  if (http) return `a request was refused (HTTP ${http[1]})`;
+  if (err?.name === "AbortError" || /timed? ?out|fetch failed|ECONN[A-Z]+|ENOTFOUND|EAI_AGAIN/i.test(msg)) {
+    return "a network request failed or timed out";
+  }
+  if (typeof err?.code === "string" && /^E[A-Z]+$/.test(err.code)) {
+    return "a file on the server could not be read or written";
+  }
+  return "an unexpected error";
+}
+
 // Best effort: a failure to report must never fail the backup, or the other
 // way round.
 async function report(status, detail) {
@@ -241,6 +260,6 @@ async function main() {
 
 main().catch(async (err) => {
   say(`FAILED: ${err.message}`);
-  if (SUPABASE_URL && KEY) await report("failed", `No backup today: ${err.message}`.slice(0, 500));
+  if (SUPABASE_URL && KEY) await report("failed", `No backup today: ${crashKind(err)}. The full error is in the server log.`);
   process.exit(1);
 });

@@ -2315,7 +2315,7 @@
         <div class="card empty-state" id="emptyMovers">No market-wide movers found yet. This card needs a background job to run at least once, check back later.</div>
           <div class="card hidden" id="marketMoversCard">
           <div class="card-head">
-            <h2>Biggest movers today</h2>
+            <h2>Biggest movers</h2>
             <span class="info-icon" tabindex="0" role="button" data-info="marketMoversExplainer" title="The largest single-day moves anywhere in the US market, not just among the stocks you track. These are usually small companies, and big swings in them are common and often reverse.">i</span>
           </div>
           <p class="muted" style="font-size:12px;margin:4px 0 2px" id="marketMoversDate"></p>
@@ -3621,7 +3621,7 @@
             <rect x="10" y="84" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="108" fill="var(--text)" font-size="14">Companies you track</text>
             <rect x="10" y="128" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="152" fill="var(--text)" font-size="14">Biggest movers today</text>
+            <text x="40" y="152" fill="var(--text)" font-size="14">Biggest movers</text>
             <rect x="10" y="172" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="196" fill="var(--text)" font-size="14">Price history (opens from any ticker)</text>
             <text x="28" y="244" fill="var(--accent)" font-size="13" font-weight="600">My portfolio tab</text>
@@ -3672,11 +3672,12 @@
           </div>
         </div>
 
-        <div class="help-topic" id="helpTopic-biggest-movers-today">
-          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-biggest-movers-today-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Biggest movers today</button></h3>
-          <div class="help-topic-body hidden" id="helpTopic-biggest-movers-today-body">
-          <p>The largest single-day moves anywhere in the US market, not just among the companies you track.</p>
+        <div class="help-topic" id="helpTopic-biggest-movers">
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-biggest-movers-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Biggest movers</button></h3>
+          <div class="help-topic-body hidden" id="helpTopic-biggest-movers-body">
+          <p>The largest single-day moves anywhere in the US market, not just among the companies you track. The line under the title says which day.</p>
           <p>These are usually very small companies, where a big percentage move is far more common and often reverses. A headline is what was being reported, not why a price moved.</p>
+          <p>Stocks under $5, barely traded ones and warrants are left out. On a day when every big move was one of those, the card keeps showing the most recent day that had any.</p>
           </div>
         </div>
 

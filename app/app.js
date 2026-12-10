@@ -1429,6 +1429,9 @@ async function loadDailyRecaps() {
   dailyRecaps = data || [];
   await loadRecapHeadlines(latestRecap(dailyRecaps)?.tradeDate);
   renderDailyRecap();
+  // The movers card's date line compares against the newest recap, and the two
+  // load in parallel, so whichever lands second has to redraw it.
+  renderMarketMovers();
 }
 
 // The headline the server chose for each of THIS person's stocks on the
@@ -8610,7 +8613,16 @@ function renderMarketMovers() {
   card.classList.remove("hidden");
   $("emptyMovers").classList.add("hidden");
 
-  $("marketMoversDate").textContent = recapDateLabel(marketMovers[0].trade_date);
+  // The heading names no day, because this line does. The movers job runs
+  // after the close and keeps only stocks over $5 that are not warrants, so on
+  // some days it keeps nothing and the newest list is from an earlier session.
+  // That used to sit under "Biggest movers today" with "Monday, Dec 7" beneath
+  // it on a Wednesday. The recap is written by the same evening job, so a newer
+  // recap means a newer trading day exists that has no list of its own.
+  const moversDate = marketMovers[0].trade_date;
+  const newestDay = dailyRecaps.reduce((max, r) => (r.trade_date > max ? r.trade_date : max), "");
+  $("marketMoversDate").textContent = recapDateLabel(moversDate) +
+    (newestDay && moversDate && newestDay > moversDate ? ", the most recent day with any to show" : "");
 
   // Same "AI-written" labelling every other generated sentence in this app
   // carries - the reader should never have to guess which lines are measured
@@ -8682,8 +8694,17 @@ const fmtCompact = (n) => {
 // bubble phase would already have fired (opening the edit form) before a
 // document-level listener ever saw the event. Capturing lets the ticker
 // inside that row claim the click and stop it there.
-const noHistoryMessage = (sym) =>
-  `No price history recorded for ${sym} yet. Add it with "Edit list" on the Companies you track card to start building one.`;
+// "Add it with Edit list" is only the fix for a symbol nobody here follows (a
+// market-wide mover, usually). One already on the list, owned, or one of the
+// four index funds is being collected already, and the advice used to send
+// people to add something they had just added.
+const noHistoryMessage = (sym) => {
+  const start = `No price history recorded for ${sym} yet.`;
+  if (!chartableSymbols().has(sym)) {
+    return `${start} Add it with "Edit list" on the Companies you track card to start building one.`;
+  }
+  return `${start} Prices are saved every 15 minutes while the market is open, so it should start ${marketStatus().open ? "soon" : "when the market next opens"}.`;
+};
 function openPriceHistory(symbol) {
   const sym = (symbol || "").trim().toUpperCase();
   if (!sym) return;

@@ -439,3 +439,31 @@ export function renderTrendBar(canvas, months, totals, secondDataset = null, axe
     };
   });
 }
+/**
+ * One bar per day, labelled by the caller ("Jun 3"). The trip report's
+ * day-by-day chart. Unlike renderBreakdownBar the amount is not baked into
+ * each label: a long trip has dozens of days, and the hover readout and the
+ * hidden table carry every figure. Past two weeks the date labels lie flat
+ * and some are skipped, the same trade the line charts make, so the bars keep
+ * their height on a phone.
+ */
+export function renderDailyBar(canvas, labels, values, axes = { x: "Day", y: "Spent" }) {
+  const total = values.reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
+  describeChart(canvas,
+    labels.length
+      ? `${moneyAxisTitle(axes)} each day, ${labels.length} ${labels.length === 1 ? "day" : "days"} from ${labels[0]} to ${labels[labels.length - 1]}, ${money(total)} in all. Highest ${money(Math.max(...values))}.`
+      : "No data yet",
+    labels.map((l, i) => [l, money(values[i])]), [axes.x, moneyAxisTitle(axes)]);
+  mount(canvas, () => {
+    const t = themeColors();
+    return {
+      type: "bar",
+      data: { labels, datasets: [{ data: values, backgroundColor: t.series[0], borderRadius: 4 }] },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: moneyTooltip() },
+        scales: axisScales(t, axes, { flatDates: labels.length > 14 }),
+      },
+    };
+  });
+}

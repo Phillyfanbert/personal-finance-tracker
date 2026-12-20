@@ -223,6 +223,40 @@ export function reportsSections({ monthLabel = "", totals = [], byCategory = [],
   ]);
 }
 
+/**
+ * One trip's report, from the SAME tripReport() result the sheet on screen is
+ * drawn from, so the file and the sheet cannot disagree. Every expense is
+ * listed with the local amount where one was entered; nothing is converted.
+ */
+export function tripSections({ trip, report, rows = [], dateRange = "" }, accountName = () => "") {
+  const summary = [
+    ["Trip", trip.name],
+    ["Dates", dateRange],
+    ["Days", report.plannedDays ?? report.daysSoFar],
+    ["Spent in all", money(report.total)],
+    ["Spent while there", money(report.whileThere)],
+    ["Booked ahead, before the first day", money(report.before)],
+    ["After the last day", money(report.after)],
+    ["Money back included above", money(report.moneyBack)],
+    ["Per day while there", report.perDay == null ? "" : money(report.perDay)],
+  ];
+  if (report.budget != null) {
+    summary.push(["Budget", money(report.budget)], ["Left of the budget", money(report.budgetLeft)]);
+  }
+  const sorted = [...rows].sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)));
+  return [
+    { title: `Trip, ${trip.name}`, header: ["Measure", "Value"], rows: summary },
+    { title: "Day by day, while there", header: ["Date", "Spent"], rows: report.byDay.map((d) => [d.date, money(d.total)]) },
+    { title: "By category", header: ["Category", "Amount"], rows: report.byCategory.map((d) => [d.label, money(d.value)]) },
+    { title: "By account", header: ["Account", "Amount"], rows: report.byAccount.map((d) => [accountName(d.accountId) || "No account", money(d.value)]) },
+    { title: "Paid in other currencies", header: ["Currency", "Amount as paid", "Expenses", "Charged in dollars"],
+      rows: report.currencies.map((c) => [c.code, money(c.amount), c.count, money(c.dollars)]) },
+    { title: "Every expense", header: ["Date", "Description", "Category", "Account", "Amount", "Paid in local money", "Currency"],
+      rows: sorted.map((r) => [r.occurred_at, r.description || r.merchant || "", r.category || "", accountName(r.account_id) || "",
+        money(r.amount), r.original_amount == null ? "" : money(r.original_amount), r.original_currency || ""]) },
+  ];
+}
+
 // One definition of each page's data, rendered three ways. CSV and JSON are
 // built here; XLSX needs a library and is built in app.js, which loads that
 // library on demand - see exportPage(). Keeping the SECTIONS as the single

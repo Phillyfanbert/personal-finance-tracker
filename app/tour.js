@@ -63,7 +63,7 @@ export const TOUR_STEPS = {
       target: "quickAddCard",
       subtab: "logSubSpending",
       title: "Writing down something you bought",
-      body: "Type it however you would say it out loud, like \"14 lunch chipotle debit\". The app pulls out the amount, where you spent it, and which card or account you used, then shows you what it worked out before saving. Nothing is saved until you press Save, so it is safe to experiment. If you have a file of transactions from your bank, Import CSV brings those in instead. Money received is the other direction: money that came IN once, like a side job or a gift.",
+      body: "Type it however you would say it out loud, like \"14 lunch chipotle debit\". The app pulls out the amount, where you spent it, and which card or account you used, then shows you what it worked out before saving. Nothing is saved until you press Save, so it is safe to experiment. If you are travelling, pick the trip in the Trip box to keep that spending together. If you have a file of transactions from your bank, Import CSV brings those in instead. Money received is the other direction: money that came IN once, like a side job or a gift.",
       placement: "bottom",
     },
     {
@@ -163,6 +163,12 @@ export const TOUR_STEPS = {
       title: "Seeing where your money went",
       body: "This page takes everything you have written down and turns it into charts and totals, so patterns are easier to spot than in a long list. You do not need to set anything up. It fills in as you use the app.",
       placement: "center",
+    },
+    {
+      target: "tripsCard",
+      title: "What a trip cost",
+      body: "Going away somewhere? Make a trip here with its name and dates, then pick it when you write down what you spend. Its report shows what the whole trip cost, how much a day, and where the money went. It is only a label, so your monthly totals still count the spending as usual.",
+      placement: "bottom",
     },
     {
       target: "monthSel",

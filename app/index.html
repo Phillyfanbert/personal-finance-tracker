@@ -358,6 +358,24 @@
     .budget-split-bar { display: flex; height: 8px; overflow: hidden;
       background: var(--panel-2); border-radius: 6px;
       box-shadow: inset 0 0 0 1px var(--border-strong); }
+    /* The trip report sheet sits outside <main>, so the main h3 reset does
+       not reach its subheadings; this gives them the same weight and a little
+       room, one step under the sheet's title. */
+    .bulk-pair { display: flex; gap: var(--sp-2); align-items: center; flex: 1 1 220px; min-width: 0; }
+    .bulk-pair select { flex: 1; min-width: 0; min-height: var(--target-min); font-size: var(--fs-sm); padding: 6px 8px; }
+    .bulk-pair button { width: auto; flex: 0 0 auto; }
+    .trip-h { font-size: var(--fs-sm); font-weight: 700; margin: var(--sp-4) 0 var(--sp-1); }
+    /* A trip in the Trips card is one button: the whole row opens its report.
+       Laid out like an expense row (.exp) so the card reads like the lists
+       around it, with the button chrome taken off. */
+    .trip-row { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3);
+      width: 100%; min-height: var(--target-min); margin: 0; padding: 12px 0; text-align: left;
+      background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+      color: inherit; font: inherit; cursor: pointer; }
+    .trip-row:last-child { border-bottom: none; }
+    .trip-row .meta { font-size: 13px; color: var(--muted); }
+    .trip-row .amt { font-weight: 700; white-space: nowrap; }
+    .trip-row:hover .trip-name, .trip-row:focus-visible .trip-name { text-decoration: underline; }
     .budget-row { position: relative; margin-bottom: 8px; }
     /* Only the rows that CARRY a remove button need the wider pitch - the
        margin exists to hold adjacent 44px hit boxes 8px apart, and the
@@ -1112,6 +1130,13 @@
         <div id="budgetWarningList" style="margin-top:6px;font-size:13px"></div>
       </div>
 
+      <!-- Shown only while a trip is under way (today within its dates, or
+           an open-ended trip that has started): where it stands, in one
+           line, with a way into its report. Pinned above the sub-tabs for
+           the same reason the budget warning is: it is wanted while logging
+           spending, not only when someone goes looking. renderTripNow(). -->
+      <div id="tripNowCard" class="card hidden" aria-live="polite"></div>
+
       <!-- Things that are set up but cannot run yet: a bill with no account
            to pay from, pay with nowhere to go, balances nobody has compared
            with the bank in a month. Hidden whenever there is nothing to say,
@@ -1159,6 +1184,18 @@
           <div class="row">
             <div><label for="fCategory">Category</label><select id="fCategory"></select></div>
             <div><label for="fDate">Date</label><input id="fDate" type="date" /></div>
+          </div>
+          <!-- Optional, and None unless the expense's date falls inside
+               exactly one trip, when it starts on that trip and says why
+               (fTripHint). The currency pair only appears once a trip is
+               picked: it is a record of what was paid abroad, and the dollar
+               amount above is still the one every total uses. -->
+          <label for="fTrip">Trip (optional)</label>
+          <select id="fTrip"></select>
+          <p class="muted hidden" id="fTripHint" style="font-size:var(--fs-xs);margin:4px 0 0"></p>
+          <div class="row hidden" id="fOrigRow">
+            <div><label for="fOrigAmount">Paid in local money (optional)</label><input id="fOrigAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
+            <div><label for="fOrigCurrency">Currency code</label><input id="fOrigCurrency" maxlength="3" list="currencyList" placeholder="EUR" autocomplete="off" autocapitalize="characters" spellcheck="false" /></div>
           </div>
           <div style="height:12px"></div>
           <div class="row">
@@ -1234,8 +1271,16 @@
              Clear, a successful Apply, or a fresh loadExpenses(). -->
         <div class="row hidden" id="bulkActionBar" style="align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;padding:8px;background:var(--panel-2);border-radius:8px">
           <span class="muted" style="font-size:12px;white-space:nowrap" id="bulkSelectedCount"></span>
-          <select id="bulkCategorySelect" aria-label="Category to apply to the selected transactions" style="flex:1;min-height:var(--target-min);font-size:var(--fs-sm);padding:6px 8px"></select>
-          <button id="bulkApplyBtn" class="btn-sm">Apply</button>
+          <!-- Each picker travels with its button, so the bar wraps as pairs
+               instead of squeezing two pickers down to their arrows. -->
+          <div class="bulk-pair">
+            <select id="bulkCategorySelect" aria-label="Category to apply to the selected transactions"></select>
+            <button id="bulkApplyBtn" class="btn-sm">Apply</button>
+          </div>
+          <div class="bulk-pair hidden" id="bulkTripPair">
+            <select id="bulkTripSelect" aria-label="Trip to put the selected expenses on"></select>
+            <button id="bulkTripApplyBtn" class="btn-sm">Set trip</button>
+          </div>
           <button class="secondary btn-sm" id="bulkDeleteBtn" style="color:var(--err)">Delete</button>
           <button class="secondary btn-sm" id="bulkClearBtn">Clear selection</button>
         </div>
@@ -1837,6 +1882,23 @@
            as more toolbar chrome. It is not chrome: it decides what every
            figure on this page shows, so it belongs directly above the totals
            it governs. -->
+      <!-- ABOVE the Month / Year switch on purpose: a trip has its own dates,
+           so nothing here follows that switch, and the switch governs
+           everything below it. Each trip opens its own report (tripModal).
+           With no trips yet it is one line and a button. -->
+      <div class="card" id="tripsCard">
+        <div class="topbar" style="margin-bottom:0">
+          <div class="card-head">
+            <h2>Trips</h2>
+            <span class="info-icon" tabindex="0" role="button" data-info="tripsExplainer" title="Tag spending to a trip, like New York 2026, and see what the whole trip cost: per day, by category, day by day and what was booked ahead. Tagging only adds a label. Your monthly totals and budgets still count the spending as usual.">i</span>
+          </div>
+          <button class="secondary btn-sm" id="newTripBtn">New trip</button>
+        </div>
+        <p class="muted explainer hidden" id="tripsExplainer">Tag spending to a trip, like New York 2026, and see what the whole trip cost: per day, by category, day by day and what was booked ahead. Tagging only adds a label. Your monthly totals and budgets still count the spending as usual.</p>
+        <p class="muted" id="tripsEmpty" style="font-size:13px;margin:8px 0 0">No trips yet. Make one here, or pick New trip in the Trip box when you add an expense.</p>
+        <div id="tripList" style="margin-top:4px"></div>
+      </div>
+
       <div class="period-bar">
         <div class="row" id="reportScopeTabs" style="width:auto;gap:var(--sp-2)" role="group" aria-label="Show a month or a whole year">
           <button class="subtab-pill" data-scope="month">Month</button>
@@ -2559,6 +2621,52 @@
        confirmation are the same decision, so asking twice would be noise.
        Saving still requires a deliberate click, which is the rule for any
        path that puts data outside the app. -->
+  <!-- ============ TRIP REPORT ============ -->
+  <!-- Before exportModal and editModal in the DOM on purpose: modals share one
+       z-index, so a later one paints on top, and both of those are opened
+       from inside this sheet. renderTripReport() fills it. -->
+  <div id="tripModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="tripModalTitle">
+    <div class="sheet">
+      <div class="topbar"><strong id="tripModalTitle">Trip</strong><button class="secondary btn-sm" id="tripClose">Close</button></div>
+      <p class="muted" id="tripDates" style="margin:0 0 8px"></p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <button class="secondary btn-sm" id="tripEditBtn">Edit trip</button>
+        <button class="secondary btn-sm" id="tripExportBtn">Export</button>
+        <button class="secondary btn-sm" id="tripDeleteBtn" style="color:var(--err)">Delete</button>
+      </div>
+      <div id="tripLoadError"></div>
+      <div id="tripReportBody">
+        <div class="totals">
+          <div class="card"><div class="muted" style="font-size:12px">Spent in all</div><div class="big" id="tripTotal">$0</div><div class="muted" id="tripTotalNote" style="font-size:11px;margin-top:2px"></div></div>
+          <div class="card"><div class="muted" style="font-size:12px" id="tripPerDayLabel">Per day while there</div><div class="big" id="tripPerDay">-</div><div class="muted" id="tripPerDayNote" style="font-size:11px;margin-top:2px"></div></div>
+          <div class="card"><div class="muted" style="font-size:12px">Days</div><div class="big" id="tripDays">-</div><div class="muted" id="tripDaysNote" style="font-size:11px;margin-top:2px"></div></div>
+        </div>
+        <p class="muted" id="tripOutside" style="font-size:13px;margin:4px 0 0"></p>
+        <div id="tripBudget" class="hidden" style="margin-top:12px"></div>
+        <div id="tripUntagged" class="hidden" style="margin-top:12px"></div>
+        <div id="tripEmpty" class="hidden"><p class="muted" style="font-size:13px;margin:12px 0 0">Nothing is tagged to this trip yet. Pick it in the Trip box when you add an expense, or tick expenses in Recent History and use Set trip.</p></div>
+        <div id="tripDetail">
+          <h3 class="trip-h">Day by day</h3>
+          <div class="chartbox short"><canvas id="tripDayChart"></canvas></div>
+          <p class="muted" id="tripDayNote" style="font-size:12px;margin:6px 0 0"></p>
+          <h3 class="trip-h">By category</h3>
+          <div id="tripCategories" style="margin-top:8px"></div>
+          <h3 class="trip-h">Which account paid</h3>
+          <div id="tripAccounts" style="margin-top:8px"></div>
+          <div id="tripCurrencySection" class="hidden">
+            <h3 class="trip-h">Paid in other currencies</h3>
+            <p class="muted" style="font-size:12px;margin:2px 0 6px">As you entered them. The dollar figures are what was charged, and the totals above use those.</p>
+            <div id="tripCurrencies"></div>
+          </div>
+          <h3 class="trip-h">Biggest expenses</h3>
+          <div id="tripBiggest"></div>
+          <h3 class="trip-h">Every expense</h3>
+          <div id="tripExpList"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="exportModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
     <div class="sheet">
       <div class="topbar" style="margin-bottom:6px">
@@ -2625,6 +2733,12 @@
       </div>
       <label for="eDate">Date</label>
       <input id="eDate" type="date" />
+      <label for="eTrip">Trip (optional)</label>
+      <select id="eTrip"></select>
+      <div class="row hidden" id="eOrigRow">
+        <div><label for="eOrigAmount">Paid in local money (optional)</label><input id="eOrigAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
+        <div><label for="eOrigCurrency">Currency code</label><input id="eOrigCurrency" maxlength="3" list="currencyList" placeholder="EUR" autocomplete="off" autocapitalize="characters" spellcheck="false" /></div>
+      </div>
       <!-- The user's own explanation, and the only thing anywhere in this app
            that is not derived: it can spot that a month was unusual, it
            cannot know the $2,400 was a car repair, and guessing would be
@@ -2676,6 +2790,41 @@
        are computed over. Holdings are added to it automatically
        (syncHoldingsIntoWatchlist, app.js) - you never re-add a ticker you
        already own. -->
+  <!-- ============ NEW / EDIT TRIP ============ -->
+  <!-- After editModal in the DOM, which opens it from the Trip box's
+       "New trip..." entry, so this paints above it. -->
+  <div id="tripFormModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="tripFormTitle">
+    <div class="sheet">
+      <div class="topbar"><strong id="tripFormTitle">New trip</strong><button class="secondary btn-sm" id="tripFormClose">Cancel</button></div>
+      <label for="tripName">Name (required)</label>
+      <input id="tripName" maxlength="100" placeholder="New York 2026" autocomplete="off" />
+      <div class="row">
+        <div><label for="tripStart">First day (required)</label><input id="tripStart" type="date" /></div>
+        <div><label for="tripEnd">Last day</label><input id="tripEnd" type="date" /></div>
+      </div>
+      <p class="muted text-xs" style="margin:4px 0 0">Leave the last day blank while you are still away. Spending dated before the first day counts as booked ahead.</p>
+      <label for="tripBudgetInput">Budget for the whole trip (optional)</label>
+      <input id="tripBudgetInput" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Leave blank to just keep track" />
+      <div style="height:12px"></div>
+      <button id="tripSaveBtn">Save trip</button>
+    </div>
+  </div>
+
+  <!-- Deleting a trip asks each time whether its expenses go too: the trip is
+       only a label, but someone clearing out a trip that never happened may
+       want the spending gone as well. Both choices can be undone. -->
+  <div id="tripDeleteModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="tripDeleteTitle">
+    <div class="sheet">
+      <div class="topbar"><strong id="tripDeleteTitle">Delete this trip?</strong><button class="secondary btn-sm" id="tripDeleteClose">Cancel</button></div>
+      <p id="tripDeleteText" style="margin:0 0 12px"></p>
+      <button class="secondary" id="tripDeleteKeepBtn">Delete the trip, keep its expenses</button>
+      <div style="height:8px"></div>
+      <button class="secondary" id="tripDeleteAllBtn" style="color:var(--err)"></button>
+    </div>
+  </div>
+
+  <datalist id="currencyList"></datalist>
+
   <div id="watchlistModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="watchlistTitle">
     <div class="sheet">
       <div class="topbar"><strong id="watchlistTitle">Tracked companies</strong><button class="secondary btn-sm" id="watchlistClose">&#10005;</button></div>
@@ -3254,35 +3403,37 @@
 
       <div id="helpContentLog" class="hidden">
         <div class="help-diagram">
-          <svg id="helpDiagramLog" role="group" aria-label="The Log page, card by card, in the order they appear" viewBox="0 0 680 700" xmlns="http://www.w3.org/2000/svg">
+          <svg id="helpDiagramLog" role="group" aria-label="The Log page, card by card, in the order they appear" viewBox="0 0 680 744" xmlns="http://www.w3.org/2000/svg">
             <text x="28" y="24" fill="var(--muted)" font-size="12.5">This month / Entries / Income per year, always shown</text>
             <rect x="10" y="38" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="62" fill="var(--text)" font-size="14">Finish setting up (only when something needs it)</text>
-            <text x="28" y="104" fill="var(--accent)" font-size="13" font-weight="600">Spending tab</text>
-            <rect x="10" y="124" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="148" fill="var(--text)" font-size="14">Quick Add</text>
+            <rect x="10" y="82" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="106" fill="var(--text)" font-size="14">On a trip (only while one is under way)</text>
+            <text x="28" y="148" fill="var(--accent)" font-size="13" font-weight="600">Spending tab</text>
             <rect x="10" y="168" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="192" fill="var(--text)" font-size="14">Recent History</text>
-            <text x="28" y="236" fill="var(--accent)" font-size="13" font-weight="600">Bills tab</text>
-            <rect x="10" y="256" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="280" fill="var(--text)" font-size="14">Recurring expenses found (only when any are detected)</text>
+            <text x="40" y="192" fill="var(--text)" font-size="14">Quick Add</text>
+            <rect x="10" y="212" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="236" fill="var(--text)" font-size="14">Recent History</text>
+            <text x="28" y="280" fill="var(--accent)" font-size="13" font-weight="600">Bills tab</text>
             <rect x="10" y="300" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="324" fill="var(--text)" font-size="14">Savings found</text>
+            <text x="40" y="324" fill="var(--text)" font-size="14">Recurring expenses found (only when any are detected)</text>
             <rect x="10" y="344" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="368" fill="var(--text)" font-size="14">Upcoming renewals (30 days)</text>
+            <text x="40" y="368" fill="var(--text)" font-size="14">Savings found</text>
             <rect x="10" y="388" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="412" fill="var(--text)" font-size="14">All subscriptions</text>
-            <text x="28" y="456" fill="var(--accent)" font-size="13" font-weight="600">Money tab</text>
-            <rect x="10" y="476" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="500" fill="var(--text)" font-size="14">Net worth</text>
+            <text x="40" y="412" fill="var(--text)" font-size="14">Upcoming renewals (30 days)</text>
+            <rect x="10" y="432" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="456" fill="var(--text)" font-size="14">All subscriptions</text>
+            <text x="28" y="500" fill="var(--accent)" font-size="13" font-weight="600">Money tab</text>
             <rect x="10" y="520" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="544" fill="var(--text)" font-size="14">Accounts</text>
+            <text x="40" y="544" fill="var(--text)" font-size="14">Net worth</text>
             <rect x="10" y="564" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="588" fill="var(--text)" font-size="14">Things you have</text>
+            <text x="40" y="588" fill="var(--text)" font-size="14">Accounts</text>
             <rect x="10" y="608" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="632" fill="var(--text)" font-size="14">Things you owe</text>
+            <text x="40" y="632" fill="var(--text)" font-size="14">Things you have</text>
             <rect x="10" y="652" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="676" fill="var(--text)" font-size="14">Income sources</text>
+            <text x="40" y="676" fill="var(--text)" font-size="14">Things you owe</text>
+            <rect x="10" y="696" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="720" fill="var(--text)" font-size="14">Income sources</text>
           </svg>
         </div>
         <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">Three tabs, with the totals always on top and anything left to finish just under them. Spending is what you write down, Bills is what charges you on a schedule, Money is what you have and owe. Tap any row above to jump to it.</p>
@@ -3297,11 +3448,20 @@
           </div>
         </div>
 
+        <div class="help-topic" id="helpTopic-on-a-trip">
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-on-a-trip-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>On a trip</button></h3>
+          <div class="help-topic-body hidden" id="helpTopic-on-a-trip-body">
+          <p>Shown only while a trip is under way: which day it is, what it has cost so far, and what is left of its budget if it has one. See trip opens its report.</p>
+          <p>A trip with no last day stays under way until you give it one.</p>
+          </div>
+        </div>
+
         <div class="help-topic" id="helpTopic-expenses-quick-add">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-expenses-quick-add-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Quick Add</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-expenses-quick-add-body">
           <p>Type an expense the way you would say it, like "$14 lunch chipotle debit". The app fills in the rest for you to check.</p>
           <p>Amount, Account, Category and Date are needed before it will save. Anything still missing turns red.</p>
+          <p><strong>Trip</strong> is optional. It fills itself in when the date falls during one of your trips, and you can always set it back to No trip. Once a trip is picked you can also note what you paid in local money, like 45 EUR. That is only a note: the dollar amount is what counts.</p>
           <p><strong>Import CSV</strong> brings in a file from your bank. Imported rows are history that already happened, so they never change a balance.</p>
           
           </div>
@@ -3312,6 +3472,7 @@
           <div class="help-topic-body hidden" id="helpTopic-recent-history-body">
           <p>Everything that moved money, in one list: purchases, payments, transfers, income and balance corrections.</p>
           <p>Tap a purchase to edit it, or to record money you got back on it. Tap the undo arrow on any row to reverse it.</p>
+          <p>Tick several to change their category or put them on a trip together.</p>
           
           </div>
         </div>
@@ -3502,26 +3663,37 @@
       </div>
       <div id="helpContentReports" class="hidden">
         <div class="help-diagram">
-          <svg id="helpDiagramReports" role="group" aria-label="The Reports page, card by card, in the order they appear" viewBox="0 0 680 356" xmlns="http://www.w3.org/2000/svg">
+          <svg id="helpDiagramReports" role="group" aria-label="The Reports page, card by card, in the order they appear" viewBox="0 0 680 400" xmlns="http://www.w3.org/2000/svg">
             <rect x="10" y="10" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="34" fill="var(--text)" font-size="14">Ask about your spending</text>
+            <text x="40" y="34" fill="var(--text)" font-size="14">Trips</text>
             <rect x="10" y="54" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="78" fill="var(--text)" font-size="14">Monthly report</text>
+            <text x="40" y="78" fill="var(--text)" font-size="14">Ask about your spending</text>
             <rect x="10" y="98" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="122" fill="var(--text)" font-size="14">Expense log</text>
+            <text x="40" y="122" fill="var(--text)" font-size="14">Monthly report</text>
             <rect x="10" y="142" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="166" fill="var(--text)" font-size="14">Where your money went</text>
+            <text x="40" y="166" fill="var(--text)" font-size="14">Expense log</text>
             <rect x="10" y="186" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="210" fill="var(--text)" font-size="14">How the month went against your budget</text>
+            <text x="40" y="210" fill="var(--text)" font-size="14">Where your money went</text>
             <rect x="10" y="230" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="254" fill="var(--text)" font-size="14">Money in and out</text>
+            <text x="40" y="254" fill="var(--text)" font-size="14">How the month went against your budget</text>
             <rect x="10" y="274" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="298" fill="var(--text)" font-size="14">Account balance history</text>
+            <text x="40" y="298" fill="var(--text)" font-size="14">Money in and out</text>
             <rect x="10" y="318" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="342" fill="var(--text)" font-size="14">Net worth trend</text>
+            <text x="40" y="342" fill="var(--text)" font-size="14">Account balance history</text>
+            <rect x="10" y="362" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="386" fill="var(--text)" font-size="14">Net worth trend</text>
           </svg>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">The Month / Year buttons at the top right set what most of this page shows. The third total and the last three cards always cover your whole history instead.</p>
+        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">Trips, at the top, go by each trip's own dates. The Month / Year buttons under it set what most of the rest shows. The third total and the last three cards always cover your whole history instead.</p>
+
+        <div class="help-topic" id="helpTopic-trips">
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-trips-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Trips</button></h3>
+          <div class="help-topic-body hidden" id="helpTopic-trips-body">
+          <p>Make a trip with a name and its dates, then pick it in the Trip box when you add an expense. While you are away, the box fills itself in for anything dated during the trip. To move older expenses onto a trip, tick them in Recent History and use Set trip.</p>
+          <p>Tap a trip for its report: what it cost in all and per day, by category, day by day, which account paid, and anything you noted in another currency.</p>
+          <p>Spending dated before the first day, like flights booked ahead, counts in the total but not in the per-day figure. A trip is only a label: your monthly totals and budgets still count the spending as usual.</p>
+          </div>
+        </div>
 
         <div class="help-topic" id="helpTopic-month-selector-and-totals">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-month-selector-and-totals-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Month or year, and the totals</button></h3>

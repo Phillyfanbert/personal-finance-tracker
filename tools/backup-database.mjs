@@ -67,7 +67,7 @@ const SKIP = new Set(["asset_price_findings", "market_index_findings", "market_n
 const NAME = /^finance-backup-(\d{4}-\d{2}-\d{2})\.json\.gz$/;
 
 // Used only if the server will not describe its own tables. Every table as of
-// 88_record_history_service_role_grants.sql, with its primary key, so a page
+// 96_trips.sql, with its primary key, so a page
 // boundary can never repeat or skip a row. A table added later and missing
 // here is caught by the description, which is the normal path.
 const KNOWN_TABLES = {
@@ -78,7 +78,7 @@ const KNOWN_TABLES = {
   market_mover_summaries: ["trade_date"], market_movers: ["trade_date", "category", "symbol"],
   net_worth_snapshots: ["id"], portfolio_recaps: ["id"], portfolio_snapshots: ["id"], profiles: ["id"],
   record_history: ["id"], service_domains: ["service"], sinking_funds: ["id"], spending_insights: ["id"],
-  subscription_catalog: ["id"], subscriptions: ["id"], symbol_fundamentals: ["symbol", "owner"], watchlist_symbols: ["id"],
+  subscription_catalog: ["id"], subscriptions: ["id"], symbol_fundamentals: ["symbol", "owner"], trips: ["id"], watchlist_symbols: ["id"],
 };
 
 const say = (msg) => console.log(`${new Date().toISOString()} backup: ${msg}`);

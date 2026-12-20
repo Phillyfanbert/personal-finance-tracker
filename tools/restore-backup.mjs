@@ -78,7 +78,7 @@ const NOT_RESTORABLE = {
 const KNOWN_FKS = {
   accounts: { linked_asset_id: "assets", linked_liability_id: "liabilities" },
   assets: { parent_asset_id: "assets" },
-  expenses: { account_id: "accounts", refund_of: "expenses" },
+  expenses: { account_id: "accounts", refund_of: "expenses", trip_id: "trips" },
   subscriptions: { account_id: "accounts", pays_liability_id: "liabilities" },
   income: { account_id: "accounts" },
   account_activity: { account_id: "accounts", related_account_id: "accounts", liability_id: "liabilities", asset_id: "assets" },

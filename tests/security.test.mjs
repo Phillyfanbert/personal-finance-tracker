@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readdirSync } from "node:fs";
 import { APP, read, slice, evaluate } from "./source.mjs";
 import { csvEscape } from "../app/export.js";
 import { normalizeRow } from "../app/csvImport.js";
@@ -80,11 +81,17 @@ test("a spreadsheet export never runs text as a formula, and the app still reads
 });
 
 test("every link between tables is held to one owner, the same list the restore orders by", () => {
-  const sql = read("supabase/92_invite_only_and_same_owner.sql");
+  // Every migration in order, so a later one that replaces a table's trigger
+  // (96 added trip_id to expenses) is the definition that counts.
+  const files = readdirSync(new URL("../supabase/", import.meta.url))
+    .filter((f) => /^\d+_.*\.sql$/.test(f)).sort((a, b) => parseInt(a) - parseInt(b));
   const owned = {};
-  for (const m of sql.matchAll(/on public\.(\w+)\s*\n\s*for each row execute function public\.check_same_owner\(([^)]*)\)/g)) {
-    owned[m[1]] = Object.fromEntries([...m[2].matchAll(/'(\w+):(\w+)'/g)].map((x) => [x[1], x[2]]));
+  for (const f of files) {
+    for (const m of read(`supabase/${f}`).matchAll(/on public\.(\w+)\s*\n\s*for each row execute function public\.check_same_owner\(([^)]*)\)/g)) {
+      owned[m[1]] = Object.fromEntries([...m[2].matchAll(/'(\w+):(\w+)'/g)].map((x) => [x[1], x[2]]));
+    }
   }
+  assert.equal(owned.expenses?.trip_id, "trips", "an expense could point at another account's trip");
   const restore = read("tools/restore-backup.mjs");
   const known = eval(`(${restore.slice(restore.indexOf("const KNOWN_FKS = ") + 18, restore.indexOf("};", restore.indexOf("const KNOWN_FKS = ")) + 1)})`);
   assert.deepEqual(owned, known);

@@ -70,13 +70,14 @@ test("an imported line longer than the database keeps is trimmed, not refused", 
 
 test("every text input that saves to the database carries the database's limit or less", () => {
   const html = read("app/index.html");
-  const sql = read("supabase/95_storage_limits.sql");
+  const sql = read("supabase/95_storage_limits.sql") + read("supabase/96_trips.sql");
   const limitOf = (table, column) => Number((sql.match(new RegExp(`${table}_${column}_length check \\(length\\(${column}\\) <= (\\d+)\\)`)) || [])[1]);
   const pairs = { fDesc: ["expenses", "description"], eDesc: ["expenses", "description"], eNote: ["expenses", "note"], quick: ["expenses", "raw_input"],
     sName: ["subscriptions", "name"], sNotes: ["subscriptions", "notes"], assetName: ["assets", "name"], debtName: ["liabilities", "name"],
     incSource: ["income", "source"], incNotes: ["income", "notes"], fundName: ["sinking_funds", "name"], fundNotes: ["sinking_funds", "notes"],
     pName: ["profiles", "display_name"], pNotes: ["profiles", "notes"], pGoals: ["profiles", "financial_goals"], acctBank: ["accounts", "bank_name"],
-    watchlistNewName: ["watchlist_symbols", "company_name"], moneyInDesc: ["account_activity", "description"] };
+    watchlistNewName: ["watchlist_symbols", "company_name"], moneyInDesc: ["account_activity", "description"],
+    tripName: ["trips", "name"], fOrigCurrency: ["expenses", "original_currency"], eOrigCurrency: ["expenses", "original_currency"] };
   for (const [id, [table, column]] of Object.entries(pairs)) {
     const tag = html.match(new RegExp(`<(?:input|textarea)\\b[^>]*\\bid="${id}"[^>]*>`));
     assert.ok(tag, `${id} is gone from the page`);

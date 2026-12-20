@@ -409,7 +409,16 @@ export function resolveRange(question, today = new Date()) {
  *
  * @returns {{answer:string, figures:object}|null}
  */
-export function answerQuestion(question, { expenses = [], subscriptions = [], income = [], facts = [], balances = null, typical = null, history = null, today = new Date() } = {}) {
+export function answerQuestion(question, { expenses = [], subscriptions = [], income = [], facts = [], balances = null, typical = null, history = null, trips = [], today = new Date() } = {}) {
+  // A trip is tried FIRST, because its name is the most specific thing a
+  // question can carry and the other paths misread it: "New York 2026" holds
+  // a year, and would be answered with everything spent in 2026.
+  const named = resolveTrips(question, trips.map((t) => t.trip));
+  if (named.length) {
+    if (named.length > 1) return null;
+    const summary = trips.find((t) => t.trip === named[0]);
+    return answerFromTrip(question, summary, { expenses, today });
+  }
   const direct = answerFromTransactions(question, { expenses, subscriptions, income, balances, typical, history, today });
   if (direct) return direct;
   // Facts are tried only after the direct paths, which are more specific.
@@ -853,6 +862,76 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
   };
 }
 
+/**
+ * The trips a question names. A name sitting inside a longer named one
+ * ("Japan" inside "Japan 2027") gives way to the longer, which is the one
+ * meant. More than one left means the question is about two trips.
+ */
+export function resolveTrips(question, trips = []) {
+  const q = String(question || "").toLowerCase();
+  const hits = trips.filter((t) => String(t.name || "").trim().length > 1 && mentionsWholeWord(q, t.name));
+  return hits.filter((h) => !hits.some((o) => o !== h
+    && o.name.trim().length > h.name.trim().length && mentionsWholeWord(o.name.toLowerCase(), h.name)));
+}
+
+/**
+ * Answer a question about one trip from its report, the same tripReport()
+ * figures the trip's own sheet shows, so the two cannot disagree. Declines
+ * (null) rather than answering a narrower question than the report covers:
+ * money coming in, or a period named on top of the trip ("in New York 2026
+ * last week").
+ */
+function answerFromTrip(question, summary, { expenses = [], today = new Date() } = {}) {
+  if (!summary || !summary.report) return null;
+  const { trip, report: r, dateRange } = summary;
+  const nameRe = new RegExp(`(?<![a-z0-9])${trip.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "g");
+  const rest = String(question || "").toLowerCase().replace(nameRe, " ");
+  if (resolveRange(rest, today) || resolveMonths(rest, today).length) return null;
+  if (/\b(earn|earned|earning|income|salary|wages|paycheck|came in|got paid|was paid)\b/.test(rest)) return null;
+  const where = `${trip.name} (${dateRange})`;
+  const days = (n) => `${n} ${n === 1 ? "day" : "days"}`;
+
+  if (/\bhow (long|many days)\b/.test(rest)) {
+    if (r.status === "upcoming") {
+      return { answer: `${where} has not started yet. ${r.plannedDays ? `It is planned for ${days(r.plannedDays)}.` : "It has no last day set."}`, figures: {} };
+    }
+    if (!r.plannedDays) return { answer: `${where} has run ${days(r.daysSoFar)} so far, with no last day set yet.`, figures: {} };
+    return { answer: `${where} ${r.status === "finished" ? "lasted" : "runs for"} ${days(r.plannedDays)}.`, figures: {} };
+  }
+  const asksBiggest = /\b(biggest|largest|most expensive)\b/.test(rest);
+  const asksSpend = /\b(spend|spent|spending|cost|costs|paid|pay|how much|total|per day|a day|each day|daily)\b/.test(rest);
+  if (!asksSpend && !asksBiggest) return null;
+
+  // Every category the app knows, not only the ones used so far: a question
+  // about shopping on a trip with no shopping in it is answered "nothing",
+  // never with the trip's whole total.
+  const category = resolveCategory(rest, [...expenses, ...Object.keys(CATEGORY_SYNONYMS).map((c) => ({ category: c }))]);
+  if (category) {
+    const hit = r.byCategory.find((c) => c.label === category);
+    const v = hit ? hit.value : 0;
+    return { answer: v ? `On ${where} you spent ${money(v)} on ${category}.` : `Nothing on ${where} was ${category}.`, figures: { [category]: v } };
+  }
+  if (!r.count) return { answer: `Nothing is recorded on ${where} yet.`, figures: { total: 0 } };
+  if (asksBiggest) {
+    const b = r.biggest[0];
+    if (!b) return { answer: `Nothing on ${where} cost anything once money back is taken off.`, figures: {} };
+    return { answer: `The biggest expense on ${where} was ${money(b.amount)} for ${b.description || b.merchant || b.category || "an expense"} on ${b.occurred_at}.`, figures: { biggest: num(b.amount) } };
+  }
+  const parts = [`You spent ${money(r.total)} on ${where}.`];
+  if (r.perDay != null) {
+    const extra = [r.before ? `${money(r.before)} booked ahead` : "", r.after ? `${money(r.after)} after the last day` : ""].filter(Boolean).join(" and ");
+    parts.push(`That is ${money(r.perDay)} a day across the ${days(r.daysSoFar)} ${r.status === "underway" ? "so far" : "there"}${extra ? `, plus ${extra}` : ""}.`);
+  } else if (r.status === "upcoming") {
+    parts.push("It has not started yet, so all of it was booked ahead.");
+  }
+  if (r.budget != null) {
+    parts.push(r.budgetLeft >= 0
+      ? `Its budget is ${money(r.budget)}, so ${money(r.budgetLeft)} is left.`
+      : `Its budget is ${money(r.budget)}, so it is ${money(-r.budgetLeft)} over.`);
+  }
+  return { answer: parts.join(" "), figures: { total: r.total, perDay: r.perDay } };
+}
+
 /** Whole-word match, the same lookaround idiom categorize.js uses. */
 function mentionsWholeWord(text, term) {
   const t = String(term || "").trim();
@@ -962,9 +1041,10 @@ const MONEY_WORDS = [
  * month or an account is unmistakably about their records even with no
  * money word in the sentence.
  */
-export function isAboutOwnMoney(question, { expenses = [], accounts = [], subscriptions = [], today = new Date() } = {}) {
+export function isAboutOwnMoney(question, { expenses = [], accounts = [], subscriptions = [], trips = [], today = new Date() } = {}) {
   const q = String(question || "").toLowerCase().trim();
   if (!q) return false;
+  if (resolveTrips(q, trips).length) return true;
   if (MONEY_WORDS.some((w) => mentionsWholeWord(q, w))) return true;
   if (MONTH_NAMES.some((m) => mentionsWholeWord(q, m))) return true;
   if (resolveRange(q, today)) return true;

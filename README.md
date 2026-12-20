@@ -48,6 +48,14 @@ they add up to, a "safe to spend" figure that nets off bills already committed,
 sinking funds for costs that do not arrive monthly, and a 30-day cash-flow
 projection.
 
+**See what a trip cost.** Name a trip ("New York 2026"), give it its dates and,
+if you like, a budget, and tag spending to it as you go. Its report gives the
+total, the amount per day while you were there (with flights and hotels booked
+ahead counted in the total but not the daily figure), a day-by-day chart, what
+it went on, which card paid, and what you paid in local money. While you are
+away the Log page says which day of the trip it is and how much budget is
+left per remaining day. Tagging never changes a balance or a monthly total.
+
 **Follow your investments.** Holdings priced every fifteen minutes while the
 market is open, laid out the way a phone's stocks list is and in whatever order
 you drag them into, a daily written recap of what moved and why, the biggest

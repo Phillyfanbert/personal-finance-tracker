@@ -5,7 +5,7 @@
 -- rolls back everything the test wrote, so it cannot leave a row behind
 -- however it is run, autocommit included. Read the error's text:
 --
---   money tests: 67 passed, 0 failed
+--   money tests: 80 passed, 0 failed
 --
 -- and anything after "failed:" names what broke. Every row it writes is a
 -- test row (named "ZZ test ..."), written as the first signed-in user under
@@ -33,6 +33,9 @@
 --      follow at most 50 companies outside the public list.
 --   H  one account cannot fill the database (95): rows per account, text
 --      length, the shape of a ticker, and saved earlier versions per day.
+--   I  trips (96): a tag on an expense and the amount as paid abroad, a trip
+--      only its owner can see or tag, and deleting a trip with its expenses
+--      and undoing it, each as one transaction.
 
 do $$
 declare
@@ -46,6 +49,7 @@ declare
   na uuid; nacc uuid; ncash uuid;
   other uuid; o_acct uuid; o_exp uuid; newcomer uuid := gen_random_uuid();
   dict text[]; n_exp uuid;
+  o_trip uuid; t1 uuid; t_exp uuid; t_row jsonb; t_exp_row jsonb;
   r jsonb;
   v numeric;
   n int;
@@ -64,6 +68,7 @@ begin
   other := newcomer;
   insert into public.accounts (user_id, name, type, bank_name) values (other, 'Theirs', 'debit', 'ZZ test') returning id into o_acct;
   insert into public.expenses (user_id, amount, category, payment_type, description) values (other, 50, 'Food', 'cash', 'ZZ test theirs') returning id into o_exp;
+  insert into public.trips (user_id, name, start_date) values (other, 'ZZ test their trip', current_date) returning id into o_trip;
   -- For G5: a private copy belonging to the first user, and every symbol that
   -- has a stored row of any owner, which is the most an outsider could guess.
   insert into public.daily_prices (symbol, trade_date, close, owner) values ('ZZPRIV', current_date - 30, 12, uid);
@@ -490,6 +495,94 @@ begin
   exception when unique_violation then passed := passed + 1; end;
   select count(*) into n from assets where id = ncash;
   if n = 0 then passed := passed + 1; else failed := failed || 'F2 the refused Cash account left its asset behind'::text; end if;
+
+  -- ---- I. Trips --------------------------------------------------------
+
+  -- I1. A trip, and an expense on it with the amount as paid abroad. Tagging
+  -- moves no money: only the expense step and the balance step do.
+  insert into trips (name, start_date, end_date, budget) values ('ZZ test Lisbon', current_date - 3, current_date + 3, 900) returning id into t1;
+  select value into v from assets where id = chk;
+  r := apply_money(jsonb_build_array(
+    jsonb_build_object('op', 'insert', 'table', 'expenses', 'row', jsonb_build_object('amount', 49.10, 'category', 'Food', 'payment_type', 'debit',
+      'account_id', a_chk, 'description', 'ZZ test I1', 'trip_id', t1, 'original_amount', 45, 'original_currency', 'EUR')),
+    jsonb_build_object('op', 'asset', 'id', chk, 'delta', -49.10, 'floor', 0)));
+  t_exp := (r->0->>'id')::uuid;
+  select count(*) into n from expenses where id = t_exp and trip_id = t1 and original_amount = 45 and original_currency = 'EUR';
+  if n = 1 and (select value from assets where id = chk) = v - 49.10 then passed := passed + 1;
+  else failed := failed || 'I1 an expense on a trip was not saved with its trip and local amount'::text; end if;
+
+  -- I2. Two trips with one name, whatever the capitals, are refused.
+  begin
+    insert into trips (name, start_date) values ('  zz TEST lisbon ', current_date);
+    failed := failed || 'I2 a second trip with the same name was saved'::text;
+  exception when unique_violation then passed := passed + 1; end;
+
+  -- I3. A $0 budget, and a last day before the first, are refused.
+  begin
+    insert into trips (name, start_date, budget) values ('ZZ test zero', current_date, 0);
+    failed := failed || 'I3 a $0 trip budget was saved'::text;
+  exception when check_violation then passed := passed + 1; end;
+  begin
+    insert into trips (name, start_date, end_date) values ('ZZ test backwards', current_date, current_date - 1);
+    failed := failed || 'I3 a trip ending before it started was saved'::text;
+  exception when check_violation then passed := passed + 1; end;
+
+  -- I4. The local amount comes with a three-letter code, both or neither, on
+  -- the same side as the dollar amount.
+  begin
+    insert into expenses (amount, category, payment_type, description, original_amount) values (5, 'Food', 'cash', 'ZZ test I4', 4);
+    failed := failed || 'I4 a local amount with no currency was saved'::text;
+  exception when check_violation then passed := passed + 1; end;
+  begin
+    insert into expenses (amount, category, payment_type, description, original_amount, original_currency) values (5, 'Food', 'cash', 'ZZ test I4', 4, 'eur');
+    failed := failed || 'I4 a lowercase currency code was saved'::text;
+  exception when check_violation then passed := passed + 1; end;
+  begin
+    insert into expenses (amount, category, payment_type, description, original_amount, original_currency) values (5, 'Food', 'cash', 'ZZ test I4', -4, 'EUR');
+    failed := failed || 'I4 a local amount on the opposite side was saved'::text;
+  exception when check_violation then passed := passed + 1; end;
+
+  -- I5. Another person's trip cannot be seen, tagged or deleted.
+  select count(*) into n from trips where id = o_trip;
+  if n = 0 then passed := passed + 1; else failed := failed || 'I5 another person''s trip was visible'::text; end if;
+  begin
+    update expenses set trip_id = o_trip where id = t_exp;
+    failed := failed || 'I5 an expense was put on another person''s trip'::text;
+  exception when others then
+    if sqlerrm = 'money_not_yours' then passed := passed + 1; else failed := failed || format('I5 wrong error %s', sqlerrm); end if;
+  end;
+  begin
+    perform apply_money(jsonb_build_array(jsonb_build_object('op', 'delete', 'table', 'trips', 'id', o_trip)));
+    failed := failed || 'I5 another person''s trip was deleted'::text;
+  exception when others then
+    if sqlerrm = 'money_stale' then passed := passed + 1; else failed := failed || format('I5 wrong delete error %s', sqlerrm); end if;
+  end;
+
+  -- I6. Deleting a trip with its expenses is one transaction: the expense
+  -- goes, its money comes back, the trip goes, and the old trip is kept in
+  -- history. Undoing it puts all three back in one transaction too.
+  select to_jsonb(t) into t_row from trips t where id = t1;
+  select to_jsonb(e) into t_exp_row from expenses e where id = t_exp;
+  select value into v from assets where id = chk;
+  perform apply_money(jsonb_build_array(
+    jsonb_build_object('op', 'delete', 'table', 'expenses', 'id', t_exp, 'expect', jsonb_build_object('amount', 49.10, 'account_id', a_chk)),
+    jsonb_build_object('op', 'asset', 'id', chk, 'delta', 49.10),
+    jsonb_build_object('op', 'delete', 'table', 'trips', 'id', t1)));
+  if not exists (select 1 from trips where id = t1) and not exists (select 1 from expenses where id = t_exp)
+     and (select value from assets where id = chk) = v + 49.10
+     and exists (select 1 from record_history where table_name = 'trips' and row_id = t1 and action = 'delete') then passed := passed + 1;
+  else failed := failed || 'I6 deleting a trip with its expenses did not land as one whole'::text; end if;
+  perform apply_money(jsonb_build_array(
+    jsonb_build_object('op', 'insert', 'table', 'trips', 'row', t_row),
+    jsonb_build_object('op', 'insert', 'table', 'expenses', 'row', t_exp_row),
+    jsonb_build_object('op', 'asset', 'id', chk, 'delta', -49.10, 'floor', 0)));
+  if exists (select 1 from expenses where id = t_exp and trip_id = t1) and (select value from assets where id = chk) = v then passed := passed + 1;
+  else failed := failed || 'I6 undoing the trip delete did not put the trip, its expense and the money back'::text; end if;
+
+  -- I7. Deleting the trip alone keeps the expense and only drops its tag.
+  delete from trips where id = t1;
+  if exists (select 1 from expenses where id = t_exp and trip_id is null) then passed := passed + 1;
+  else failed := failed || 'I7 deleting a trip alone did not keep its expense untagged'::text; end if;
 
   -- ---- G. Ownership -----------------------------------------------------
 

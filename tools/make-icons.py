@@ -55,14 +55,25 @@ DEPTH = 0.05      # relief height of a full unit, as a fraction of the radius
 
 # Albedo, highlight tint, the colour the metal turns toward in shadow (gold
 # goes orange-brown there, never olive), the patina that settles in the
-# recesses, and how uneven the surface colour is.
+# recesses, how uneven the surface colour is, and three finish controls:
+# grime (how much patina and recess shadow it keeps), lift (extra light
+# bounced off a bright metal), gloss (how strong its highlights are), mirror
+# (how strongly it reflects the room) and band (how strong the light and
+# dark bands a polished field throws are: an evenly bright face reads as
+# pale paint, and bands across it are what read as shiny metal).
+# Gold is kept bright and clean on purpose (2026-12-20, "too dark and
+# dirty"): gold does not tarnish, so it carries almost no patina, and it is
+# the polished, mirror-like one of the three.
 METALS = {
-    "gold":   dict(albedo=(1.00, 0.79, 0.33), tint=(1.00, 0.88, 0.58), shade=(1.00, 0.66, 0.36),
-                   patina=(0.50, 0.28, 0.07), mottle=0.03),
+    "gold":   dict(albedo=(1.00, 0.80, 0.30), tint=(1.00, 0.95, 0.75), shade=(1.00, 0.70, 0.34),
+                   patina=(0.62, 0.40, 0.12), mottle=0.008, grime=0.25, lift=0.10, gloss=1.8,
+                   mirror=1.12, band=0.24),
     "silver": dict(albedo=(0.90, 0.92, 0.95), tint=(1.00, 1.00, 1.00), shade=(0.90, 0.94, 1.00),
-                   patina=(0.34, 0.36, 0.40), mottle=0.04),
+                   patina=(0.34, 0.36, 0.40), mottle=0.04, grime=1.0, lift=0.0, gloss=1.0,
+                   mirror=1.0, band=0.09),
     "bronze": dict(albedo=(0.86, 0.50, 0.29), tint=(1.00, 0.80, 0.62), shade=(1.00, 0.72, 0.55),
-                   patina=(0.30, 0.15, 0.07), mottle=0.09),
+                   patina=(0.30, 0.15, 0.07), mottle=0.09, grime=1.0, lift=0.0, gloss=1.0,
+                   mirror=1.0, band=0.09),
 }
 
 # The mark: a 340 x 200 layout, the same wide, low cascade the topbar has
@@ -219,22 +230,26 @@ def coin(metal, face="metal"):
     # it, with the cross-shaped sheen a polished field throws.
     rx, ry = 2 * nz * nx, 2 * nz * ny
     env = np.clip(0.52 + 0.62 * (-0.55 * rx - 0.75 * ry), 0, 1) ** 1.35
-    env += np.where(raised, 0, 0.09 * np.cos(2 * (th + 0.7)) * (r < 0.84))
+    m = METALS["gold" if face == "enamel" else metal]
+    env += np.where(raised, 0, m["band"] * np.cos(2 * (th + 0.7)) * (r < 0.84))
     env = np.clip(env, 0, 1)
 
     # Recesses collect shadow, and patina.
     ao = np.clip(1 - 3.0 * np.clip(ndimage.gaussian_filter(h, 10) - h, 0, None), 0.5, 1)
 
-    m = METALS["gold" if face == "enamel" else metal]
+    ao = 1 - (1 - ao) * min(1.0, 0.35 + 0.65 * m["grime"])
     albedo = np.array(m["albedo"], np.float32)
     mottle = 1 + m["mottle"] * noise(h.shape, 18, 3)[..., None]
-    grime = np.clip((1 - ao) * 1.6 + 0.04, 0, 1)[..., None]
+    grime = np.clip(((1 - ao) * 1.6 + 0.04) * m["grime"], 0, 1)[..., None]
     base = albedo * mottle * (1 - grime) + np.array(m["patina"], np.float32) * grime
-    level = (0.07 + 0.40 * diffuse + 0.82 * env) * ao
+    level = (0.07 + m["lift"] + 0.40 * diffuse + 0.82 * m["mirror"] * env) * ao
     shade = np.array(m["shade"], np.float32)
     warmth = shade + (1 - shade) * np.clip(level, 0, 1)[..., None]
     tint = np.array(m["tint"], np.float32)
-    rgb = base * level[..., None] * warmth + tint * (spec * ao)[..., None]
+    # A broad soft sheen under the sharp highlight is what makes a polished
+    # metal look wet rather than painted; it scales with the metal's gloss.
+    sheen = (ndoth ** 6) * 0.18 * (m["gloss"] - 1)
+    rgb = base * level[..., None] * warmth + tint * ((spec * m["gloss"] + sheen) * ao)[..., None]
 
     if face == "enamel":
         glaze = (0.55 + 0.55 * diffuse)[..., None] * np.array(ENAMEL, np.float32)

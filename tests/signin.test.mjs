@@ -86,3 +86,31 @@ test("the home-screen app says a magic link cannot sign it in, and the browser s
   assert.deepEqual(run(android), { linkNote: true, installTip: false });
   assert.deepEqual(run(iphone), { linkNote: true, installTip: false });
 });
+
+test("a sent code is remembered for its hour, so a reloaded app still shows the code box", () => {
+  const code = slice(APP, 'const CODE_PENDING_KEY = "signInCodePending";', "function showCodeBox(");
+  const store = {};
+  const { pendingSignInCode, CODE_PENDING_KEY } = evaluate(code, { prefGet: (k) => store[k] ?? null }, ["pendingSignInCode", "CODE_PENDING_KEY"]);
+  const sent = 1_000_000_000;
+  store[CODE_PENDING_KEY] = JSON.stringify({ email: "someone@example.invalid", at: sent });
+  assert.equal(pendingSignInCode(sent + 59 * 60 * 1000)?.email, "someone@example.invalid");
+  assert.equal(pendingSignInCode(sent + 61 * 60 * 1000), null, "a code past its hour no longer brings the box back");
+  store[CODE_PENDING_KEY] = "";
+  assert.equal(pendingSignInCode(sent), null, "cleared after signing in");
+  store[CODE_PENDING_KEY] = "{not json";
+  assert.equal(pendingSignInCode(sent), null);
+});
+
+test("the code is checked by this page as an email code, and a wrong one can be tried again", () => {
+  const verify = slice(APP, '$("otpVerifyBtn").onclick = async () => {', '$("otpCode").addEventListener("keydown"');
+  assert.match(verify, /sb\.auth\.verifyOtp\(\{ email, token: code, type: "email" \}\)/);
+  assert.match(verify, /\/\^\\d\{6,10\}\$\/\.test\(code\)/, "codes of 6 to 10 digits are accepted");
+  assert.match(verify, /error\.code === "otp_expired"/);
+  assert.match(verify, /\$\("otpCode"\)\.value = ""; \$\("otpCode"\)\.focus\(\);/);
+  assert.match(verify, /prefSet\(CODE_PENDING_KEY, ""\)/);
+  const send = slice(APP, '$("signInBtn").onclick = async () => {', '$("otpVerifyBtn").onclick');
+  assert.match(send, /prefSet\(CODE_PENDING_KEY, JSON\.stringify\(\{ email, at: Date\.now\(\) \}\)\)/);
+  assert.match(send, /\$\("signInBtn"\)\.textContent = label;/, "the send button gets its label back");
+  const auth = slice(APP, "function renderAuth(session) {", "  if (authed) {");
+  assert.match(auth, /if \(authed && prefGet\(CODE_PENDING_KEY\)\) prefSet\(CODE_PENDING_KEY, ""\);/);
+});

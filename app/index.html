@@ -1061,7 +1061,7 @@
       <span class="brand-mark lg" aria-hidden="true"><i></i><i></i><i></i></span>
       <h1>Personal Finance Tracker</h1>
       <div class="card">
-        <p class="muted">Sign in with your password. Haven't set one yet? Send yourself a magic link below, then set a password from Profile once you're in.</p>
+        <p class="muted">Sign in with your password, or have a code emailed to you. You can set a password later from Profile.</p>
         <!-- A form so the phone offers to save the password and fill it in
              next time, which matters most on the home-screen app. The fields
              carry no name attribute, so even a submit that somehow got past
@@ -1077,10 +1077,22 @@
         </form>
         <p id="passwordAuthMsg" class="muted" style="margin-top:12px" role="status"></p>
         <div class="muted" style="text-align:center;font-size:12px;margin:16px 0">or</div>
-        <button type="button" class="secondary" id="signInBtn">Send magic link instead</button>
+        <!-- The email carries a code as well as a link (the Magic Link and
+             Confirm signup templates in the Supabase dashboard include
+             {{ .Token }}). The code is checked by this page, so it signs in
+             whichever window it is typed into, the home-screen app included;
+             a link always opens in Safari. -->
+        <button type="button" class="secondary" id="signInBtn">Email me a sign-in code</button>
         <p id="authMsg" class="muted" style="margin-top:12px" role="status"></p>
+        <div id="otpRow" class="hidden">
+          <label for="otpCode">Code from the email</label>
+          <input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="123456" spellcheck="false" />
+          <div style="height:10px"></div>
+          <button type="button" id="otpVerifyBtn">Sign in with code</button>
+          <p id="otpMsg" class="muted" style="margin-top:12px" role="status"></p>
+        </div>
         <!-- Shown only inside the home-screen app (renderInstalledSignIn). -->
-        <p id="installedLinkNote" class="muted hidden" style="font-size:12px;margin:0">A magic link always opens in Safari, not in this app, so it cannot sign you in here. Use it only to get in and set a password (Profile, then Account security), then come back and sign in here with that password.</p>
+        <p id="installedLinkNote" class="muted hidden" style="font-size:12px;margin:0">In this home-screen app, type the code from the email. The link in it opens in Safari, which is signed in separately, so it cannot sign you in here.</p>
       </div>
       <!-- iOS gives a home-screen icon its own storage, separate from
            Safari - a magic link always opens in Safari, so a session from
@@ -1088,7 +1100,7 @@
            signed out no matter how many links you click). Signing in with
            a password happens in whichever window is already open, so it's
            the only path that actually keeps the installed icon signed in. -->
-      <p class="muted" style="font-size:12px" id="installNote">First time on iPhone? After signing in, tap Share, then “Add to Home Screen”. Add it once: each icon you add is signed in separately, so remove any extra ones by pressing and holding them. Sign in on the icon with your password, not a magic link.</p>
+      <p class="muted" style="font-size:12px" id="installNote">First time on iPhone? After signing in, tap Share, then “Add to Home Screen”. Add it once: each icon you add is signed in separately, so remove any extra ones by pressing and holding them. Sign in on the icon with your password or an emailed code, not the link.</p>
     </div>
 
     <!-- Modals sit outside this landmark deliberately: they are overlays

@@ -729,25 +729,107 @@ let entrySource = "manual"; // 'manual' | 'parsed' - set to 'parsed' when Gemma 
 let gemmaTimer = null;      // debounce handle for background parsing
 
 // ---- AUTH ------------------------------------------------------------------
+// One email carries both a code and a link. The code is the one that works
+// everywhere: it is checked by this page, so it signs in whichever window it
+// is typed into, the home-screen app included. A link always opens in the
+// phone's browser, whose sign-in is kept apart from the app's.
+//
+// A phone often reloads a home-screen app while someone switches to Mail for
+// the code, which would lose the code box and the email typed above it. So a
+// sent code is remembered on this device for as long as it can still work
+// (Supabase's default code lifetime, an hour) and the box comes back.
+const CODE_PENDING_KEY = "signInCodePending";
+const CODE_PENDING_MS = 60 * 60 * 1000;
+function pendingSignInCode(now = Date.now()) {
+  try {
+    const p = JSON.parse(prefGet(CODE_PENDING_KEY) || "null");
+    return p && typeof p.email === "string" && now - Number(p.at) < CODE_PENDING_MS ? p : null;
+  } catch { return null; }
+}
+function showCodeBox({ focus = false } = {}) {
+  $("otpRow").classList.remove("hidden");
+  $("signInBtn").textContent = "Email me a new code";
+  if (focus) $("otpCode").focus();
+}
+{
+  const pending = pendingSignInCode();
+  if (pending) {
+    if (!$("email").value) $("email").value = pending.email;
+    showCodeBox();
+    $("authMsg").textContent = `A code was sent to ${pending.email}. Type it below.`;
+  }
+}
+
 $("signInBtn").onclick = async () => {
   const email = $("email").value.trim();
-  if (!email) { flagField("email"); return toast("Enter your email"); }
+  if (!email) { flagField("email", "Enter the email to send the code to."); return toast("Enter your email"); }
+  const label = $("signInBtn").textContent;
   $("signInBtn").disabled = true;
   $("signInBtn").textContent = "Sending...";
-  $("authMsg").textContent = "Sending magic link...";
-  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
+  $("authMsg").textContent = "Sending...";
+  let error = null;
+  try {
+    ({ error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } }));
+  } catch (e) {
+    error = e;
+  }
   $("signInBtn").disabled = false;
-  $("signInBtn").textContent = "Send magic link instead";
-  // Anyone may make an account (93 reopened sign-up), so a new address gets a
-  // link the same as an existing one.
-  $("authMsg").textContent = error ? error.message : "Link sent ✓. Check your email.";
-  if (error) flagField("email");
-  toast(error ? "Couldn't send link" : "Magic link sent ✓");
+  $("signInBtn").textContent = label;
+  if (error) {
+    // The service's own words say how long to wait when codes are asked for
+    // too often, which is the refusal people actually meet.
+    $("authMsg").textContent = error.message || "Could not send the email. Try again.";
+    flagField("email");
+    toast("Couldn't send the email", "error");
+    return;
+  }
+  // Anyone may make an account (93 reopened sign-up), so a new address gets
+  // an email the same as an existing one.
+  prefSet(CODE_PENDING_KEY, JSON.stringify({ email, at: Date.now() }));
+  $("otpCode").value = "";
+  $("otpMsg").textContent = "";
+  showCodeBox({ focus: true });
+  $("authMsg").textContent = `Sent to ${email}. Type the code from the email below. It works once, for about an hour.`;
+  toast("Code sent ✓");
 };
+
+$("otpVerifyBtn").onclick = async () => {
+  const email = $("email").value.trim();
+  const code = $("otpCode").value.replace(/\s+/g, "");
+  if (!email) { flagField("email", "Enter the email the code was sent to."); return toast("Enter your email"); }
+  if (!/^\d{6,10}$/.test(code)) { flagField("otpCode", "Type the code from the email: just its digits."); return toast("Type the code from the email", "error"); }
+  $("otpMsg").textContent = "Checking...";
+  let error = null;
+  try {
+    ({ error } = await sb.auth.verifyOtp({ email, token: code, type: "email" }));
+  } catch (e) {
+    error = e;
+  }
+  if (!error) {
+    prefSet(CODE_PENDING_KEY, "");
+    $("otpMsg").textContent = "";
+    $("otpCode").value = "";
+    return;
+  }
+  // A wrong code and a used or expired one get the same answer from the
+  // sign-in service, and the same answer here.
+  const bad = error.code === "otp_expired" || /expired|invalid/i.test(error.message || "");
+  const offline = !bad && (error.name === "AuthRetryableFetchError" || /fetch|network/i.test(error.message || ""));
+  $("otpMsg").textContent = bad ? "That code is not right, or it has been used or has expired. Check it against the newest email, or send a new one."
+    : offline ? "Could not reach the sign-in service. Check your connection and try again."
+    : error.message || "Could not sign in. Try again.";
+  if (bad) { flagField("otpCode"); $("otpCode").value = ""; $("otpCode").focus(); }
+  toast(bad ? "That code did not work" : "Couldn't sign in", "error");
+};
+$("otpCode").addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter" || ev.isComposing) return;
+  ev.preventDefault();
+  $("otpVerifyBtn").click();
+});
 // Primary sign-in path (see index.html's authView comment) - completes
-// entirely in whichever window is open, so it's the only path that keeps
-// an installed home-screen icon signed in. Magic link above stays as the
-// bootstrap/recovery path for setting or resetting this password.
+// entirely in whichever window is open, which is what keeps an installed
+// home-screen icon signed in. The emailed code above does the same, and is
+// also the way in for setting or resetting this password.
 $("passwordSignInBtn").onclick = async () => {
   const email = $("email").value.trim();
   const password = $("password").value;
@@ -770,7 +852,7 @@ $("passwordSignInBtn").onclick = async () => {
   // service never says which of the two was wrong, and neither does this.
   const wrong = error.code === "invalid_credentials" || /invalid login credentials/i.test(error.message || "");
   const offline = !wrong && (error.name === "AuthRetryableFetchError" || /fetch|network/i.test(error.message || ""));
-  const said = wrong ? "That email and password do not match. Check them and try again. Forgot your password? Send yourself a magic link below, then set a new one from Profile."
+  const said = wrong ? "That email and password do not match. Check them and try again. Forgot your password? Email yourself a sign-in code below, then set a new one from Profile."
     : offline ? "Could not reach the sign-in service. Check your connection and try again."
     : error.message || "Could not sign in. Try again.";
   $("passwordAuthMsg").textContent = said;
@@ -793,9 +875,9 @@ for (const id of ["email", "password"]) {
 }
 $("passwordForm").addEventListener("submit", (ev) => ev.preventDefault());
 
-// Inside the home-screen app a magic link cannot help: the phone opens it in
-// Safari, whose sign-in is kept apart from the app's. So the screen says so
-// there, and the install tip (which is for the browser) is hidden.
+// Inside the home-screen app the emailed link cannot help: the phone opens it
+// in Safari, whose sign-in is kept apart from the app's. So the screen says
+// to use the code there, and the install tip (for the browser) is hidden.
 function runningInstalled() {
   return window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
 }
@@ -844,6 +926,9 @@ function renderAuth(session) {
   userEmail = session?.user?.email ?? null;
   $("authView").classList.toggle("hidden", authed);
   $("nav").classList.toggle("hidden", !authed);
+  // Signed in by any route: a code still waiting is no longer needed, and
+  // must not bring the code box back the next time this device signs out.
+  if (authed && prefGet(CODE_PENDING_KEY)) prefSet(CODE_PENDING_KEY, "");
   if (authed) {
     // supabase-js announces the SAME session over and over: once through
     // onAuthStateChange and once through getSession() at startup, again every

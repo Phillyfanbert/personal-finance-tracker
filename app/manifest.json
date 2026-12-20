@@ -10,7 +10,7 @@
   "theme_color": "#0f172a",
   "icons": [
     {
-      "src": "icons/icon-32.png",
+      "src": "icons/favicon-32.png",
       "sizes": "32x32",
       "type": "image/png",
       "purpose": "any"

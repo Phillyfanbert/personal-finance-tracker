@@ -44,9 +44,12 @@
   <!-- 32 first: a browser tab renders at 16-32px and was previously handed the
        192 to downsample, which muddies a small mark. apple-touch-icon wants
        180 specifically; it was being given 192 and rescaled. -->
-  <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png" />
+  <!-- The tab icon is its own drawing (2026-12-20): one round coin with the
+       three coins inside it, transparent around the circle. Only these two
+       are offered as rel=icon, so no browser picks the square home-screen
+       icon for a tab. -->
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
   <title>Personal Finance Tracker</title>
   <style>
@@ -442,14 +445,15 @@
        decorative: alt="" and aria-hidden, since the real title sits beside it
        everywhere it appears.
 
-       It is an IMAGE now, icons/brand-mark.svg, written by tools/make-icons.py,
-       which renders the same file into the launcher PNGs, so the two cannot
-       drift. The detail a coin needs (gradients, a milled edge, a bead ring,
-       an embossed sign) is artwork, and its metal colours are fixed rather
+       It is an IMAGE, icons/brand-mark.png, rendered by tools/make-icons.py
+       from the same model of each coin as the tab and home-screen icons, so
+       none of them can drift. The coins are lit height maps (a milled rim,
+       beads, a curved legend, a raised dollar sign), which is artwork rather
+       than something CSS can draw, and its metal colours are fixed rather
        than themed: gold is gold in both themes. Each coin has a dark edge and
-       a bright face, so it keeps its outline on either topbar without the
-       border-strong ring the flat circles needed. The file is in the service
-       worker's SHELL, so it costs one cached request. */
+       a bright face, so it keeps its outline on either topbar. One PNG at 4x
+       the sign-in size serves both sizes; it is in the service worker's
+       SHELL, so it costs one cached request. */
     .brand-mark { display: block; flex: 0 0 auto; width: 41px; height: 24px; }
     .brand-mark.lg { width: 75px; height: 44px; }
 
@@ -1077,7 +1081,7 @@
 
     <!-- ============ AUTH VIEW ============ -->
     <div id="authView">
-      <img class="brand-mark lg" src="icons/brand-mark.svg" width="75" height="44" alt="" aria-hidden="true" />
+      <img class="brand-mark lg" src="icons/brand-mark.png" width="75" height="44" alt="" aria-hidden="true" />
       <h1>Personal Finance Tracker</h1>
       <div class="card">
         <p class="muted">Sign in with your password, or have a code emailed to you. You can set a password later from Profile.</p>
@@ -1133,7 +1137,7 @@
            space in a single row. -->
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
-          <img class="brand-mark" src="icons/brand-mark.svg" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0;font-size:17px">Log</h1>
+          <img class="brand-mark" src="icons/brand-mark.png" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0;font-size:17px">Log</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpLogBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
             <button class="help-btn export-btn" id="exportLogBtn" title="Export everything on the Log page as a spreadsheet" aria-label="Export everything on the Log page as a spreadsheet"><span class="help-glyph" aria-hidden="true">&#8595;</span>Export</button>
@@ -1903,7 +1907,7 @@
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
           <button class="secondary btn-sm" id="backFromReports" aria-label="Back to Log" title="Back to Log">←</button>
-          <img class="brand-mark" src="icons/brand-mark.svg" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Reports</h1>
+          <img class="brand-mark" src="icons/brand-mark.png" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Reports</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpReportsBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
             <button class="help-btn export-btn" id="exportReportsBtn" title="Export this month's analysis as a spreadsheet" aria-label="Export this month's analysis as a spreadsheet"><span class="help-glyph" aria-hidden="true">&#8595;</span>Export</button>
@@ -2123,7 +2127,7 @@
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
           <button class="secondary btn-sm" id="backFromPlan" aria-label="Back to Log" title="Back to Log">&#8592;</button>
-          <img class="brand-mark" src="icons/brand-mark.svg" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Plan</h1>
+          <img class="brand-mark" src="icons/brand-mark.png" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Plan</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpPlanBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
             <button class="help-btn export-btn" id="exportPlanBtn" title="Export your budgets, saving goals and forecast as a spreadsheet" aria-label="Export your budgets, saving goals and forecast as a spreadsheet"><span class="help-glyph" aria-hidden="true">&#8595;</span>Export</button>
@@ -2266,7 +2270,7 @@
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
           <button class="secondary btn-sm" id="backFromInvest" aria-label="Back to Log" title="Back to Log">←</button>
-          <img class="brand-mark" src="icons/brand-mark.svg" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Investments</h1>
+          <img class="brand-mark" src="icons/brand-mark.png" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Investments</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpInvestBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
             <button class="help-btn export-btn" id="exportInvestBtn" title="Export your investments as a spreadsheet" aria-label="Export your investments as a spreadsheet"><span class="help-glyph" aria-hidden="true">&#8595;</span>Export</button>

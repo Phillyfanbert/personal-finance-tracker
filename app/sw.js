@@ -20,7 +20,7 @@
 // current here to close that gap too, not because normal offline use depends
 // on it. If it drifts again, that narrow case regresses; ordinary offline use
 // after a successful first run does not.
-const CACHE = "expense-shell-v96";
+const CACHE = "expense-shell-v97";
 // app/secTickers.js is deliberately ABSENT. It is ~357 KB (108 KB gzipped) of
 // SEC's full ticker index, loaded on demand by loadSecTickers() only when
 // someone actually types in a symbol field. Precaching it would spend that on
@@ -29,7 +29,8 @@ const CACHE = "expense-shell-v96";
 // offline from then on.
 const SHELL = [
   "./index.html", "./config.js", "./manifest.json",
-  "./icons/brand-mark.svg", "./icons/icon-32.png", "./icons/icon-180.png",
+  "./icons/brand-mark.png", "./icons/favicon-32.png", "./icons/favicon-64.png",
+  "./icons/icon-180.png",
   "./icons/icon-192.png", "./icons/icon-512.png",
   "./app.js", "./accountHistory.js", "./bankNames.js", "./budgets.js",
   "./cashflow.js", "./categorize.js",

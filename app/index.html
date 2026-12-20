@@ -1186,8 +1186,9 @@
             <div><label for="fDate">Date</label><input id="fDate" type="date" /></div>
           </div>
           <!-- Optional, and None unless the expense's date falls inside
-               exactly one trip, when it starts on that trip and says why
-               (fTripHint). The currency pair only appears once a trip is
+               exactly one trip and that trip has a last day, when it starts
+               on that trip and says why (fTripHint). An open-ended trip is
+               never filled in. The currency pair only appears once a trip is
                picked: it is a record of what was paid abroad, and the dollar
                amount above is still the one every total uses. -->
           <label for="fTrip">Trip (optional)</label>
@@ -2735,6 +2736,7 @@
       <input id="eDate" type="date" />
       <label for="eTrip">Trip (optional)</label>
       <select id="eTrip"></select>
+      <p class="muted hidden" id="eTripHint" style="font-size:var(--fs-xs);margin:4px 0 0"></p>
       <div class="row hidden" id="eOrigRow">
         <div><label for="eOrigAmount">Paid in local money (optional)</label><input id="eOrigAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
         <div><label for="eOrigCurrency">Currency code</label><input id="eOrigCurrency" maxlength="3" list="currencyList" placeholder="EUR" autocomplete="off" autocapitalize="characters" spellcheck="false" /></div>
@@ -2799,8 +2801,8 @@
       <label for="tripName">Name (required)</label>
       <input id="tripName" maxlength="100" placeholder="New York 2026" autocomplete="off" />
       <div class="row">
-        <div><label for="tripStart">First day (required)</label><input id="tripStart" type="date" /></div>
-        <div><label for="tripEnd">Last day</label><input id="tripEnd" type="date" /></div>
+        <div><label for="tripStart">First day (required)</label><input id="tripStart" type="date" min="2000-01-01" max="2100-12-31" /></div>
+        <div><label for="tripEnd">Last day</label><input id="tripEnd" type="date" min="2000-01-01" max="2100-12-31" /></div>
       </div>
       <p class="muted text-xs" style="margin:4px 0 0">Leave the last day blank while you are still away. Spending dated before the first day counts as booked ahead.</p>
       <label for="tripBudgetInput">Budget for the whole trip (optional)</label>
@@ -3452,7 +3454,7 @@
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-on-a-trip-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>On a trip</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-on-a-trip-body">
           <p>Shown only while a trip is under way: which day it is, what it has cost so far, and what is left of its budget if it has one. See trip opens its report.</p>
-          <p>A trip with no last day stays under way until you give it one.</p>
+          <p>A trip with no last day stays under way until you give it one. Until then, new spending is not put on it for you: pick it in the Trip box yourself.</p>
           </div>
         </div>
 
@@ -3461,7 +3463,7 @@
           <div class="help-topic-body hidden" id="helpTopic-expenses-quick-add-body">
           <p>Type an expense the way you would say it, like "$14 lunch chipotle debit". The app fills in the rest for you to check.</p>
           <p>Amount, Account, Category and Date are needed before it will save. Anything still missing turns red.</p>
-          <p><strong>Trip</strong> is optional. It fills itself in when the date falls during one of your trips, and you can always set it back to No trip. Once a trip is picked you can also note what you paid in local money, like 45 EUR. That is only a note: the dollar amount is what counts.</p>
+          <p><strong>Trip</strong> is optional. It fills itself in when the date falls during one of your trips and that trip has a last day, and you can always set it back to No trip. Once a trip is picked you can also note what you paid in local money, like 45 EUR. That is only a note: the dollar amount is what counts.</p>
           <p><strong>Import CSV</strong> brings in a file from your bank. Imported rows are history that already happened, so they never change a balance.</p>
           
           </div>
@@ -3689,7 +3691,7 @@
         <div class="help-topic" id="helpTopic-trips">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-trips-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Trips</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-trips-body">
-          <p>Make a trip with a name and its dates, then pick it in the Trip box when you add an expense. While you are away, the box fills itself in for anything dated during the trip. To move older expenses onto a trip, tick them in Recent History and use Set trip.</p>
+          <p>Make a trip with a name and its dates, then pick it in the Trip box when you add an expense. Once the trip has a first and a last day, the box fills itself in for anything dated during it. A trip with no last day is never filled in for you. To move older expenses onto a trip, tick them in Recent History and use Set trip.</p>
           <p>Tap a trip for its report: what it cost in all and per day, by category, day by day, which account paid, and anything you noted in another currency.</p>
           <p>Spending dated before the first day, like flights booked ahead, counts in the total but not in the per-day figure. A trip is only a label: your monthly totals and budgets still count the spending as usual.</p>
           </div>

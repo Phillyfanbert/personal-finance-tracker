@@ -46,13 +46,20 @@ export function tripsCovering(trips, date) {
 
 /**
  * The trip the Trip field should start on for an expense dated `date`, or
- * null. Only when exactly ONE trip covers that day: with two overlapping trips
- * there is no right guess, and a wrong one tags spending to the wrong trip.
+ * null. Only when exactly ONE trip covers that day, and that trip has a last
+ * day. With two overlapping trips there is no right guess, and a wrong one
+ * tags spending to the wrong trip. An open-ended trip is never guessed:
+ * forgetting to give it a last day after getting home would otherwise put
+ * every later purchase on it, for months.
  */
 export function suggestedTrip(trips, date) {
   const covering = tripsCovering(trips, date);
-  return covering.length === 1 ? covering[0] : null;
+  return covering.length === 1 && covering[0].end_date ? covering[0] : null;
 }
+
+/** The earliest and latest dates a trip may have, also enforced by the database (97). */
+export const TRIP_DATE_MIN = "2000-01-01";
+export const TRIP_DATE_MAX = "2100-12-31";
 
 /** Newest first: by start date, then by name so the order never shuffles. */
 export function sortTrips(trips) {
@@ -77,7 +84,7 @@ export const tripNameKey = (name) => String(name || "").trim().toLowerCase();
  * trip undoes spending from while there, so it lowers "while there", not
  * "after the trip".
  */
-export function tripReport(trip, rows, today) {
+export function tripReport(trip, rows, today, { days = true } = {}) {
   const status = tripStatus(trip, today);
   const start = trip.start_date;
   const end = trip.end_date || null;
@@ -120,10 +127,20 @@ export function tripReport(trip, rows, today) {
   }
 
   // One bar per day of the trip that has happened, quiet days included, so a
-  // day with nothing spent shows as nothing rather than being skipped.
-  const byDay = lastDaySoFar
+  // day with nothing spent shows as nothing rather than being skipped. Built
+  // only when asked for (the open sheet and its export): the Trips card and
+  // the line on Log need totals alone, and are redrawn on every save.
+  const byDay = days && lastDaySoFar
     ? datesBetween(start, lastDaySoFar).map((date) => ({ date, total: r2(dayTotals.get(date) || 0) }))
     : [];
+  // From the days that had spending, so it does not need byDay, and over the
+  // same days the chart covers. Earliest wins a tie.
+  let busiestDay = null;
+  const sofar = [...dayTotals.entries()].filter(([date]) => lastDaySoFar && date <= lastDaySoFar);
+  for (const [date, t] of sofar.sort(([a], [b]) => a.localeCompare(b))) {
+    const total = r2(t);
+    if (total > (busiestDay ? busiestDay.total : 0)) busiestDay = { date, total };
+  }
   const breakdown = (m) => [...m.entries()]
     .map(([label, value]) => ({ label, value: r2(value) }))
     .filter((x) => x.value !== 0)
@@ -152,7 +169,7 @@ export function tripReport(trip, rows, today) {
     budgetUsedPct: budget ? Math.round((total / budget) * 100) : null,
     leftPerDay,
     byDay,
-    busiestDay: byDay.reduce((best, d) => (d.total > (best ? best.total : 0) ? d : best), null),
+    busiestDay,
     byCategory: breakdown(cats),
     byAccount: breakdown(accts).map((x) => ({ accountId: x.label || null, value: x.value })),
     biggest: rows.filter((r) => num(r.amount) > 0)

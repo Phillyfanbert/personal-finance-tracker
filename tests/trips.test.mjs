@@ -34,7 +34,7 @@ test("a trip is coming up, under way or over, and one with no last day stays und
   assert.equal(tripStatus(trip({ end_date: null }), "2031-09-01"), "underway");
 });
 
-test("the Trip box guesses only when exactly one trip covers the day", () => {
+test("the Trip box guesses only when exactly one trip covers the day, and never an open-ended one", () => {
   const a = trip();
   const b = trip({ id: "t2", name: "Porto 2031", start_date: "2031-06-08", end_date: "2031-06-12" });
   const open = trip({ id: "t3", name: "Road trip", start_date: "2031-07-01", end_date: null });
@@ -43,7 +43,10 @@ test("the Trip box guesses only when exactly one trip covers the day", () => {
   assert.equal(suggestedTrip(all, "2031-06-08"), null, "two overlapping trips: no guess");
   assert.equal(suggestedTrip(all, "2031-06-11")?.id, "t2");
   assert.equal(suggestedTrip(all, "2031-06-20"), null);
-  assert.equal(suggestedTrip(all, "2031-07-15")?.id, "t3", "an open-ended trip covers every day from its start");
+  assert.equal(suggestedTrip(all, "2031-07-15"), null, "an open-ended trip is never filled in, however long ago it started");
+  assert.deepEqual(tripsCovering(all, "2031-07-15").map((t) => t.id), ["t3"], "though it still covers every day from its start");
+  assert.equal(suggestedTrip([a, trip({ id: "t4", name: "Away", start_date: "2031-06-01", end_date: null })], "2031-06-05"), null,
+    "a dated trip overlapping an open-ended one is still two trips: no guess");
   assert.equal(suggestedTrip(all, ""), null);
   assert.deepEqual(tripsCovering(all, "2031-06-09").map((t) => t.id), ["t1", "t2"]);
   assert.deepEqual(sortTrips(all).map((t) => t.id), ["t3", "t2", "t1"]);
@@ -71,6 +74,11 @@ test("booked ahead and after the trip count in the total and stay out of per day
   assert.deepEqual(r.byDay.map((d) => d.total), [100, 0, 250, 0, 0, 0, 50]);
   assert.equal(r.busiestDay.date, "2031-06-05");
   assert.deepEqual(r.byCategory.map((c) => c.label), ["Travel", "Entertainment", "Food", "Shopping"]);
+  const totalsOnly = tripReport(trip(), rows, "2031-07-01", { days: false });
+  assert.deepEqual(totalsOnly.byDay, [], "the card and the Log line do not build a day list");
+  assert.deepEqual(totalsOnly.busiestDay, r.busiestDay, "the busiest day does not depend on the day list");
+  assert.equal(totalsOnly.total, r.total);
+  assert.equal(totalsOnly.perDay, r.perDay);
   assert.equal(r.biggest[0].amount, 600);
 });
 
@@ -202,6 +210,19 @@ test("trip questions it cannot answer exactly are declined, not answered as some
   assert.equal(ask("how much did I earn in Lisbon 2031"), null, "money in is not part of a trip");
   assert.equal(ask("how much did I spend in Lisbon 2031 last week"), null, "a period on top of the trip is a narrower question");
   assert.equal(ask("tell me about Lisbon 2031"), null);
+  // Narrower than the report: each would get the whole trip's figure, or one
+  // category's total, labelled exact.
+  assert.equal(ask("what was the biggest food expense in Lisbon 2031"), null, "a category's biggest expense");
+  assert.equal(ask("how much did I spend per day on food in Lisbon 2031"), null, "a category's daily rate");
+  assert.equal(ask("how much did I spend at the Fado show in Lisbon 2031"), null, "a place");
+  assert.equal(ask("how much did I spend on my credit card in Lisbon 2031"), null, "a way of paying");
+  assert.equal(ask("how much did I spend from Chase in Lisbon 2031", { accounts: [{ id: "a1", name: "Checking", bank_name: "Chase" }] }), null, "an account");
+  assert.equal(ask("how many things did I pay for in Lisbon 2031"), null, "a count");
+  assert.equal(ask("did I spend more on food than travel in Lisbon 2031"), null, "a comparison");
+  assert.equal(ask("how much did I spend on food and travel in Lisbon 2031"), null, "two categories");
+  assert.equal(ask("what was my average expense in Lisbon 2031"), null, "an average that is not per day");
+  assert.ok(ask("how much did I spend at Lisbon 2031 in total"), "spending AT the trip is the trip");
+  assert.ok(ask("did I spend more than my budget on Lisbon 2031"), "the budget is part of the answer");
   const report = summaries()[0];
   assert.equal(answerQuestion("how much did I spend on Lisbon 2031", { expenses: allRows, trips: [{ ...report, report: null }] }), null, "no report loaded: no answer");
 });
@@ -264,16 +285,68 @@ test("96 gives trips the protections every user table has", () => {
   assert.ok(APP.includes('"trips", "record_history",'), "Download a copy of my data leaves trips out");
 });
 
-test("money back carries its purchase's trip, and a restore drops a trip that is gone", () => {
+test("money back carries its purchase's trip, and a restore drops only a trip the database says is gone", async () => {
   const refund = slice(APP, "  const refundRow = {", "  };");
   assert.match(refund, /trip_id: original\.trip_id \?\? null/);
-  const live = slice(APP, "const withLiveTrip = (row) =>", ";\n") + ";";
-  const { withLiveTrip } = evaluate(live, { tripById: (id) => (id === "kept" ? { id } : null) }, ["withLiveTrip"]);
-  assert.equal(withLiveTrip({ id: "e", trip_id: "kept" }).trip_id, "kept");
-  assert.equal(withLiveTrip({ id: "e", trip_id: "gone" }).trip_id, null);
-  assert.equal(withLiveTrip({ id: "e", trip_id: null }).trip_id, null);
-  assert.match(APP, /rows: rows\.map\(withLiveTrip\)/);
-  assert.match(APP, /row: withLiveTrip\(row\)/);
+  const live = slice(APP, "async function withLiveTrips(rows) {", "\n}\n") + "\n}";
+  // "known" is in this device's list; "elsewhere" exists but was made on
+  // another device; "gone" was deleted.
+  const sbWith = (answer) => ({ from: () => ({ select: () => ({ in: async (_c, ids) => answer(ids) }) }) });
+  const run = (answer) => evaluate(live, { tripById: (id) => (id === "known" ? { id } : null), sb: sbWith(answer) }, ["withLiveTrips"]).withLiveTrips;
+  const rows = [{ id: "a", trip_id: "known" }, { id: "b", trip_id: "elsewhere" }, { id: "c", trip_id: "gone" }, { id: "d", trip_id: null }];
+  let asked = null;
+  const out = await run((ids) => { asked = ids; return { data: ids.filter((i) => i === "elsewhere").map((id) => ({ id })), error: null }; })(rows);
+  assert.deepEqual(asked, ["elsewhere", "gone"], "only trips this device does not know are asked about");
+  assert.deepEqual(out.map((r) => r.trip_id), ["known", "elsewhere", null, null]);
+  const failed = await run(() => ({ data: null, error: { message: "offline" } }))(rows);
+  assert.deepEqual(failed.map((r) => r.trip_id), ["known", "elsewhere", "gone", null], "a failed check keeps every label");
+  assert.match(APP, /const restoreRows = await withLiveTrips\(rows\);/);
+  assert.match(APP, /const \[restoreRow\] = await withLiveTrips\(\[row\]\);/);
+  assert.doesNotMatch(APP, /withLiveTrip\(/, "the old judge-from-this-device's-list version is back");
+});
+
+test("the edit sheet leaves a trip this device has not loaded alone unless the box is changed", () => {
+  const open = slice(APP, "function openEdit(row) {", "\n}\n");
+  assert.match(open, /editUnknownTripId = row\.trip_id && !knownTrip \? row\.trip_id : null;/);
+  assert.match(open, /if \(editUnknownTripId\) refreshTripsForEdit\(row\);/);
+  const save = slice(APP, '$("editSave").onclick = async () => {', "const tripPick = editUnknownTripId");
+  assert.ok(save.length > 0);
+  const pick = slice(APP, "const tripPick = editUnknownTripId && !eTripTouched", ";\n");
+  assert.match(pick, /trip_id: editing\.trip_id, original_amount: editing\.original_amount \?\? null, original_currency: editing\.original_currency \?\? null/);
+  assert.match(slice(APP, "function onTripPicked(p) {", "\n}\n"), /if \(p === "e"\) \{ eTripTouched = true;/);
+});
+
+test("a currency code with no local amount is nothing entered, so a filled-in code never blocks a save", () => {
+  const code = slice(APP, "function readTripFields(p) {", "\n}\n") + "\n}";
+  const fields = {};
+  const el = (id) => fields[id] || (fields[id] = { value: "", validity: { badInput: false } });
+  const { readTripFields } = evaluate(code, { $: el, NEW_TRIP: "__new_trip", tripById: (id) => (id === "t1" ? { id } : null) }, ["readTripFields"]);
+  el("fTrip").value = "t1";
+  el("fOrigCurrency").value = "EUR";
+  assert.deepEqual(readTripFields("f"), { trip_id: "t1", original_amount: null, original_currency: null }, "the code filled in from the trip's last expense refused the save");
+  el("fOrigAmount").value = "45";
+  assert.deepEqual(readTripFields("f"), { trip_id: "t1", original_amount: 45, original_currency: "EUR" });
+  el("fOrigCurrency").value = "";
+  assert.equal(readTripFields("f").field, "fOrigCurrency", "an amount still needs its code");
+  el("fOrigCurrency").value = "EUR";
+  el("fOrigAmount").value = "0";
+  assert.equal(readTripFields("f").field, "fOrigAmount");
+});
+
+test("adding expenses from the untagged prompt brings the money back on them along", () => {
+  const add = slice(APP, '$("tripUntaggedAddBtn").onclick = async () => {', "\n  };\n");
+  assert.match(add, /\.in\("refund_of", ids\)/, "refunds of the ticked purchases are not looked up");
+  assert.match(add, /set: \{ trip_id: trip\.id \}, expect: \{ trip_id: r\.trip_id \?\? null \}/, "refunds are not moved with their purchase");
+});
+
+test("a trip's dates fall between 2000 and 2100, in the app and in the database (97)", () => {
+  const sql = read("supabase/97_trip_date_range.sql");
+  assert.match(sql, /start_date between date '2000-01-01' and date '2100-12-31'/);
+  assert.match(sql, /end_date is null or end_date <= date '2100-12-31'/);
+  const save = slice(APP, '$("tripSaveBtn").onclick = async () => {', "  const row = { name, start_date: start, end_date: end, budget };");
+  assert.match(save, /start < TRIP_DATE_MIN \|\| start > TRIP_DATE_MAX/);
+  assert.match(save, /end && end > TRIP_DATE_MAX/);
+  assert.match(read("app/trips.js"), /TRIP_DATE_MIN = "2000-01-01";[\s\S]*TRIP_DATE_MAX = "2100-12-31";/);
 });
 
 test("a question naming a trip is settled before the model or the period paths can see it", () => {

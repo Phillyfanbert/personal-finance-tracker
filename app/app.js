@@ -38,7 +38,7 @@ import { forecastCashFlow } from "./cashflow.js";
 import { findDeals, studentUpsell, eligibilityUpsells, matchService, bestFindingPerSubscription } from "./discounts.js";
 import { parseWithGemma, askGemma, warmUpGemma, embedText, QaAdviceRejectedError, plainDashes, buildPortfolioRecapPrompt, knownRecapFigures, generatePortfolioRecap } from "./gemma.js";
 import { deriveWikiFacts, answerQuestion, buildVerifiedContext, verifyAnswerFigures, isAboutOwnMoney, resolveRange, resolveMonths, resolveTrips, CONTEXT_WINDOW_MONTHS } from "./wiki.js";
-import { tripReport, tripStatus, suggestedTrip, sortTrips, tripNameKey, untaggedInTrip, tripDateRange, originalAmountLabel, daysInclusive, COMMON_CURRENCIES } from "./trips.js";
+import { tripReport, tripStatus, suggestedTrip, tripsCovering, TRIP_DATE_MIN, TRIP_DATE_MAX, sortTrips, tripNameKey, untaggedInTrip, tripDateRange, originalAmountLabel, daysInclusive, COMMON_CURRENCIES } from "./trips.js";
 import { computeNetWorth, netWorthCaveats } from "./networth.js";
 import { BANK_NAMES } from "./bankNames.js";
 import { TOUR_STEPS, visibleSteps, clampStep } from "./tour.js";
@@ -3937,6 +3937,7 @@ function limitRefusal(error) {
   }
   if (error.code === "23514" && /_length\b/.test(said)) return "Some of that text is longer than the app keeps, so nothing was saved. Shorten it and try again.";
   if (error.code === "23514" && /_symbol_shape\b/.test(said)) return "A ticker can only use letters, numbers, dots and dashes, up to 15 characters. Nothing was saved.";
+  if (error.code === "23514" && /trips_dates_in_range\b/.test(said)) return "A trip's dates have to fall between 2000 and 2100. Check the year. Nothing was saved.";
   return null;
 }
 // What a refused write says on screen: the limit in words when it is one,
@@ -5905,8 +5906,9 @@ async function restoreDeletedExpenses(rows, what) {
     || chargeRefusalReason(net.map(([accountId, amount]) => ({ accountId, amount, sign: +1 })))
     || owedFloorError(net.map(([accountId, amount]) => ({ accountId, amount, sign: +1 })));
   if (blocked) { toast(`Cannot undo. ${blocked}`, "error"); return; }
+  const restoreRows = await withLiveTrips(rows);
   const { message } = await moneyTx([
-    { op: "insert", table: "expenses", rows: rows.map(withLiveTrip) },
+    { op: "insert", table: "expenses", rows: restoreRows },
     ...net.flatMap(([accountId, amount]) => chargeSteps(accountId, amount, +1)),
   ]);
   if (message) { toast(`Cannot undo. ${message}`, "error"); return; }
@@ -5969,10 +5971,20 @@ async function undoExpense(row) {
 }
 
 const isImported = (row) => row.source === "import";
-// An expense being put back keeps its trip only if that trip still exists. A
-// trip deleted in the meantime would otherwise refuse the whole undo over a
-// label, and the money with it.
-const withLiveTrip = (row) => (row.trip_id && !tripById(row.trip_id) ? { ...row, trip_id: null } : row);
+// Expenses being put back keep their trip unless the database says that trip
+// is gone. A trip deleted in the meantime would otherwise refuse the whole
+// undo over a label, and the money with it. Asked rather than judged from
+// this device's list, which can be missing a trip made on another device:
+// dropping that label would quietly take the expense off a trip that exists.
+// A failed check keeps every label, since none is known to be gone.
+async function withLiveTrips(rows) {
+  const unknown = [...new Set(rows.map((r) => r.trip_id).filter((id) => id && !tripById(id)))];
+  if (!unknown.length) return rows;
+  const { data, error } = await sb.from("trips").select("id").in("id", unknown);
+  if (error) return rows;
+  const live = new Set((data || []).map((t) => t.id));
+  return rows.map((r) => (r.trip_id && !tripById(r.trip_id) && !live.has(r.trip_id) ? { ...r, trip_id: null } : r));
+}
 
 // Sums the rows to reverse per ACCOUNT before touching any balance, so a
 // batch makes one balance step per account rather than one per row.
@@ -6304,11 +6316,16 @@ function openEdit(row) {
   $("eCategory").value = row.category ?? CATEGORIES[0];
   $("eAccount").value = row.account_id ?? "";
   $("eDate").value = row.occurred_at ?? localDateISO();
-  $("eTrip").value = row.trip_id && tripById(row.trip_id) ? row.trip_id : "";
+  const knownTrip = !!(row.trip_id && tripById(row.trip_id));
+  $("eTrip").value = knownTrip ? row.trip_id : "";
   tripPickerPrev.eTrip = $("eTrip").value;
+  eTripTouched = false;
+  editUnknownTripId = row.trip_id && !knownTrip ? row.trip_id : null;
   $("eOrigAmount").value = row.original_amount ?? "";
   $("eOrigCurrency").value = row.original_currency ?? "";
   syncOrigRow("e");
+  showEditTripHint();
+  if (editUnknownTripId) refreshTripsForEdit(row);
   capBackwardLookingDates(); // re-stamped on open: an app left open past midnight would otherwise cap to yesterday
   $("eLearn").checked = true;
   // Money back on money back is not a thing, so the control is not offered on
@@ -6564,7 +6581,11 @@ $("editSave").onclick = async () => {
     flagField("eAccount", "That account is no longer available. Pick another one.");
     return toast("That account is no longer available", "error");
   }
-  const tripPick = readTripFields("e");
+  // A trip this device has not loaded stays exactly as stored, local amount
+  // included, unless the person picked something else in the box.
+  const tripPick = editUnknownTripId && !eTripTouched
+    ? { trip_id: editing.trip_id, original_amount: editing.original_amount ?? null, original_currency: editing.original_currency ?? null }
+    : readTripFields("e");
   if (tripPick.error) { flagField(tripPick.field, tripPick.error); return toast(tripPick.error, "error"); }
   if (!(await confirmLargeAmount(amount, "this expense"))) { flagField("eAmount"); return; }
   // No separate Payment field - same as quick-add, the account IS the
@@ -6704,8 +6725,9 @@ async function restoreDeletedExpense(row) {
   // A refund (negative) going back onto a card lowers what is owed, which is
   // money coming in, so it is refused rather than floored at $0, the same as
   // recording the refund was.
+  const [restoreRow] = await withLiveTrips([row]);
   const { message } = await moneyTx([
-    { op: "insert", table: "expenses", row: withLiveTrip(row) },
+    { op: "insert", table: "expenses", row: restoreRow },
     ...(isImported(row) ? [] : chargeSteps(row.account_id, amount, +1)),
   ]);
   if (message) { toast(`Cannot undo. ${message}`, "error"); return; }
@@ -6786,6 +6808,33 @@ async function reloadTripsAndExpenses() {
 
 // ---- the Trip box (Quick Add and the edit sheet) ----
 const tripPickerPrev = { fTrip: "", eTrip: "" };
+// The edit sheet's expense can be on a trip this device has not loaded (made
+// on another device since this one last loaded trips). The box cannot show
+// it, so it reads No trip, and saving must not take that as "take it off".
+// The trip is left alone until the person changes the box, and the list is
+// reloaded in the background so the box can show it.
+let editUnknownTripId = null;
+let eTripTouched = false;
+
+function showEditTripHint() {
+  const on = !!editUnknownTripId && !eTripTouched;
+  $("eTripHint").textContent = on ? "This expense is on a trip this device has not loaded yet. It stays on that trip unless you pick another one here." : "";
+  $("eTripHint").classList.toggle("hidden", !on);
+}
+
+async function refreshTripsForEdit(row) {
+  await reloadTripsAndExpenses();
+  if (editing !== row || eTripTouched || editUnknownTripId !== row.trip_id || tripsLoadError) return;
+  if (tripById(row.trip_id)) {
+    $("eTrip").value = row.trip_id;
+    tripPickerPrev.eTrip = row.trip_id;
+    syncOrigRow("e");
+  }
+  // Either way the trip's fate is now known: shown in the box, or confirmed
+  // deleted (the database has already taken the label off this expense).
+  editUnknownTripId = null;
+  showEditTripHint();
+}
 // True once the person picked a trip themselves. Until then the box follows
 // the expense's date; after, nothing the app does changes their choice.
 let tripChosenByHand = false;
@@ -6810,8 +6859,13 @@ function applyTripSuggestion() {
   const t = suggestedTrip(trips, date);
   $("fTrip").value = t ? t.id : "";
   tripPickerPrev.fTrip = $("fTrip").value;
-  $("fTripHint").textContent = t ? `Filled in because ${dayWords(date)} is during ${t.name}. Pick No trip if this was not part of it.` : "";
-  $("fTripHint").classList.toggle("hidden", !t);
+  // A trip with no last day is never filled in, so when the only trip
+  // covering the date is one, the reason it was not is said here.
+  const covering = tripsCovering(trips, date);
+  const open = !t && covering.length === 1 && !covering[0].end_date ? covering[0] : null;
+  $("fTripHint").textContent = t ? `Filled in because ${dayWords(date)} is during ${t.name}. Pick No trip if this was not part of it.`
+    : open ? `${open.name} has no last day set, so it is not filled in. Pick it if this was part of the trip.` : "";
+  $("fTripHint").classList.toggle("hidden", !t && !open);
   syncOrigRow("f", { prefill: !!t });
 }
 
@@ -6847,6 +6901,7 @@ function onTripPicked(p) {
   }
   tripPickerPrev[`${p}Trip`] = sel.value;
   if (p === "f") { tripChosenByHand = true; $("fTripHint").classList.add("hidden"); }
+  if (p === "e") { eTripTouched = true; showEditTripHint(); }
   syncOrigRow(p, { prefill: true });
 }
 $("fTrip").addEventListener("change", () => onTripPicked("f"));
@@ -6873,9 +6928,12 @@ function readTripFields(p) {
   if (amtEl.validity.badInput) return { error: "The local amount is not a number the app can read. Use digits only, like 45.50.", field: `${p}OrigAmount` };
   const raw = amtEl.value.trim();
   const code = $(`${p}OrigCurrency`).value.trim().toUpperCase();
-  if (!raw && !code) return { ...none, trip_id: id };
+  // No local amount means none is recorded, whatever the code box says. The
+  // code is filled in for you from the trip's last expense, so it holding a
+  // value is not a sign anything was meant to be entered.
+  if (!raw) return { ...none, trip_id: id };
   const amt = parseFloat(raw);
-  if (!raw || !(amt > 0)) return { error: "Enter what you paid in local money, or clear the currency code.", field: `${p}OrigAmount` };
+  if (!(amt > 0)) return { error: "The local amount has to be more than zero. Clear it if you do not want to record one.", field: `${p}OrigAmount` };
   if (!/^[A-Z]{3}$/.test(code)) return { error: "Enter a three-letter currency code, like EUR or JPY, or clear the local amount.", field: `${p}OrigCurrency` };
   return { trip_id: id, original_amount: Math.round(amt * 100) / 100, original_currency: code };
 }
@@ -6917,7 +6975,7 @@ function renderTrips() {
   $("tripsEmpty").classList.toggle("hidden", trips.length > 0);
   const today = localDateISO();
   list.innerHTML = sortTrips(trips).map((t) => {
-    const rep = tripReport(t, rowsForTrip(t), today);
+    const rep = tripReport(t, rowsForTrip(t), today, { days: false });
     const when = rep.status === "underway" ? " · under way" : rep.status === "upcoming" ? " · coming up" : "";
     // "-" rather than $0 when the expenses did not load: a total of nothing
     // would state the trip cost nothing, which is the one thing not known.
@@ -6937,13 +6995,16 @@ function renderTripNow() {
   const now = sortTrips(trips).filter((t) => tripStatus(t, today) === "underway");
   if (!now.length) { card.classList.add("hidden"); card.innerHTML = ""; return; }
   card.innerHTML = now.map((t, i) => {
-    const rep = tripReport(t, rowsForTrip(t), today);
-    const day = rep.plannedDays ? `day ${rep.daysSoFar} of ${rep.plannedDays}` : `day ${rep.daysSoFar}, no last day set yet`;
+    const rep = tripReport(t, rowsForTrip(t), today, { days: false });
+    const day = rep.plannedDays ? `day ${rep.daysSoFar} of ${rep.plannedDays}` : `day ${rep.daysSoFar}`;
+    // An open-ended trip is never filled in for you, so the line says so: a
+    // purchase on it has to be put there by hand until it has a last day.
+    const open = rep.plannedDays ? "" : " No last day is set, so new spending is not put on it for you.";
     const spent = tripExpensesError ? "" : `, ${fmt(rep.total)} so far`;
     const budget = rep.budget == null || tripExpensesError ? ""
       : rep.budgetLeft >= 0 ? `, ${fmt(rep.budgetLeft)} left of the budget` : `, ${fmt(-rep.budgetLeft)} over the budget`;
     return `<div style="display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);${i ? "margin-top:var(--sp-2)" : ""}">
-      <div style="min-width:0;font-size:var(--fs-sm)"><strong>${esc(t.name)}</strong>: ${day}${spent}${budget}.</div>
+      <div style="min-width:0;font-size:var(--fs-sm)"><strong>${esc(t.name)}</strong>: ${day}${spent}${budget}.${open}</div>
       <button type="button" class="secondary btn-sm" data-open-trip="${esc(t.id)}" aria-label="See the ${esc(t.name)} trip report">See trip</button>
     </div>`;
   }).join("");
@@ -7112,9 +7173,24 @@ async function renderTripUntagged(trip, today, seq) {
   $("tripUntaggedAddBtn").onclick = async () => {
     const ids = [...el.querySelectorAll(".trip-untagged-pick:checked")].map((c) => c.value);
     if (!ids.length) return toast("Tick the expenses that belong to this trip first");
-    // Each expects to still have no trip, so one tagged elsewhere meanwhile
-    // refuses the batch rather than being moved off the other trip.
-    const { message } = await moneyTx(ids.map((id) => ({ op: "update", table: "expenses", id, set: { trip_id: trip.id }, expect: { trip_id: null } })), { reloadActivity: false });
+    // Money back on a ticked purchase comes along, as it does from the edit
+    // sheet and the bulk bar: left behind, the trip would show the purchase
+    // at full price, and deleting the trip with its expenses would then be
+    // refused over a refund that is not on it. Read from the database, since
+    // a refund can be dated after the trip and outside every cache.
+    const addBtn = $("tripUntaggedAddBtn");
+    addBtn.disabled = true;
+    const { data: refundRows, error: refundErr } = await sb.from("expenses").select("id, trip_id").in("refund_of", ids);
+    if (refundErr) { addBtn.disabled = false; return toast(dbMessage(refundErr), "error"); }
+    // Each expects the trip it has now (none, for the ticked purchases), so
+    // one tagged elsewhere meanwhile refuses the batch rather than being
+    // moved off the other trip.
+    const { message } = await moneyTx([
+      ...ids.map((id) => ({ op: "update", table: "expenses", id, set: { trip_id: trip.id }, expect: { trip_id: null } })),
+      ...(refundRows || []).filter((r) => r.trip_id !== trip.id)
+        .map((r) => ({ op: "update", table: "expenses", id: r.id, set: { trip_id: trip.id }, expect: { trip_id: r.trip_id ?? null } })),
+    ], { reloadActivity: false });
+    addBtn.disabled = false;
     if (message) return toast(message, "error");
     await loadExpenses();
     toast(`Added ${ids.length} expense${ids.length === 1 ? "" : "s"} to ${trip.name}`);
@@ -7157,6 +7233,11 @@ $("tripSaveBtn").onclick = async () => {
   const start = $("tripStart").value;
   if (!start) { flagField("tripStart", "Pick the first day of the trip."); return toast("Pick the first day"); }
   const end = $("tripEnd").value || null;
+  // A mistyped year (0202, 20266) is refused here and by the database: a trip
+  // reaching back centuries would have the report count every day of it.
+  const yearsSaid = "A trip's dates have to fall between 2000 and 2100. Check the year.";
+  if (start < TRIP_DATE_MIN || start > TRIP_DATE_MAX) { flagField("tripStart", yearsSaid); return toast("Check the year of the first day", "error"); }
+  if (end && end > TRIP_DATE_MAX) { flagField("tripEnd", yearsSaid); return toast("Check the year of the last day", "error"); }
   if (end && end < start) { flagField("tripEnd", "The last day cannot be before the first day."); return toast("The last day is before the first day", "error"); }
   const budgetEl = $("tripBudgetInput");
   if (budgetEl.validity.badInput) { flagField("tripBudgetInput", "That is not a number the app can read. Use digits only, like 1500."); return toast("Check the budget", "error"); }
@@ -7185,6 +7266,7 @@ $("tripSaveBtn").onclick = async () => {
     $(pickInto).value = saved.id;
     tripPickerPrev[pickInto] = saved.id;
     if (pickInto === "fTrip") { tripChosenByHand = true; $("fTripHint").classList.add("hidden"); }
+    if (pickInto === "eTrip") { eTripTouched = true; showEditTripHint(); }
     syncOrigRow(pickInto === "fTrip" ? "f" : "e");
   }
   toast(`Saved ${name}`);
@@ -11490,8 +11572,8 @@ $("qaAskBtn").onclick = async () => {
     // be answered with everything spent in 2026.
     const namedTrips = resolveTrips(question, trips);
     if (namedTrips.length) {
-      const summaries = trips.map((t) => ({ trip: t, report: tripExpensesError ? null : tripReport(t, rowsForTrip(t), localDateISO()), dateRange: tripDateRange(t) }));
-      const answer = answerQuestion(question, { expenses: allExpenses, trips: summaries, today: new Date() });
+      const summaries = trips.map((t) => ({ trip: t, report: tripExpensesError ? null : tripReport(t, rowsForTrip(t), localDateISO(), { days: false }), dateRange: tripDateRange(t) }));
+      const answer = answerQuestion(question, { expenses: allExpenses, trips: summaries, accounts, today: new Date() });
       if (answer) { showQaAnswer(answer.answer, "computed"); return; }
       $("qaStatus").textContent = tripExpensesError
         ? "That trip's expenses did not load, so there is no answer to give. Try again in a moment."

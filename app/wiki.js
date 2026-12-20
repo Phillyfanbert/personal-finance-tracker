@@ -409,7 +409,7 @@ export function resolveRange(question, today = new Date()) {
  *
  * @returns {{answer:string, figures:object}|null}
  */
-export function answerQuestion(question, { expenses = [], subscriptions = [], income = [], facts = [], balances = null, typical = null, history = null, trips = [], today = new Date() } = {}) {
+export function answerQuestion(question, { expenses = [], subscriptions = [], income = [], facts = [], balances = null, typical = null, history = null, trips = [], accounts = [], today = new Date() } = {}) {
   // A trip is tried FIRST, because its name is the most specific thing a
   // question can carry and the other paths misread it: "New York 2026" holds
   // a year, and would be answered with everything spent in 2026.
@@ -417,7 +417,7 @@ export function answerQuestion(question, { expenses = [], subscriptions = [], in
   if (named.length) {
     if (named.length > 1) return null;
     const summary = trips.find((t) => t.trip === named[0]);
-    return answerFromTrip(question, summary, { expenses, today });
+    return answerFromTrip(question, summary, { expenses, accounts, today });
   }
   const direct = answerFromTransactions(question, { expenses, subscriptions, income, balances, typical, history, today });
   if (direct) return direct;
@@ -878,14 +878,19 @@ export function resolveTrips(question, trips = []) {
  * Answer a question about one trip from its report, the same tripReport()
  * figures the trip's own sheet shows, so the two cannot disagree. Declines
  * (null) rather than answering a narrower question than the report covers:
- * money coming in, or a period named on top of the trip ("in New York 2026
- * last week").
+ * money coming in, a period named on top of the trip ("in New York 2026 last
+ * week"), a place, a card or an account, a count, a comparison, or a category
+ * asked about together with its biggest expense or its daily rate. The report
+ * holds none of those, and the whole trip's figure under an "Exact" label
+ * would be the right number for a different question.
  */
-function answerFromTrip(question, summary, { expenses = [], today = new Date() } = {}) {
+function answerFromTrip(question, summary, { expenses = [], accounts = [], today = new Date() } = {}) {
   if (!summary || !summary.report) return null;
   const { trip, report: r, dateRange } = summary;
   const nameRe = new RegExp(`(?<![a-z0-9])${trip.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "g");
-  const rest = String(question || "").toLowerCase().replace(nameRe, " ");
+  // The name is swapped for a mark rather than removed, so "spent at New York
+  // 2026 in total" does not read as "at in", which looks like a place.
+  const rest = String(question || "").toLowerCase().replace(nameRe, " # ");
   if (resolveRange(rest, today) || resolveMonths(rest, today).length) return null;
   if (/\b(earn|earned|earning|income|salary|wages|paycheck|came in|got paid|was paid)\b/.test(rest)) return null;
   const where = `${trip.name} (${dateRange})`;
@@ -899,13 +904,29 @@ function answerFromTrip(question, summary, { expenses = [], today = new Date() }
     return { answer: `${where} ${r.status === "finished" ? "lasted" : "runs for"} ${days(r.plannedDays)}.`, figures: {} };
   }
   const asksBiggest = /\b(biggest|largest|most expensive)\b/.test(rest);
+  const asksPerDay = /\b(per day|a day|each day|daily)\b/.test(rest);
   const asksSpend = /\b(spend|spent|spending|cost|costs|paid|pay|how much|total|per day|a day|each day|daily)\b/.test(rest);
   if (!asksSpend && !asksBiggest) return null;
+  // Narrower than anything the report is scoped by. "How many" (other than
+  // days, answered above), an average that is not per day, a comparison
+  // (other than against the budget, which the answer states), a way of
+  // paying, an account, or a place.
+  if (/\b(how many|how often|number of)\b/.test(rest)) return null;
+  if (/\baverage\b/.test(rest) && !asksPerDay) return null;
+  if (/\b(more than|less than|compare|compared|comparison|versus|vs|than)\b/.test(rest) && !/\bbudget\b/.test(rest)) return null;
+  if (/\b(cash|card|cards|credit|debit)\b/.test(rest)) return null;
+  if (accounts.some((a) => [a.name, a.bank_name].some((n) => String(n || "").trim().length > 2 && mentionsWholeWord(rest, n)))) return null;
 
   // Every category the app knows, not only the ones used so far: a question
   // about shopping on a trip with no shopping in it is answered "nothing",
-  // never with the trip's whole total.
-  const category = resolveCategory(rest, [...expenses, ...Object.keys(CATEGORY_SYNONYMS).map((c) => ({ category: c }))]);
+  // never with the trip's whole total. Two categories named is a comparison
+  // or a sum this does not do.
+  const known = [...new Set([...categoriesIn(expenses), ...Object.keys(CATEGORY_SYNONYMS)])];
+  const categoryHits = known.filter((c) => [c, ...(CATEGORY_SYNONYMS[c] || [])].some((t) => mentionsWholeWord(rest, t)));
+  if (categoryHits.length > 1) return null;
+  const category = categoryHits[0] || null;
+  if (!category && (resolveMerchant(rest, expenses) || /\bat\s+(?!all\b|least\b|most\b)[a-z]/.test(rest))) return null;
+  if (category && (asksBiggest || asksPerDay)) return null;
   if (category) {
     const hit = r.byCategory.find((c) => c.label === category);
     const v = hit ? hit.value : 0;

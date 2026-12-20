@@ -5,7 +5,7 @@
 -- rolls back everything the test wrote, so it cannot leave a row behind
 -- however it is run, autocommit included. Read the error's text:
 --
---   money tests: 80 passed, 0 failed
+--   money tests: 81 passed, 0 failed
 --
 -- and anything after "failed:" names what broke. Every row it writes is a
 -- test row (named "ZZ test ..."), written as the first signed-in user under
@@ -33,9 +33,9 @@
 --      follow at most 50 companies outside the public list.
 --   H  one account cannot fill the database (95): rows per account, text
 --      length, the shape of a ticker, and saved earlier versions per day.
---   I  trips (96): a tag on an expense and the amount as paid abroad, a trip
---      only its owner can see or tag, and deleting a trip with its expenses
---      and undoing it, each as one transaction.
+--   I  trips (96, 97): a tag on an expense and the amount as paid abroad, a
+--      trip only its owner can see or tag, no mistyped year, and deleting a
+--      trip with its expenses and undoing it, each as one transaction.
 
 do $$
 declare
@@ -525,6 +525,11 @@ begin
   begin
     insert into trips (name, start_date, end_date) values ('ZZ test backwards', current_date, current_date - 1);
     failed := failed || 'I3 a trip ending before it started was saved'::text;
+  exception when check_violation then passed := passed + 1; end;
+  -- A mistyped year (97).
+  begin
+    insert into trips (name, start_date, end_date) values ('ZZ test year', date '0202-06-03', date '2026-06-09');
+    failed := failed || 'I3 a trip starting in the year 202 was saved'::text;
   exception when check_violation then passed := passed + 1; end;
 
   -- I4. The local amount comes with a three-letter code, both or neither, on

@@ -293,8 +293,15 @@ function wireBusyButtons() {
     if (typeof original !== "function" || btn.dataset.busyWired) continue;
     btn.dataset.busyWired = "1";
     btn.onclick = function (ev) {
+      // A handler that relabels its own button before its first await
+      // ("Signing in...") manages that button itself. trackBusy only sees the
+      // button after that, so it would remember "Signing in..." as the label
+      // and put it back when the work ended: after a wrong password the button
+      // read "Signing in..." for good and looked stuck. Such a button gets the
+      // busy bar and nothing else.
+      const before = btn.innerHTML;
       const result = original.call(this, ev);
-      if (result && typeof result.then === "function") return trackBusy(result, btn);
+      if (result && typeof result.then === "function") return trackBusy(result, btn.innerHTML === before ? btn : null);
       return result;
     };
   }
@@ -749,12 +756,55 @@ $("passwordSignInBtn").onclick = async () => {
   $("passwordSignInBtn").disabled = true;
   $("passwordSignInBtn").textContent = "Signing in...";
   $("passwordAuthMsg").textContent = "Signing in...";
-  const { error } = await sb.auth.signInWithPassword({ email, password });
+  let error = null;
+  try {
+    ({ error } = await sb.auth.signInWithPassword({ email, password }));
+  } catch (e) {
+    error = e;
+  }
   $("passwordSignInBtn").disabled = false;
   $("passwordSignInBtn").textContent = "Sign in";
-  $("passwordAuthMsg").textContent = error ? error.message : "";
-  if (error) { flagField(["email", "password"]); toast("Couldn't sign in"); }
+  if (!error) { $("passwordAuthMsg").textContent = ""; return; }
+  // A wrong email or password is the common case, so it gets plain words and
+  // the password box is emptied and focused for the next try. The sign-in
+  // service never says which of the two was wrong, and neither does this.
+  const wrong = error.code === "invalid_credentials" || /invalid login credentials/i.test(error.message || "");
+  const offline = !wrong && (error.name === "AuthRetryableFetchError" || /fetch|network/i.test(error.message || ""));
+  const said = wrong ? "That email and password do not match. Check them and try again. Forgot your password? Send yourself a magic link below, then set a new one from Profile."
+    : offline ? "Could not reach the sign-in service. Check your connection and try again."
+    : error.message || "Could not sign in. Try again.";
+  $("passwordAuthMsg").textContent = said;
+  if (wrong) {
+    flagField(["email", "password"]);
+    $("password").value = "";
+    $("password").focus();
+  }
+  toast(wrong ? "Email or password did not match" : "Couldn't sign in", "error");
 };
+// Return (or Go on a phone keyboard) signs in from either box. The form is
+// never submitted for real: it is there so the phone offers to save and fill
+// the password.
+for (const id of ["email", "password"]) {
+  $(id).addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" || ev.isComposing) return;
+    ev.preventDefault();
+    if (!$("passwordSignInBtn").disabled) $("passwordSignInBtn").click();
+  });
+}
+$("passwordForm").addEventListener("submit", (ev) => ev.preventDefault());
+
+// Inside the home-screen app a magic link cannot help: the phone opens it in
+// Safari, whose sign-in is kept apart from the app's. So the screen says so
+// there, and the install tip (which is for the browser) is hidden.
+function runningInstalled() {
+  return window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+}
+function renderInstalledSignIn() {
+  const installed = runningInstalled();
+  $("installedLinkNote").classList.toggle("hidden", !installed);
+  $("installNote").classList.toggle("hidden", installed);
+}
+renderInstalledSignIn();
 $("signOutBtn").onclick = async () => { await sb.auth.signOut(); location.reload(); };
 
 // Whose data is loaded (or loading). A session announced again for the same
@@ -14748,8 +14798,8 @@ $("setPasswordBtn").onclick = async () => {
   // Twelve, not the sign-in service's own minimum of six: this password is
   // all that stands between someone and their whole financial record.
   if (!pw || pw.length < MIN_PASSWORD_LENGTH) { flagField("pNewPassword"); return toast(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`); }
-  // Manages its own label, so wireBusyButtons() leaves it alone (dataset.busy
-  // is already set by the time the wrapper would swap it).
+  // Manages its own label, so wireBusyButtons() leaves the button alone (it
+  // sees the label change before the first await).
   $("setPasswordBtn").disabled = true;
   $("setPasswordBtn").textContent = "Saving...";
   const { error } = await sb.auth.updateUser({ password: pw });

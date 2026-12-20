@@ -1062,17 +1062,25 @@
       <h1>Personal Finance Tracker</h1>
       <div class="card">
         <p class="muted">Sign in with your password. Haven't set one yet? Send yourself a magic link below, then set a password from Profile once you're in.</p>
+        <!-- A form so the phone offers to save the password and fill it in
+             next time, which matters most on the home-screen app. The fields
+             carry no name attribute, so even a submit that somehow got past
+             the handler could never put them in an address. -->
+        <form id="passwordForm" autocomplete="on" novalidate>
         <label for="email">Email</label>
-        <input id="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" />
+        <input id="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="you@example.com" />
         <div style="height:10px"></div>
         <label for="password">Password</label>
         <input id="password" type="password" autocomplete="current-password" placeholder="Password" />
         <div style="height:10px"></div>
-        <button id="passwordSignInBtn">Sign in</button>
-        <p id="passwordAuthMsg" class="muted" style="margin-top:12px"></p>
+        <button type="button" id="passwordSignInBtn">Sign in</button>
+        </form>
+        <p id="passwordAuthMsg" class="muted" style="margin-top:12px" role="status"></p>
         <div class="muted" style="text-align:center;font-size:12px;margin:16px 0">or</div>
-        <button class="secondary" id="signInBtn">Send magic link instead</button>
-        <p id="authMsg" class="muted" style="margin-top:12px"></p>
+        <button type="button" class="secondary" id="signInBtn">Send magic link instead</button>
+        <p id="authMsg" class="muted" style="margin-top:12px" role="status"></p>
+        <!-- Shown only inside the home-screen app (renderInstalledSignIn). -->
+        <p id="installedLinkNote" class="muted hidden" style="font-size:12px;margin:0">A magic link always opens in Safari, not in this app, so it cannot sign you in here. Use it only to get in and set a password (Profile, then Account security), then come back and sign in here with that password.</p>
       </div>
       <!-- iOS gives a home-screen icon its own storage, separate from
            Safari - a magic link always opens in Safari, so a session from
@@ -1080,7 +1088,7 @@
            signed out no matter how many links you click). Signing in with
            a password happens in whichever window is already open, so it's
            the only path that actually keeps the installed icon signed in. -->
-      <p class="muted" style="font-size:12px">First time on iPhone? After signing in, tap Share → “Add to Home Screen” to install. Use your password (not a magic link) to sign in on the installed icon, or it won't stay signed in.</p>
+      <p class="muted" style="font-size:12px" id="installNote">First time on iPhone? After signing in, tap Share, then “Add to Home Screen”. Add it once: each icon you add is signed in separately, so remove any extra ones by pressing and holding them. Sign in on the icon with your password, not a magic link.</p>
     </div>
 
     <!-- Modals sit outside this landmark deliberately: they are overlays

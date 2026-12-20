@@ -1,90 +1,202 @@
 #!/usr/bin/env python3
-"""Generate the app's launcher and favicon PNGs.
+"""Draw the app's mark and generate its launcher and favicon PNGs.
 
-Three gold coins caught mid-fall: the same shape as the in-app mark
-(.brand-mark in app/index.html), so the two must be changed together.
-Redesigned from an ascending-bars chart (2026-09-15) - bars read as "growth
-over time", generic fintech iconography that fits almost any tracker and
-said nothing specific. Gold reads as money on its own, with no name-specific
-pun required, which is why the mark survived every naming attempt tried and
-dropped in this session (2026-09-16) unchanged: three coins cascading toward
-a single landing point reads as coins going INTO a well - the same gesture
-as tossing a coin into a wishing well. The app currently has no branded
-name; manifest.json's "name" is "Personal Finance Tracker" and "short_name"
-is "PF Tracker" (the home-screen label).
+The mark is three coins caught mid-fall, smallest and highest first: bronze,
+then silver, then gold landing at the bottom, each stamped with a dollar sign.
+Three coins cascading toward one landing point read as coins going INTO a
+well, the same gesture as tossing a coin into a wishing well.
 
-Colours are the app's own tokens, pre-composited onto the dark ground so the
-PNGs need no transparency:
-    --bg               #0f172a  (background)
-    --series-2 (gold)  #EEDD88  (the two falling coins, at 55% and 85%)
-    --accent           #38bdf8  (the coin that has landed)
-    --border-strong    #708098  (the rim on every coin)
+ONE drawing feeds everything, so the in-app mark and the home-screen icon
+cannot drift apart:
 
-The rim matters, not just for looking like a coin. The identity palette
-(--series-1..8) is tuned so its eight hues separate from EACH OTHER under
-colour vision deficiency, not so any one of them clears a contrast floor
-against a background. That is why those colours are exempt from the 3:1
-non-text minimum in the one place they are normally used: as adjacent
-segments of a stacked bar that always sums to 100%, where no track is ever
-exposed behind them. A floating circle is not that case and has no such
-exemption - on its own, --series-2 is far too pale to hold an edge against a
-light surface. So every coin gets a real border-strong ring, which is the
-same fix .acct-circle already uses for the identical reason.
+    app/icons/brand-mark.svg   written here; the app shows it as an <img>
+    app/icons/icon-*.png       that same SVG on the dark ground, rendered by
+                               headless Chrome and downsampled with Pillow
 
-The geometry sits inside the maskable safe zone (the middle 80% of the
-canvas), so a platform that crops the icon to a circle does not clip a coin.
+Chrome rather than an SVG library because none is installed here and Chrome
+is the renderer that matters: it draws the PNG exactly as a browser draws
+the in-app mark. Set CHROME to its path if it is not in the default place.
+
+The metal colours are fixed artwork, not theme colours: gold is gold in both
+themes. Every coin has a dark milled edge and a bright face, so it holds its
+outline on the dark topbar and on the light one without the border-strong
+ring the old flat circles needed.
+
+The launcher geometry stays inside the maskable safe zone (a circle of 40%
+of the canvas around its centre), checked below, so a platform that crops
+the icon to a circle does not clip a coin.
 
     python3 tools/make-icons.py
 """
 
-from PIL import Image, ImageDraw
+import math
+import os
+import subprocess
+import tempfile
+from pathlib import Path
 
-BG = (15, 23, 42)
-GOLD = (238, 221, 136)
-BLUE = (56, 189, 248)
-RIM = (112, 128, 152)   # --border-strong, dark theme - the icon's ground is always dark
+from PIL import Image
 
-# center-x, center-y, radius, colour, alpha (None = solid)
-COINS = [
-    (150, 160, 36, GOLD, 0.55),
-    (250, 260, 50, GOLD, 0.85),
-    (380, 350, 68, BLUE, None),
-]
-CANVAS = 512
-SUPERSAMPLE = 8
-RIM_WIDTH = 5  # at the 512 scale; scaled up with SUPERSAMPLE below
-
+ROOT = Path(__file__).resolve().parent.parent
+MARK = ROOT / "app/icons/brand-mark.svg"
 SIZES = {
-    512: "app/icons/icon-512.png",   # manifest, "any" and "maskable"
-    192: "app/icons/icon-192.png",   # manifest
-    180: "app/icons/icon-180.png",   # apple-touch-icon wants exactly 180
-    32:  "app/icons/icon-32.png",    # the browser tab
+    512: ROOT / "app/icons/icon-512.png",   # manifest, "any" and "maskable"
+    192: ROOT / "app/icons/icon-192.png",   # manifest
+    180: ROOT / "app/icons/icon-180.png",   # apple-touch-icon wants exactly 180
+    32:  ROOT / "app/icons/icon-32.png",    # the browser tab
+}
+GROUND = "#0f172a"   # --bg, dark theme: the launcher ground is always dark
+CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+
+# Each metal from brightest to darkest: highlight, light, mid, dark, deep, edge.
+METALS = {
+    "gold":   ("#FFF6C8", "#F9D96B", "#E2B43A", "#B98822", "#7C5512", "#4E3407"),
+    "silver": ("#FFFFFF", "#EEF1F5", "#C6CDD6", "#929BA7", "#5D6571", "#3B414A"),
+    "bronze": ("#FFD3AA", "#E8A266", "#C98042", "#9A5A2C", "#66391A", "#42230F"),
 }
 
+# The coin is drawn once on a 64-unit square, centred at 32,32 with an outer
+# edge of radius 31 (the drop shadow reaches just past it, inside the square).
+COIN_UNITS = 64
+COIN_RADIUS = 31
 
-def over(fg, alpha, bg=BG):
-    """Flatten an alpha onto the ground, so no PNG carries transparency."""
-    return tuple(round(b + (f - b) * alpha) for f, b in zip(fg, bg))
+# The mark: viewBox 340 x 200, the same wide, low cascade the topbar has
+# always had. Centre x, centre y and diameter of each coin's outer edge.
+MARK_W, MARK_H = 340, 200
+PLACEMENT = [
+    ("bronze", 31, 52, 60),
+    ("silver", 136, 106, 92),
+    ("gold", 272, 132, 130),
+]
+
+# A stroked dollar sign: one S curve and the bar through it, in ONE path so
+# its bounding box is never zero-width (a lone vertical line would be).
+DOLLAR = (
+    "M39.6 25.2C38.2 22.4 35.4 21.2 32 21.2C27.4 21.2 24.6 23.6 24.6 27"
+    "C24.6 30.6 27.8 31.6 32 32.4C36.6 33.3 39.6 34.8 39.6 38.6"
+    "C39.6 42.1 36.4 44.2 32 44.2C28 44.2 25.2 42.6 24 40M32 16.8V48.6"
+)
+GLINT = "M17 11Q17.6 14.4 21 15Q17.6 15.6 17 19Q16.4 15.6 13 15Q16.4 14.4 17 11Z"
+
+# Milled edge: whole ridges around the circle, so there is no seam.
+REED_R, REED_COUNT = 29.7, 90
+REED_DASH = round(math.pi * REED_R / REED_COUNT, 4)
+# A ring of raised beads just inside the rim.
+BEAD_R, BEAD_COUNT = 20.6, 40
+BEAD_GAP = round(2 * math.pi * BEAD_R / BEAD_COUNT, 4)
 
 
-def render():
-    w = CANVAS * SUPERSAMPLE
-    img = Image.new("RGB", (w, w), BG)
-    draw = ImageDraw.Draw(img)
-    for cx, cy, r, colour, alpha in COINS:
-        fill = colour if alpha is None else over(colour, alpha)
-        rim = RIM if alpha is None else over(RIM, alpha)
-        s = SUPERSAMPLE
-        draw.ellipse(
-            [(cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s],
-            fill=fill, outline=rim, width=RIM_WIDTH * s,
+def stops(*pairs):
+    return "".join(f'<stop offset="{o}" stop-color="{c}"/>' for o, c in pairs)
+
+
+def coin_defs(name):
+    hi, light, mid, dark, deep, edge = METALS[name]
+    g = name
+    linear = lambda gid, x1, y1, x2, y2, body: (
+        f'<linearGradient id="{g}-{gid}" gradientUnits="userSpaceOnUse" '
+        f'x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}">{body}</linearGradient>'
+    )
+    defs = [
+        linear("edge", 12, 4, 52, 60, stops((0, dark), (0.55, deep), (1, edge))),
+        linear("rim", 12, 6, 52, 58, stops((0, hi), (0.28, light), (0.62, mid), (1, dark))),
+        linear("bevel", 14, 10, 50, 54, stops((0, deep), (0.5, mid), (1, hi))),
+        linear("glyph", 22, 16, 42, 50, stops((0, hi), (0.45, light), (1, mid))),
+        f'<radialGradient id="{g}-field" gradientUnits="userSpaceOnUse" cx="26" cy="24" r="30">'
+        f'{stops((0, light), (0.55, mid), (1, dark))}</radialGradient>',
+    ]
+    dollar = 'fill="none" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"'
+    symbol = f"""<symbol id="coin-{g}" viewBox="0 0 {COIN_UNITS} {COIN_UNITS}">
+  <circle cx="33.4" cy="34" r="30" fill="#000" opacity=".28"/>
+  <circle cx="32" cy="32" r="{COIN_RADIUS}" fill="url(#{g}-edge)"/>
+  <circle cx="32" cy="32" r="{REED_R}" fill="none" stroke="{deep}" stroke-width="2.4" stroke-dasharray="{REED_DASH} {REED_DASH}" opacity=".9"/>
+  <circle cx="32" cy="32" r="28.3" fill="url(#{g}-rim)"/>
+  <circle cx="32" cy="32" r="28.3" fill="none" stroke="{hi}" stroke-width=".7" opacity=".55"/>
+  <circle cx="32" cy="32" r="24.4" fill="none" stroke="url(#{g}-bevel)" stroke-width="1.6"/>
+  <circle cx="32" cy="32" r="23.6" fill="url(#{g}-field)"/>
+  <g clip-path="url(#coin-face)">
+    <path d="M4 40L40 4H52L4 52Z" fill="#fff" opacity=".13"/>
+    <path d="M14 58L58 14V20L20 58Z" fill="#fff" opacity=".07"/>
+  </g>
+  <circle cx="32.35" cy="32.45" r="{BEAD_R}" fill="none" stroke="{deep}" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="0 {BEAD_GAP}" opacity=".75"/>
+  <circle cx="32" cy="32" r="{BEAD_R}" fill="none" stroke="{light}" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="0 {BEAD_GAP}"/>
+  <path d="{DOLLAR}" transform="translate(.9 1.1)" stroke="{deep}" opacity=".85" {dollar}/>
+  <path d="{DOLLAR}" transform="translate(-.55 -.6)" stroke="{hi}" opacity=".9" {dollar}/>
+  <path d="{DOLLAR}" stroke="url(#{g}-glyph)" {dollar}/>
+  <path d="M6.6 25.2A26.3 26.3 0 0 1 29.7 5.8" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".6"/>
+  <path d="{GLINT}" fill="#fff" opacity=".85"/>
+</symbol>"""
+    return "".join(defs), symbol
+
+
+def mark_svg():
+    gradients, symbols = zip(*(coin_defs(m) for m in METALS))
+    uses = []
+    for metal, cx, cy, diameter in PLACEMENT:
+        size = diameter * COIN_UNITS / (2 * COIN_RADIUS)
+        x, y = cx - size / 2, cy - size / 2
+        assert x >= -0.5 and y >= -0.5 and x + size <= MARK_W + 0.5 and y + size <= MARK_H + 0.5, metal
+        uses.append(
+            f'<use href="#coin-{metal}" xlink:href="#coin-{metal}" '
+            f'x="{x:.2f}" y="{y:.2f}" width="{size:.2f}" height="{size:.2f}"/>'
         )
-    return img
+    return (
+        "<!-- Generated by tools/make-icons.py: edit that, not this file. -->\n"
+        f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+        f'viewBox="0 0 {MARK_W} {MARK_H}" width="{MARK_W}" height="{MARK_H}">\n'
+        f'<defs>{"".join(gradients)}'
+        f'<clipPath id="coin-face"><circle cx="32" cy="32" r="23.6"/></clipPath>\n'
+        + "\n".join(symbols)
+        + "\n</defs>\n"
+        + "\n".join(uses)
+        + "\n</svg>\n"
+    )
+
+
+def launcher_layout(canvas=512, width=375):
+    """Centre the mark on the canvas and prove every coin is in the safe zone."""
+    scale = width / MARK_W
+    left = (canvas - width) / 2
+    top = (canvas - MARK_H * scale) / 2
+    safe = canvas * 0.4
+    for metal, cx, cy, diameter in PLACEMENT:
+        x, y = left + cx * scale, top + cy * scale
+        reach = math.hypot(x - canvas / 2, y - canvas / 2) + diameter / 2 * scale
+        assert reach <= safe, f"{metal} coin reaches {reach:.1f}px, past the {safe:.1f}px safe zone"
+    return left, top, width, MARK_H * scale
+
+
+def render_launcher(work):
+    canvas, supersample = 512, 4
+    left, top, width, height = launcher_layout(canvas)
+    page = work / "icon.html"
+    page.write_text(
+        f'<!doctype html><html><body style="margin:0;width:{canvas}px;height:{canvas}px;'
+        f'overflow:hidden;background:{GROUND}">'
+        f'<img src="{MARK.as_uri()}" style="position:absolute;left:{left}px;top:{top}px;'
+        f'width:{width}px;height:{height}px"></body></html>'
+    )
+    shot = work / "icon.png"
+    subprocess.run(
+        [
+            CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+            f"--user-data-dir={work / 'profile'}", f"--force-device-scale-factor={supersample}",
+            f"--window-size={canvas},{canvas}", f"--screenshot={shot}", page.as_uri(),
+        ],
+        check=True, capture_output=True, timeout=120,
+    )
+    master = Image.open(shot).convert("RGB")
+    want = canvas * supersample
+    assert master.size == (want, want), f"Chrome rendered {master.size}, expected {want}x{want}"
+    return master
 
 
 if __name__ == "__main__":
-    master = render()
-    for size, path in SIZES.items():
-        master.resize((size, size), Image.LANCZOS).save(path, optimize=True)
-        print(f"wrote {path} ({size}x{size})")
+    MARK.write_text(mark_svg())
+    print(f"wrote {MARK.relative_to(ROOT)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        master = render_launcher(Path(tmp))
+        for size, path in SIZES.items():
+            master.resize((size, size), Image.LANCZOS).save(path, optimize=True)
+            print(f"wrote {path.relative_to(ROOT)} ({size}x{size})")
     print("\nRemember to bump CACHE in app/sw.js so returning users refetch them.")

@@ -434,42 +434,24 @@
       height: 340px; z-index: -1; pointer-events: none;
       background: radial-gradient(130% 100% at 50% 0%, var(--accent-wash), transparent 68%); }
 
-    /* The app mark: three gold coins caught mid-fall, the same shape as the
-       launcher icon. Replaced an earlier bar chart (2026-09-16) - ascending
-       bars read as "growth over time", generic fintech iconography that fits
-       almost any tracker and said nothing specific. Gold reads as money on
-       its own, with no name-specific pun required, which is what let the
-       mark survive every naming attempt tried and dropped in this session
-       unchanged: three coins cascading toward a single landing point reads
-       as coins going INTO a well, the same gesture as tossing a coin into a
-       wishing well, small and high behind the largest one settling at the
-       bottom. Built from tokens, not an image, for the same three reasons as
-       before: follows the theme, costs no request, adds no colour literal
-       for the palette checker to fail on. Purely decorative - aria-hidden,
-       since the real title sits beside it everywhere it appears.
+    /* The app mark: three coins caught mid-fall, bronze, silver, then gold
+       landing at the bottom, each stamped with a dollar sign (2026-12-20,
+       replacing flat circles in the identity gold and accent blue). Three
+       coins cascading toward one landing point read as coins going INTO a
+       well, the gesture of tossing a coin into a wishing well. Purely
+       decorative: alt="" and aria-hidden, since the real title sits beside it
+       everywhere it appears.
 
-       --series-2 is the identity palette's gold, the obvious choice for a
-       coin - but the palette's colours are only exempt from the 3:1 non-text
-       floor when they sum to 100% of a stacked bar with no track exposed
-       behind them (see the identity-palette entry below). A floating circle
-       is a different usage with no such exemption, so each one gets the same
-       inset ring .acct-circle already uses for identical reasons: a real
-       border-strong boundary, not the fill alone, is what stays visible in
-       both themes. */
-    .brand-mark { display: inline-flex; align-items: flex-end; gap: 3px;
-      height: 20px; flex: 0 0 auto; }
-    .brand-mark i { display: block; border-radius: 50%;
-      box-shadow: inset 0 0 0 1px var(--border-strong); }
-    .brand-mark i:nth-child(1) { width: 6px; height: 6px; margin-bottom: 12px;
-      background: var(--series-2); opacity: .55; }
-    .brand-mark i:nth-child(2) { width: 9px; height: 9px; margin-bottom: 5px;
-      background: var(--series-2); opacity: .85; }
-    .brand-mark i:nth-child(3) { width: 13px; height: 13px; margin-bottom: 0;
-      background: var(--accent); }
-    .brand-mark.lg { height: 44px; gap: 6px; }
-    .brand-mark.lg i:nth-child(1) { width: 13px; height: 13px; margin-bottom: 26px; }
-    .brand-mark.lg i:nth-child(2) { width: 20px; height: 20px; margin-bottom: 11px; }
-    .brand-mark.lg i:nth-child(3) { width: 29px; height: 29px; }
+       It is an IMAGE now, icons/brand-mark.svg, written by tools/make-icons.py,
+       which renders the same file into the launcher PNGs, so the two cannot
+       drift. The detail a coin needs (gradients, a milled edge, a bead ring,
+       an embossed sign) is artwork, and its metal colours are fixed rather
+       than themed: gold is gold in both themes. Each coin has a dark edge and
+       a bright face, so it keeps its outline on either topbar without the
+       border-strong ring the flat circles needed. The file is in the service
+       worker's SHELL, so it costs one cached request. */
+    .brand-mark { display: block; flex: 0 0 auto; width: 41px; height: 24px; }
+    .brand-mark.lg { width: 75px; height: 44px; }
 
     .totals { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: var(--sp-4); }
     /* Three identical grey boxes held the three most important numbers on the
@@ -511,6 +493,37 @@
     .nav button.active { color: var(--page-rule, var(--accent)); }
     .nav button.active::after { content: ""; position: absolute; left: 0; right: 0;
       bottom: 0; height: 3px; background: var(--page-rule, var(--accent)); }
+    /* Only shown on a phone, below. */
+    .status-shim { display: none; }
+    /* On a phone the four tabs sit at the BOTTOM (2026-12-20), where a thumb
+       reaches them and where iPhone apps keep theirs. At the top they sat
+       under the clock and the phone's own blur, which fogged them, and four
+       equal quarters of a 375px screen left "Investments" touching both of
+       its dividers. Each tab is now as wide as its word plus padding, with
+       the spare room shared out on top, and the dividers go, as they do in
+       iPhone tab bars: measured, the words keep at least 25px of clear space
+       between them at 375px and 16px at 320px, which separates the tabs on its
+       own, and every tab stays at least 72 x 45px. 700px is where the page titles stop wrapping, the same line
+       between a phone layout and a wide one.
+       The status shim paints the strip behind the clock in the installed app.
+       The status bar there is transparent (black-translucent), and with the
+       tabs gone from the top, scrolled content would show through behind the
+       time and battery. In the browser that strip is 0px tall.
+       scroll-padding keeps anything the app scrolls into view clear of the
+       bar, and the toast and the busy bar move with it. The tour needs no
+       change: a card that does not fit below its target already goes above. */
+    @media (max-width: 700px) {
+      html { scroll-padding: env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom)); }
+      body { padding: calc(8px + env(safe-area-inset-top)) 0 calc(64px + env(safe-area-inset-bottom)); }
+      .nav { top: auto; bottom: 0; padding-top: 0; padding-bottom: env(safe-area-inset-bottom);
+        border-bottom: none; border-top: 1px solid var(--border); }
+      .nav button { flex: 1 1 auto; padding: 14px var(--sp-2); font-size: 15px; white-space: nowrap; }
+      .nav button + button { border-left: none; }
+      .nav button.active::after { top: 0; bottom: auto; }
+      .status-shim { display: block; position: fixed; left: 0; right: 0; top: 0;
+        height: env(safe-area-inset-top); background: var(--bg); z-index: 40; }
+      .toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
+    }
     /* Modal */
     .modal { position: fixed; inset: 0; background: var(--scrim); z-index: 70;
       display: flex; align-items: flex-end; justify-content: center; }
@@ -1009,6 +1022,10 @@
 
     #appBusy { position: fixed; left: 0; right: 0; top: 52px; height: 3px; z-index: 41;
       background: transparent; overflow: hidden; pointer-events: none; }
+    /* On a phone the tabs are at the bottom, so the bar sits at the very top,
+       under the clock strip (see the phone tab bar above). Declared here, after
+       the rule it overrides, because both are one id and the later one wins. */
+    @media (max-width: 700px) { #appBusy { top: env(safe-area-inset-top); } }
     #appBusy::after { content: ""; display: block; width: 40%; height: 100%;
       background: var(--accent-2); border-radius: 0 3px 3px 0;
       animation: appBusySweep 1.1s ease-in-out infinite; }
@@ -1039,9 +1056,11 @@
        hears it once per transition; refcounted and delayed in app.js, so a
        fast action never flashes it. -->
   <div id="appBusy" class="hidden" role="status" aria-live="polite"></div>
-  <!-- Ahead of the content in the DOM because it renders fixed at the TOP of
-       the screen. It used to sit second-to-last in <body>, so Tab reached the
-       app's main navigation only after every view and all nine modals. -->
+  <div class="status-shim" aria-hidden="true"></div>
+  <!-- Ahead of the content in the DOM: the main navigation comes first for
+       the keyboard and a screen reader, wherever it is drawn (at the top on a
+       wide screen, at the bottom on a phone). It used to sit second-to-last in
+       <body>, so Tab reached it only after every view and all nine modals. -->
   <nav id="nav" class="nav hidden">
     <!-- The dot says something on the Log page is set up but not running yet
          (renderSetupStrip in app.js). It is here, on the tab, because a new
@@ -1058,7 +1077,7 @@
 
     <!-- ============ AUTH VIEW ============ -->
     <div id="authView">
-      <span class="brand-mark lg" aria-hidden="true"><i></i><i></i><i></i></span>
+      <img class="brand-mark lg" src="icons/brand-mark.svg" width="75" height="44" alt="" aria-hidden="true" />
       <h1>Personal Finance Tracker</h1>
       <div class="card">
         <p class="muted">Sign in with your password, or have a code emailed to you. You can set a password later from Profile.</p>
@@ -1114,7 +1133,7 @@
            space in a single row. -->
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
-          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><h1 style="margin:0;font-size:17px">Log</h1>
+          <img class="brand-mark" src="icons/brand-mark.svg" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0;font-size:17px">Log</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpLogBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
             <button class="help-btn export-btn" id="exportLogBtn" title="Export everything on the Log page as a spreadsheet" aria-label="Export everything on the Log page as a spreadsheet"><span class="help-glyph" aria-hidden="true">&#8595;</span>Export</button>
@@ -1884,7 +1903,7 @@
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
           <button class="secondary btn-sm" id="backFromReports" aria-label="Back to Log" title="Back to Log">←</button>
-          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><h1 style="margin:0">Reports</h1>
+          <img class="brand-mark" src="icons/brand-mark.svg" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Reports</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpReportsBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
             <button class="help-btn export-btn" id="exportReportsBtn" title="Export this month's analysis as a spreadsheet" aria-label="Export this month's analysis as a spreadsheet"><span class="help-glyph" aria-hidden="true">&#8595;</span>Export</button>
@@ -2104,7 +2123,7 @@
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
           <button class="secondary btn-sm" id="backFromPlan" aria-label="Back to Log" title="Back to Log">&#8592;</button>
-          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><h1 style="margin:0">Plan</h1>
+          <img class="brand-mark" src="icons/brand-mark.svg" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Plan</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpPlanBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
             <button class="help-btn export-btn" id="exportPlanBtn" title="Export your budgets, saving goals and forecast as a spreadsheet" aria-label="Export your budgets, saving goals and forecast as a spreadsheet"><span class="help-glyph" aria-hidden="true">&#8595;</span>Export</button>
@@ -2247,7 +2266,7 @@
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
           <button class="secondary btn-sm" id="backFromInvest" aria-label="Back to Log" title="Back to Log">←</button>
-          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><h1 style="margin:0">Investments</h1>
+          <img class="brand-mark" src="icons/brand-mark.svg" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Investments</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpInvestBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
             <button class="help-btn export-btn" id="exportInvestBtn" title="Export your investments as a spreadsheet" aria-label="Export your investments as a spreadsheet"><span class="help-glyph" aria-hidden="true">&#8595;</span>Export</button>
@@ -3182,7 +3201,7 @@
       <input id="pEmail" disabled />
       <label for="pNewPassword">New password</label>
       <input id="pNewPassword" type="password" autocomplete="new-password" minlength="12" placeholder="At least 12 characters" />
-      <button class="secondary" id="setPasswordBtn">Set / change password</button>
+      <button class="secondary" id="setPasswordBtn" style="margin-top:var(--sp-3)">Set / change password</button>
       <p id="passwordSetMsg" class="muted" style="margin-top:8px;font-size:12px"></p>
       <div style="height:14px"></div>
 

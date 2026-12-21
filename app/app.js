@@ -191,6 +191,9 @@ wireTogglePills({
 // registry that is still empty at module-evaluation time.
 syncThemeColorMeta();
 
+// A chart drawn before the font arrives keeps the fallback until it is redrawn.
+if (!document.fonts.check("12px Inter")) document.fonts.load("12px Inter").then(repaintCharts, () => {});
+
 let toastTimer = null;
 let toastShowTimer = null;
 // ---- "Something is happening" -----------------------------------------------
@@ -12447,10 +12450,11 @@ $("exportPdfBtn").onclick = async () => {
   win.document.write(`<!doctype html><html><head><title>${period.label} report</title>
 <meta charset="utf-8">
 <style>
-body{font-family:-apple-system,Helvetica,Arial,sans-serif;padding:24px;color:#111}
+@font-face{font-family:Inter;font-weight:100 900;src:url(${new URL("fonts/inter-latin.woff2", location.href)}) format("woff2")}
+body{font-family:Inter,-apple-system,Helvetica,Arial,sans-serif;padding:24px;color:#111}
 h1{font-size:20px;margin:0 0 4px} h2{font-size:15px;margin:24px 0 8px}
 table{width:100%;border-collapse:collapse}
-td,th{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left;font-size:13px}
+td,th{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left;font-size:13px;font-variant-numeric:tabular-nums}
 .total{font-size:15px;font-weight:700;margin:8px 0 0}
 </style></head><body>
 <h1>${period.label}</h1>
@@ -12462,6 +12466,12 @@ td,th{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left;font-size:13p
 </body></html>`);
   win.document.close();
   win.focus();
+  // Printing before the font arrives puts the fallback on paper, and a font
+  // that never arrives must not stop the report from printing.
+  await Promise.race([
+    win.document.fonts.load("12px Inter").catch(() => {}),
+    new Promise((done) => setTimeout(done, 1500)),
+  ]);
   win.print();
 };
 

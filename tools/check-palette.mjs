@@ -157,9 +157,9 @@ if (!lightTokens) {
   // deriving the set instead covers shadows, filters, gradients and whatever
   // comes next with no further entries.
   //
-  // The scales (type, spacing, radius, target size) are identical in both
-  // themes by definition, so they are the exclusion.
-  const SCALE = (k) => /^--(fs|sp|r|target)-/.test(k);
+  // The typeface and the scales (type, spacing, radius, target size) are
+  // identical in both themes by definition, so they are the exclusion.
+  const SCALE = (k) => k === "--font" || /^--(fs|sp|r|target)-/.test(k);
   // Shared in both themes ON PURPOSE. Short and explicit, because adding to it
   // should be a deliberate act rather than a way to silence the check.
   //   --ink-on-series  rides the identity fills, which stay light in both

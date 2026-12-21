@@ -51,9 +51,24 @@
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
+  <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <title>Personal Finance Tracker</title>
   <style>
+    /* Inter, served from here so every device looks the same and no font
+       service sees a visit. The second file is fetched only when a letter
+       outside plain English is on screen. */
+    @font-face {
+      font-family: Inter; font-weight: 100 900; font-display: swap;
+      src: url(fonts/inter-latin.woff2) format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: Inter; font-weight: 100 900; font-display: swap;
+      src: url(fonts/inter-latin-ext.woff2) format("woff2");
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
     :root {
+      --font: Inter, -apple-system, system-ui, sans-serif;
       color-scheme: dark;
       accent-color: var(--accent);
       --bg: #0f172a; --panel: #1e293b; --panel-2: #273449;
@@ -218,7 +233,7 @@
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
-      margin: 0; font-family: -apple-system, system-ui, sans-serif;
+      margin: 0; font-family: var(--font);
       background: var(--bg); color: var(--text);
       padding: calc(72px + env(safe-area-inset-top)) 0 env(safe-area-inset-bottom);
     }
@@ -316,6 +331,9 @@
        it down the page - Recent History (Log) and the Reports month log. */
     .scroll-list { max-height: 360px; overflow-y: auto; }
     .exp .meta { font-size: 13px; color: var(--muted); }
+    /* Every digit the same width, so a column of amounts lines up. Not on
+       the whole page: it stretches a date in running text. */
+    .amt { font-variant-numeric: tabular-nums; }
     .exp .amt { font-weight: 700; white-space: nowrap; }
     .pill { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: 12px; padding: var(--sp-1) var(--sp-3); border-radius: 999px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); margin: 2px 0; }
     /* Bare `.x`, not just the two descendant rules below it. Six delete
@@ -436,7 +454,7 @@
     .budget-bar { background: var(--panel-2); border-radius: 4px; height: 5px;
       margin-top: 4px; overflow: hidden; }
     .budget-row .budget-bar { position: absolute; left: 0; right: 0; bottom: 0; margin-top: 0; }
-    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; column-gap: var(--sp-3); }
     /* Wraps rather than squeezing. Three tiles in a fixed row overflowed a
        375px screen once a tile carried a longer label, clipping the number
        itself off the right edge - the whole point of the tile. flex-basis
@@ -2022,7 +2040,7 @@
           <h2>Ask about your money</h2>
         </div>
         <div class="qa-ask">
-          <textarea id="qaQuestion" rows="1" maxlength="2000" autocomplete="off" enterkeyhint="go" aria-label="Your question about your money" placeholder="How many accounts do I have?"></textarea>
+          <textarea id="qaQuestion" rows="1" maxlength="2000" autocomplete="off" enterkeyhint="go" aria-label="Your question about your money" placeholder="How much do I owe?"></textarea>
           <button id="qaAskBtn" aria-label="Ask"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.500 11.500L12 5l6.500 6.500"/></svg></button>
         </div>
         <p class="muted" id="qaStatus" aria-live="polite"></p>

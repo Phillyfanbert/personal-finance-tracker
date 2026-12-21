@@ -180,6 +180,8 @@ function mount(canvas, build) {
   // previous chart standing.
   const config = build();
   destroy(canvas.id);
+  // A canvas does not inherit the page's font, so it is handed over.
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   _charts[canvas.id] = { chart: new Chart(canvas, config), canvas, build };
 }
 

@@ -993,14 +993,24 @@ export function querySchema({ categories, names, accounts, periods }) {
   };
 }
 
-export function queryPrompt(question, { categories, names, accounts, today }) {
-  const lastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+/**
+ * The part of the prompt that is the same for every question that day. Sent on
+ * its own ahead of time so the model has already read it, so it must never
+ * hold anything of the user's: their categories, places and accounts come
+ * after it and go only with a question they asked.
+ */
+export function queryPromptOpening(today) {
   return `Turn a question about someone's own money into a query. Today is ${localDateISO(today)}, a ${WEEKDAYS[today.getDay()]}.
 
 measure, one of:
 ${Object.entries(MEASURES).map(([k, v]) => `- ${k}: ${v}`).join("\n")}
 
-Their categories: ${categories.join(", ")}.
+`;
+}
+
+export function queryPrompt(question, { categories, names, accounts, today }) {
+  const lastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  return `${queryPromptOpening(today)}Their categories: ${categories.join(", ")}.
 Places and bills they have paid: ${names.join(", ") || "(none yet)"}.
 Their accounts: ${accounts.join(", ") || "(none)"}.
 

@@ -271,7 +271,7 @@
        Quick Add's Amount/Account/Category/Date - a still-empty required
        field, not a submitted-and-rejected one, so this reflects current
        state rather than only flashing after a failed Save. */
-    input.field-required, select.field-required { border-color: var(--err); }
+    input.field-required, select.field-required, textarea.field-required { border-color: var(--err); }
     label { display: block; font-size: var(--fs-sm); color: var(--muted); margin: var(--sp-3) 0 4px; }
     button { background: var(--accent-2); border: none; color: var(--on-solid); font-weight: 700; cursor: pointer; }
     button.secondary { background: transparent; border: 1px solid var(--border-strong); color: var(--text); font-weight: 500; }
@@ -279,6 +279,20 @@
     .row > * { flex: 1; }
     .hidden { display: none !important; }
     .quickadd input { font-size: 18px; padding: 16px; }
+    /* The question box, the one card meant to stand out on Reports: a border in
+       the page's colour, a larger title, and type big enough to read back. */
+    #qaCard { border: 2px solid var(--page-rule, var(--border-strong)); padding: var(--sp-6) var(--sp-4) var(--sp-4); }
+    #qaCard h2 { display: block; font-size: var(--fs-xl); line-height: 1.25; }
+    #qaQuestion { display: block; resize: none; margin-top: var(--sp-3); padding: var(--sp-4); font-size: var(--fs-lg); line-height: 1.4; }
+    #qaAskBtn { margin-top: var(--sp-3); min-height: 56px; font-size: var(--fs-lg); }
+    #qaStatus, #qaProgress { font-size: var(--fs-sm); line-height: 1.5; margin: var(--sp-3) 0 0; }
+    #qaStatus:empty, #qaProgress:empty { margin: 0; }
+    #qaAnswer { margin-top: var(--sp-3); padding: var(--sp-4); background: var(--panel-2); border-radius: var(--r-card); }
+    #qaAnswer .qa-kind { font-size: var(--fs-xs); }
+    #qaAnswer .qa-counted { font-size: var(--fs-sm); margin-top: var(--sp-1); }
+    #qaAnswer .qa-text { font-size: var(--fs-base); line-height: 1.5; margin-top: var(--sp-2); white-space: pre-wrap; }
+    /* A counted answer is a line or two; a written one is paragraphs. */
+    #qaAnswer .qa-text.is-exact { font-size: var(--fs-lg); font-weight: 600; }
     /* Above .modal (70) - a toast fired while a modal is open (e.g. "not
        enough in this asset" from the Pay form) must render on top of its
        dark overlay, not invisibly behind it. */
@@ -1920,16 +1934,27 @@
         </div>
       </div>
 
-      <!-- A toggle rather than years mixed into the dropdown alongside months:
-           one list holding "August 2026" and "2026" asks the reader to notice
-           which kind of thing each option is, and the list grows by a year
-           every year. Two decisions, each with an obvious answer, beat one
-           list with two kinds of entry in it.
+      <!-- Ask a question. FIRST on the page and larger than every other card,
+           because it is the quickest way to a figure: nothing to find, pick or
+           scroll past. Above the Month / Year switch because a question names
+           its own span of time.
 
-           OUT of .topbar, where it wrapped under Help/Export/Feedback and read
-           as more toolbar chrome. It is not chrome: it decides what every
-           figure on this page shows, so it belongs directly above the totals
-           it governs. -->
+           A textarea rather than an input, for two reasons: a whole question
+           fits on a phone, and no browser offers its history of typed entries
+           under one. That popup covered the Ask button. -->
+      <div class="card" id="qaCard">
+        <h2>Ask about your spending</h2>
+        <textarea id="qaQuestion" rows="2" maxlength="2000" autocomplete="off" enterkeyhint="go" aria-label="Your question about your spending" placeholder="How much did I spend on food last month?"></textarea>
+        <button id="qaAskBtn">Ask</button>
+        <p class="muted" id="qaStatus" aria-live="polite"></p>
+        <!-- Live word count while the answer streams in. Deliberately OUTSIDE
+             the aria-live region above and aria-hidden: it changes several
+             times a second, which would flood a screen reader, while qaStatus
+             announces only the meaningful transitions. -->
+        <p class="muted" id="qaProgress" aria-hidden="true"></p>
+        <div id="qaAnswer" class="hidden"></div>
+      </div>
+
       <!-- ABOVE the Month / Year switch on purpose: a trip has its own dates,
            so nothing here follows that switch, and the switch governs
            everything below it. Each trip opens its own report (tripModal).
@@ -1947,6 +1972,16 @@
         <div id="tripList" style="margin-top:4px"></div>
       </div>
 
+      <!-- A toggle rather than years mixed into the dropdown alongside months:
+           one list holding "August 2026" and "2026" asks the reader to notice
+           which kind of thing each option is, and the list grows by a year
+           every year. Two decisions, each with an obvious answer, beat one
+           list with two kinds of entry in it.
+
+           OUT of .topbar, where it wrapped under Help/Export/Feedback and read
+           as more toolbar chrome. It is not chrome: it decides what every
+           figure on this page shows, so it belongs directly above the totals
+           it governs. -->
       <div class="period-bar">
         <div class="row" id="reportScopeTabs" style="width:auto;gap:var(--sp-2)" role="group" aria-label="Show a month or a whole year">
           <button class="subtab-pill" data-scope="month">Month</button>
@@ -1970,22 +2005,6 @@
              thin data into a meaningless "75 years", where the average
              itself is wrong by an amount the reader can actually see. -->
         <div class="card"><div class="muted" style="font-size:12px" id="rptAvgSpendLabel">Spent in a typical month</div><div class="big" id="rptAvgSpend">-</div><div class="muted" id="rptAvgSpendNote" style="font-size:11px;margin-top:2px">nothing logged yet</div></div>
-      </div>
-
-      <!-- Interactive spending Q&A (Gemma, optional/best-effort like Phase 3) -->
-      <div class="card" id="qaCard">
-        <h2>Ask about your spending</h2>
-        <div class="row" style="margin-top:8px">
-          <input id="qaQuestion" maxlength="2000" aria-label="Your question about your spending" placeholder="e.g. How much did I spend on food last month?" />
-        </div>
-        <button id="qaAskBtn" style="margin-top:8px">Ask</button>
-        <p class="muted" id="qaStatus" aria-live="polite" style="font-size:12px;margin:8px 0 0"></p>
-        <!-- Live word count while the answer streams in. Deliberately OUTSIDE
-             the aria-live region above and aria-hidden: it changes several
-             times a second, which would flood a screen reader, while qaStatus
-             announces only the meaningful transitions. -->
-        <p class="muted" id="qaProgress" aria-hidden="true" style="font-size:12px;margin:4px 0 0"></p>
-        <div id="qaAnswer" class="hidden" style="margin-top:10px;padding:10px;background:var(--panel-2);border-radius:10px;font-size:14px;white-space:pre-wrap"></div>
       </div>
 
       <!-- Monthly report, generated by tools/monthly-report.js on the server machine -->
@@ -3714,9 +3733,9 @@
         <div class="help-diagram">
           <svg id="helpDiagramReports" role="group" aria-label="The Reports page, card by card, in the order they appear" viewBox="0 0 680 400" xmlns="http://www.w3.org/2000/svg">
             <rect x="10" y="10" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="34" fill="var(--text)" font-size="14">Trips</text>
+            <text x="40" y="34" fill="var(--text)" font-size="14">Ask about your spending</text>
             <rect x="10" y="54" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="78" fill="var(--text)" font-size="14">Ask about your spending</text>
+            <text x="40" y="78" fill="var(--text)" font-size="14">Trips</text>
             <rect x="10" y="98" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="122" fill="var(--text)" font-size="14">Monthly report</text>
             <rect x="10" y="142" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
@@ -3733,7 +3752,18 @@
             <text x="40" y="386" fill="var(--text)" font-size="14">Net worth trend</text>
           </svg>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">Trips, at the top, go by each trip's own dates. The Month / Year buttons under it set what most of the rest shows. The third total and the last three cards always cover your whole history instead.</p>
+        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">A question and a trip each go by their own dates. The Month / Year buttons under them set what most of the rest shows. The third total and the last three cards always cover your whole history instead.</p>
+
+        <div class="help-topic" id="helpTopic-ask-about-your-spending">
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-ask-about-your-spending-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Ask about your spending</button></h3>
+          <div class="help-topic-body hidden" id="helpTopic-ask-about-your-spending-body">
+          <p>Ask in plain English, like "how much did I spend on groceries last month".</p>
+          <p>Answers labelled <strong>Exact</strong> are counted from your records, and each says what it counted. Check that part: if it is not what you meant, ask again more plainly.</p>
+          <p>When the app cannot read a question by itself, an AI model reads it and the app still does the counting. It can count by category, place, account, way of paying, purchase size, day of the week and span of time, and it can answer about balances, this month's budgets, bills coming up, interest the app added and your investments. Anything it cannot count exactly gets a reason, never a guess. A question that is not asking for a figure gets an <strong>AI-written</strong> answer, which takes about a minute.</p>
+          <p>The AI model runs on a computer belonging to the person who runs this app. Your question, and the names of your accounts and of places and bills you have paid, reach it through Cloudflare.</p>
+          
+          </div>
+        </div>
 
         <div class="help-topic" id="helpTopic-trips">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-trips-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Trips</button></h3>
@@ -3750,17 +3780,6 @@
           <p>Pick a month or a whole year at the top right. Most of this page follows that choice.</p>
           <p>The three totals are what you spent, how much of that was subscriptions, and either a typical month or what you have left over once the app knows about your income.</p>
           <p>It can only count what you have written down. Log some purchases and not others and these read low.</p>
-          
-          </div>
-        </div>
-
-        <div class="help-topic" id="helpTopic-ask-about-your-spending">
-          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-ask-about-your-spending-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Ask about your spending</button></h3>
-          <div class="help-topic-body hidden" id="helpTopic-ask-about-your-spending-body">
-          <p>Ask in plain English, like "how much did I spend on groceries last month".</p>
-          <p>Answers labelled <strong>Exact</strong> are counted from your records, and each says what it counted. Check that part: if it is not what you meant, ask again more plainly.</p>
-          <p>When the app cannot read a question by itself, an AI model reads it and the app still does the counting. It can count by category, place, account, way of paying, purchase size, day of the week and span of time, and it can answer about balances, this month's budgets, bills coming up, interest the app added and your investments. Anything it cannot count exactly gets a reason, never a guess. A question that is not asking for a figure gets an <strong>AI-written</strong> answer, which takes about a minute.</p>
-          <p>The AI model runs on a computer belonging to the person who runs this app. Your question, and the names of your accounts and of places and bills you have paid, reach it through Cloudflare.</p>
           
           </div>
         </div>

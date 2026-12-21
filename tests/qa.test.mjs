@@ -8,9 +8,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { answerQuestion, tierOneShape, buildVerifiedContext, verifyAnswerFigures, statedCounts } from "../app/wiki.js";
-import { periodValues, querySchema, queryPrompt, appReading, checkQuery, runQuery, declineMessage, ADVICE, ASKS_FOR_FIGURE, MEASURES } from "../app/qaReader.js";
+import { periodValues, querySchema, queryPrompt, queryPromptOpening, appReading, checkQuery, runQuery, declineMessage, ADVICE, ASKS_FOR_FIGURE, MEASURES } from "../app/qaReader.js";
 import { askGemma, gemmaJson, QaCutOffError, generatePortfolioRecap } from "../app/gemma.js";
-import { APP, slice } from "./source.mjs";
+import { APP, read as readFile, slice } from "./source.mjs";
 import { DATA, CATEGORIES_PRESENT, NAMES } from "./qa-fixture.mjs";
 
 const ask = (q) => answerQuestion(q, DATA);
@@ -371,4 +371,38 @@ test("the Ask button reads before it writes, and never writes a figure question"
 
   // The Q&A's net worth is the card's own.
   assert.match(slice(APP, "function qaBalances() {", "\n}"), /computeNetWorth\(netWorthAssets\(\), countableDebts\(\)\)/);
+});
+
+test("getting the model ready early sends nothing of the user's", () => {
+  const today = new Date(2026, 11, 20);
+  const opening = queryPromptOpening(today);
+  const lists = { categories: ["Zebracat"], names: ["Zebraplace"], accounts: ["Zebrabank"], today };
+  const prompt = queryPrompt("zebraquestion", lists);
+  // The start of the real prompt exactly, or the model reads it all again.
+  assert.ok(prompt.startsWith(opening) && opening.length > 1000);
+  assert.doesNotMatch(opening, /zebra/i);
+  assert.match(prompt.slice(opening.length), /^Their categories: Zebracat\./);
+  const ready = slice(APP, "function readyQaModel() {", "\n}");
+  assert.match(ready, /prompt: queryPromptOpening\(new Date\(\)\)/);
+  assert.match(ready, /Date\.now\(\) - qaReadyAt < QA_READY_MS\) return/);
+  assert.match(slice(APP, "async function loadReports() {", "\n}"), /readyQaModel\(\);/);
+});
+
+test("the question box offers no browser history, asks on Enter, and leads the page", () => {
+  const html = readFile("app/index.html");
+  const box = html.match(/<(\w+) id="qaQuestion"[^>]*>/);
+  assert.equal(box[1], "textarea");
+  assert.match(box[0], /autocomplete="off"/);
+  assert.match(slice(APP, '$("qaQuestion").addEventListener("keydown"', "\n});"), /ev\.key !== "Enter" \|\| ev\.isComposing[\s\S]*\$\("qaAskBtn"\)\.click\(\)/);
+  const page = slice(html, '<div id="reportsView"', '<div id="investView"');
+  const cards = [...page.matchAll(/<div class="card[^"]*" id="(\w+)"/g)].map((m) => m[1]);
+  assert.equal(cards[0], "qaCard");
+  // The help picture and the tour go in the page's order.
+  const diagram = slice(html, 'id="helpDiagramReports"', "</svg>");
+  assert.ok(diagram.indexOf("Ask about your spending") < diagram.indexOf(">Trips<"));
+  const tour = readFile("app/tour.js");
+  assert.ok(tour.indexOf('target: "qaCard"') < tour.indexOf('target: "tripsCard"'));
+  // The example in the box is one the app answers by itself.
+  const example = html.match(/id="qaQuestion"[^>]*placeholder="([^"]+)"/)[1];
+  assert.ok(ask(example), example);
 });

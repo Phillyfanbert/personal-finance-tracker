@@ -37,7 +37,7 @@ import { cardInterestEligible, cardInterestCharges, seedCardMarker } from "./car
 import { forecastCashFlow } from "./cashflow.js";
 import { findDeals, studentUpsell, eligibilityUpsells, matchService, bestFindingPerSubscription } from "./discounts.js";
 import { parseWithGemma, askGemma, warmUpGemma, embedText, QaAdviceRejectedError, QaCutOffError, gemmaJson, plainDashes, buildPortfolioRecapPrompt, knownRecapFigures, generatePortfolioRecap } from "./gemma.js";
-import { ADVICE, ASKS_FOR_FIGURE, periodValues, querySchema, queryPrompt, appReading, checkQuery, runQuery, declineMessage } from "./qaReader.js";
+import { ADVICE, ASKS_FOR_FIGURE, periodValues, querySchema, queryPrompt, queryPromptOpening, appReading, checkQuery, runQuery, declineMessage } from "./qaReader.js";
 import { deriveWikiFacts, answerQuestion, buildVerifiedContext, verifyAnswerFigures, isAboutOwnMoney, resolveRange, resolveMonths, resolveTrips, CONTEXT_WINDOW_MONTHS } from "./wiki.js";
 import { tripReport, tripStatus, suggestedTrip, tripsCovering, TRIP_DATE_MIN, TRIP_DATE_MAX, sortTrips, tripNameKey, untaggedInTrip, tripDateRange, originalAmountLabel, daysInclusive, COMMON_CURRENCIES } from "./trips.js";
 import { computeNetWorth, netWorthCaveats } from "./networth.js";
@@ -7706,12 +7706,24 @@ async function populateReportPeriodSelect() {
   }
 }
 
+// Gets the model ready to read a question before one is asked: loaded, and
+// with the fixed opening of the reader's prompt already read. Measured, that
+// opening is about 1.7 of the 4 seconds a first question spends being read.
+// It holds nothing of the user's, so opening the page sends none of it.
+//
+// Skipped while the last one still counts. The model sleeps after ten minutes
+// (GEMMA_KEEP_ALIVE), and warming it between two questions makes the second
+// SLOWER, because it pushes out the longer prompt the first left behind.
+const QA_READY_MS = 9 * 60 * 1000;
+let qaReadyAt = 0;
+function readyQaModel() {
+  if (!GEMMA_ENDPOINT || Date.now() - qaReadyAt < QA_READY_MS) return;
+  qaReadyAt = Date.now();
+  warmUpGemma({ endpoint: GEMMA_ENDPOINT, model: GEMMA_MODEL, key: GEMMA_AUTH_KEY, prompt: queryPromptOpening(new Date()) });
+}
+
 async function loadReports() {
-  // Second attempt at the same warm-up init() already fired on app load -
-  // harmless if the model is already warm (a quick real call, not another
-  // 30s wait), and covers the case where Reports is opened long enough
-  // after sign-in that a keep-alive-less cold model went back to sleep.
-  if (GEMMA_ENDPOINT) warmUpGemma({ endpoint: GEMMA_ENDPOINT, model: GEMMA_MODEL, key: GEMMA_AUTH_KEY });
+  readyQaModel();
   if (!allExpenses.length) await loadExpenses();
   await populateReportPeriodSelect();
   $("monthSel").onchange = renderReports;
@@ -11679,14 +11691,15 @@ async function retrieveRelevantHistory(question, sinceDate) {
 // have to guess which they are looking at.
 function showQaAnswer(answer, kind, note = "", counted = "") {
   const label = kind === "computed"
-    ? '<span class="muted" style="font-size:11px">Exact, counted from your own records, no AI involved</span><br>'
+    ? "Exact, counted from your own records, no AI involved"
     : kind === "read"
-      ? '<span class="muted" style="font-size:11px">Exact, counted from your own records. An AI model only read the question.</span><br>'
-      : '<span class="muted" style="font-size:11px">AI-written from figures this app calculated</span><br>';
+      ? "Exact, counted from your own records. An AI model only read the question."
+      : "AI-written from figures this app calculated";
   // What was counted, said first, so a question that was read differently
   // from what was meant is plain to see rather than silently answered.
-  const countedLine = counted ? `<strong>Counted:</strong> ${esc(counted)}<br>` : "";
-  $("qaAnswer").innerHTML = label + countedLine + esc(answer);
+  const countedLine = counted ? `<div class="qa-counted"><strong>Counted:</strong> ${esc(counted)}</div>` : "";
+  const exact = kind === "computed" || kind === "read";
+  $("qaAnswer").innerHTML = `<div class="qa-kind muted">${label}</div>${countedLine}<div class="qa-text${exact ? " is-exact" : ""}">${esc(answer)}</div>`;
   $("qaAnswer").classList.remove("hidden");
   $("qaStatus").textContent = note;
 }
@@ -11721,6 +11734,7 @@ async function answerByReading(question, liveFacts) {
     querySchema({ categories, names, accounts: labels, periods: periodValues(today) }),
     gemma,
   );
+  qaReadyAt = Date.now();
   // Only a question that is not asking for a figure goes on to be written.
   if (query.measure === "open_question") return ASKS_FOR_FIGURE.test(question) ? { decline: declineMessage("figure") } : { open: true };
   const reading = appReading(question, { today, accounts: acctList, placeNames: names, expenses: allExpenses, future: query.measure === "bills_due", measure: query.measure });
@@ -11756,9 +11770,21 @@ function qaPortfolio() {
   return { ...portfolioTotals(investmentHoldings(countable, pricedAssetFindings()), countable), count: allInvestmentAssets().length };
 }
 
+// Enter asks. A new line has no use in a question. Nothing happens while an answer is on its way: the button is
+// disabled then, and click() on a disabled button does nothing.
+$("qaQuestion").addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter" || ev.isComposing) return;
+  ev.preventDefault();
+  $("qaAskBtn").click();
+});
+$("qaQuestion").addEventListener("focus", readyQaModel);
+
 $("qaAskBtn").onclick = async () => {
-  const question = $("qaQuestion").value.trim();
+  // Pasted text can still carry line breaks.
+  const question = $("qaQuestion").value.replace(/\s+/g, " ").trim();
   if (!question) { flagField("qaQuestion"); return toast("Type a question first"); }
+  // On a phone the keyboard would otherwise sit over the answer.
+  if (window.matchMedia("(pointer: coarse)").matches) $("qaQuestion").blur();
   $("qaAskBtn").disabled = true;
   $("qaAnswer").classList.add("hidden");
   $("qaProgress").textContent = "";

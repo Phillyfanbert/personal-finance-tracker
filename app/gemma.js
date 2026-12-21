@@ -168,7 +168,9 @@ export async function warmUpGemma(opts = {}) {
   // over-provision: this call is fire-and-forget, so a longer ceiling never
   // makes a user wait. It does NOT need to cover a real answer's generation,
   // which is askGemma's problem - this one stops after a single token.
-  const { endpoint, model = "gemma", key, timeoutMs = 25000 } = opts;
+  // `prompt` lets a caller load the opening of a prompt it is about to send.
+  // Ollama keeps text it has already read, so the real call skips it.
+  const { endpoint, model = "gemma", key, prompt = "ping", timeoutMs = 25000 } = opts;
   if (!endpoint) return;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -176,7 +178,7 @@ export async function warmUpGemma(opts = {}) {
     await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(key ? { "X-Gemma-Key": key } : {}) },
-      body: JSON.stringify({ model, prompt: "ping", stream: false, think: GEMMA_THINK, keep_alive: GEMMA_KEEP_ALIVE, options: { num_predict: 1 } }),
+      body: JSON.stringify({ model, prompt, stream: false, think: GEMMA_THINK, keep_alive: GEMMA_KEEP_ALIVE, options: { num_predict: 1 } }),
       signal: controller.signal,
     });
   } catch {

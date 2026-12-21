@@ -197,7 +197,8 @@ export async function warmUpGemma(opts = {}) {
 export function buildQaPrompt(question, context) {
   return [
     "You are a personal finance assistant. Answer the question using ONLY",
-    "the JSON data below, which is the user's own spending data plus",
+    "the JSON data below, which is the user's own accounts, debts, bills,",
+    "pay, savings goals, budgets and recent spending, plus",
     "optional profile context (employment, housing, household size,",
     "dependents, financial goals) if they've filled it in. The data may",
     "also include relevant_history, older transactions found via search",
@@ -205,6 +206,7 @@ export function buildQaPrompt(question, context) {
     "regular recent-months transactions list. If the data doesn't contain",
     "enough to answer, say so plainly instead of guessing.",
     "Be concise, a few sentences or a short list. Use $ for dollar amounts.",
+    "Write names and amounts plainly, without quotation marks.",
     "Never use an em dash or en dash. Use a comma instead.",
     "",
     // The hard accuracy rule this feature is built to. Every figure in the
@@ -233,14 +235,16 @@ export function buildQaPrompt(question, context) {
     // which is a real, documented use case for this feature - see
     // validateQaAnswer()'s own comment for the boundary this draws.
     "The data below never includes a stock, fund, or ticker, only this",
-    "person's own expenses, subscriptions, income and profile. Never",
+    "person's own accounts, debts, bills, income, goals, spending and",
+    "profile. Never",
     "recommend buying, selling, or investing in any security, and never",
     "predict what any price, account balance, or net worth will be in the",
     "future, you have no real basis for either, since nothing here is",
     "market data and nothing here is a forecast. You may still compare",
     "numbers already in the data (one debt's interest rate against another,",
     "or spending against income) to help answer something like whether to",
-    "pay down debt or save, but stop at describing what the numbers show,",
+    "pay down debt or save, saying what each one costs or earns a year and",
+    "which way that points, but stop at describing what the numbers show,",
     "never turn that into a recommendation to take a specific action. If",
     "asked for investment advice or a prediction, say plainly that this app",
     "doesn't give that, rather than answering anyway.",

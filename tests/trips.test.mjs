@@ -1,5 +1,5 @@
 // Trips: the report's arithmetic, the Trip box's guess, trip questions in
-// "Ask about your spending", the export, and the database's side of it
+// "Ask about your money", the export, and the database's side of it
 // (96_trips.sql). Every trip, name and figure here is made up.
 
 import { test } from "node:test";
@@ -164,7 +164,7 @@ test("date ranges read the way people write them", () => {
   assert.equal(tripDateRange(trip({ end_date: "2031-06-03" })), "Jun 3, 2031");
 });
 
-// ---- "Ask about your spending" ----------------------------------------------
+// ---- "Ask about your money" ----------------------------------------------
 
 const allRows = [
   exp("2031-04-01", 600, { category: "Travel" }),

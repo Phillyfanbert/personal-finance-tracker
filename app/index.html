@@ -279,20 +279,23 @@
     .row > * { flex: 1; }
     .hidden { display: none !important; }
     .quickadd input { font-size: 18px; padding: 16px; }
-    /* The question box, the one card meant to stand out on Reports: a border in
-       the page's colour, a larger title, and type big enough to read back. */
-    #qaCard { border: 2px solid var(--page-rule, var(--border-strong)); padding: var(--sp-6) var(--sp-4) var(--sp-4); }
-    #qaCard h2 { display: block; font-size: var(--fs-xl); line-height: 1.25; }
-    #qaQuestion { display: block; resize: none; margin-top: var(--sp-3); padding: var(--sp-4); font-size: var(--fs-lg); line-height: 1.4; }
-    #qaAskBtn { margin-top: var(--sp-3); min-height: 56px; font-size: var(--fs-lg); }
+    /* The question box. An ordinary card in size: what sets it apart is the
+       filled badge, the only one on the page, and a round send button. */
+    .qa-badge { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-pill); background: var(--page-rule, var(--accent)); color: var(--panel); }
+    .qa-ask { display: flex; align-items: flex-end; gap: var(--sp-2); margin-top: var(--sp-3); }
+    #qaQuestion { flex: 1; min-width: 0; min-height: 44px; max-height: 40vh; resize: none; line-height: 1.4; }
+    #qaAskBtn { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: var(--r-pill); }
+    #qaAskBtn[aria-busy="true"] svg { display: none; }
+    #qaAskBtn .spinner { margin: 0; }
     #qaStatus, #qaProgress { font-size: var(--fs-sm); line-height: 1.5; margin: var(--sp-3) 0 0; }
     #qaStatus:empty, #qaProgress:empty { margin: 0; }
-    #qaAnswer { margin-top: var(--sp-3); padding: var(--sp-4); background: var(--panel-2); border-radius: var(--r-card); }
+    #qaAnswer { margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-4); background: var(--panel-2); border-radius: var(--r-card); }
     #qaAnswer .qa-kind { font-size: var(--fs-xs); }
     #qaAnswer .qa-counted { font-size: var(--fs-sm); margin-top: var(--sp-1); }
     #qaAnswer .qa-text { font-size: var(--fs-base); line-height: 1.5; margin-top: var(--sp-2); white-space: pre-wrap; }
     /* A counted answer is a line or two; a written one is paragraphs. */
-    #qaAnswer .qa-text.is-exact { font-size: var(--fs-lg); font-weight: 600; }
+    #qaAnswer .qa-text.is-exact { font-weight: 600; }
+    #qaAnswer .qa-text .qa-item { font-weight: 400; padding: var(--sp-1) 0 var(--sp-1) var(--sp-3); border-left: 2px solid var(--border-strong); }
     /* Above .modal (70) - a toast fired while a modal is open (e.g. "not
        enough in this asset" from the Pay form) must render on top of its
        dark overlay, not invisibly behind it. */
@@ -1934,27 +1937,6 @@
         </div>
       </div>
 
-      <!-- Ask a question. FIRST on the page and larger than every other card,
-           because it is the quickest way to a figure: nothing to find, pick or
-           scroll past. Above the Month / Year switch because a question names
-           its own span of time.
-
-           A textarea rather than an input, for two reasons: a whole question
-           fits on a phone, and no browser offers its history of typed entries
-           under one. That popup covered the Ask button. -->
-      <div class="card" id="qaCard">
-        <h2>Ask about your spending</h2>
-        <textarea id="qaQuestion" rows="2" maxlength="2000" autocomplete="off" enterkeyhint="go" aria-label="Your question about your spending" placeholder="How much did I spend on food last month?"></textarea>
-        <button id="qaAskBtn">Ask</button>
-        <p class="muted" id="qaStatus" aria-live="polite"></p>
-        <!-- Live word count while the answer streams in. Deliberately OUTSIDE
-             the aria-live region above and aria-hidden: it changes several
-             times a second, which would flood a screen reader, while qaStatus
-             announces only the meaningful transitions. -->
-        <p class="muted" id="qaProgress" aria-hidden="true"></p>
-        <div id="qaAnswer" class="hidden"></div>
-      </div>
-
       <!-- ABOVE the Month / Year switch on purpose: a trip has its own dates,
            so nothing here follows that switch, and the switch governs
            everything below it. Each trip opens its own report (tripModal).
@@ -2026,6 +2008,30 @@
              clear of the median (with the user's own note on it if there is
              one) and a merchant whose price actually moved. -->
         <div id="insightsStandouts" style="margin-top:12px"></div>
+      </div>
+
+      <!-- Ask a question, about anything the app holds. It names its own span
+           of time, so the Month / Year switch above does not change it.
+
+           A textarea rather than an input, for two reasons: a long question
+           grows instead of scrolling sideways, and no browser offers its
+           history of typed entries under one. That popup covered the button. -->
+      <div class="card" id="qaCard">
+        <div class="card-head">
+          <span class="qa-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c5 0 8.8 3.2 8.8 7.4s-3.800 7.400-8.800 7.400c-.9 0-1.800-.1-2.600-.3L5 20.400l.9-3.900C4.200 15.100 3.200 13 3.200 10.600c0-4.200 3.800-7.400 8.800-7.400z"/><path d="M14.200 8.300c-.4-.7-1.200-1.100-2.200-1.100-1.300 0-2.300.6-2.300 1.700 0 2.400 4.700 1.200 4.700 3.500 0 1.100-1 1.700-2.400 1.700-1.100 0-2-.4-2.400-1.200M12 6v1.200M12 14.100v1.200"/></svg></span>
+          <h2>Ask about your money</h2>
+        </div>
+        <div class="qa-ask">
+          <textarea id="qaQuestion" rows="1" maxlength="2000" autocomplete="off" enterkeyhint="go" aria-label="Your question about your money" placeholder="How many accounts do I have?"></textarea>
+          <button id="qaAskBtn" aria-label="Ask"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.500 11.500L12 5l6.500 6.500"/></svg></button>
+        </div>
+        <p class="muted" id="qaStatus" aria-live="polite"></p>
+        <!-- Live word count while the answer streams in. Deliberately OUTSIDE
+             the aria-live region above and aria-hidden: it changes several
+             times a second, which would flood a screen reader, while qaStatus
+             announces only the meaningful transitions. -->
+        <p class="muted" id="qaProgress" aria-hidden="true"></p>
+        <div id="qaAnswer" class="hidden"></div>
       </div>
 
       <!-- Every expense in the selected month - subscriptions, credit, and
@@ -3372,7 +3378,7 @@
       <p class="muted" style="font-size:13px;margin:0 0 10px"><strong>The person who set this app up can.</strong> Running it requires a key that reads the whole database, and they hold it. That is normal for a small app run by one person, but you should know it rather than assume otherwise: treat what you record here as visible to them.</p>
 
       <h3 style="font-size:14px;margin:14px 0 4px">What is never shared</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Your transactions, balances, account names and notes are never given to an AI company, an advertiser or anyone else to use. When you ask the app a question, or it writes you a note, the words come from an AI model on a computer belonging to the person who runs this app. A question it reads is sent there with the names of your accounts and of the places and bills you have paid; the counting is done in the app. To reach that computer from your phone, the question and figures pass through Cloudflare, the same company that serves this app.</p>
+      <p class="muted" style="font-size:13px;margin:0 0 10px">Your transactions, balances, account names and notes are never given to an AI company, an advertiser or anyone else to use. When you ask the app a question, or it writes you a note, the words come from an AI model on a computer belonging to the person who runs this app. A question it reads is sent there with the names of your accounts and of the places and bills you have paid; the counting is done in the app. A question asking for a written opinion is also sent with your recent spending, balances, debts, bills, pay, goals and budgets. To reach that computer from your phone, the question and figures pass through Cloudflare, the same company that serves this app.</p>
 
       <h3 style="font-size:14px;margin:14px 0 4px">What does get sent out</h3>
       <p class="muted" style="font-size:13px;margin:0 0 6px">Two things leave, and neither includes who you are or what you spend:</p>
@@ -3733,11 +3739,11 @@
         <div class="help-diagram">
           <svg id="helpDiagramReports" role="group" aria-label="The Reports page, card by card, in the order they appear" viewBox="0 0 680 400" xmlns="http://www.w3.org/2000/svg">
             <rect x="10" y="10" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="34" fill="var(--text)" font-size="14">Ask about your spending</text>
+            <text x="40" y="34" fill="var(--text)" font-size="14">Trips</text>
             <rect x="10" y="54" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="78" fill="var(--text)" font-size="14">Trips</text>
+            <text x="40" y="78" fill="var(--text)" font-size="14">Monthly report</text>
             <rect x="10" y="98" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="122" fill="var(--text)" font-size="14">Monthly report</text>
+            <text x="40" y="122" fill="var(--text)" font-size="14">Ask about your money</text>
             <rect x="10" y="142" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="166" fill="var(--text)" font-size="14">Expense log</text>
             <rect x="10" y="186" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
@@ -3752,18 +3758,7 @@
             <text x="40" y="386" fill="var(--text)" font-size="14">Net worth trend</text>
           </svg>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">A question and a trip each go by their own dates. The Month / Year buttons under them set what most of the rest shows. The third total and the last three cards always cover your whole history instead.</p>
-
-        <div class="help-topic" id="helpTopic-ask-about-your-spending">
-          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-ask-about-your-spending-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Ask about your spending</button></h3>
-          <div class="help-topic-body hidden" id="helpTopic-ask-about-your-spending-body">
-          <p>Ask in plain English, like "how much did I spend on groceries last month".</p>
-          <p>Answers labelled <strong>Exact</strong> are counted from your records, and each says what it counted. Check that part: if it is not what you meant, ask again more plainly.</p>
-          <p>When the app cannot read a question by itself, an AI model reads it and the app still does the counting. It can count by category, place, account, way of paying, purchase size, day of the week and span of time, and it can answer about balances, this month's budgets, bills coming up, interest the app added and your investments. Anything it cannot count exactly gets a reason, never a guess. A question that is not asking for a figure gets an <strong>AI-written</strong> answer, which takes about a minute.</p>
-          <p>The AI model runs on a computer belonging to the person who runs this app. Your question, and the names of your accounts and of places and bills you have paid, reach it through Cloudflare.</p>
-          
-          </div>
-        </div>
+        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">A trip and a question each go by their own dates. The Month / Year buttons set what most of the rest shows. The third total and the last three cards always cover your whole history instead.</p>
 
         <div class="help-topic" id="helpTopic-trips">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-trips-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Trips</button></h3>
@@ -3789,6 +3784,18 @@
           <div class="help-topic-body hidden" id="helpTopic-monthly-report-body">
           <p>A written summary of a past month, produced on a schedule rather than when you ask.</p>
           <p>The figures above the paragraph are counted from your records. The paragraph itself is AI-written from those same figures.</p>
+          
+          </div>
+        </div>
+
+        <div class="help-topic" id="helpTopic-ask-about-your-money">
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-ask-about-your-money-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Ask about your money</button></h3>
+          <div class="help-topic-body hidden" id="helpTopic-ask-about-your-money-body">
+          <p>Ask in plain English about anything you have recorded: accounts, cards, debts, bills, pay, savings goals, budgets, investments, net worth, trips and what you spent. "How many accounts do I have", "when is my card due", "how much did I spend on food last month".</p>
+          <p>Answers labelled <strong>Exact</strong> are counted from your records, and each says what it counted. Check that part: if it is not what you meant, ask again more plainly.</p>
+          <p>When there is no exact answer you get a reason, or what your records say about the thing you named, labelled <strong>Not an exact answer</strong>. Never a guess.</p>
+          <p>Most answers need no AI. A question about spending that the app cannot read by itself is read by an AI model, and the app still does the counting. A question asking for an opinion, like whether to pay off a card or save, gets an <strong>AI-written</strong> answer, which takes about a minute.</p>
+          <p>The AI model runs on a computer belonging to the person who runs this app, and is reached through Cloudflare. To read a question it is sent the question and the names of your accounts, places and bills. To write an answer it is also sent your recent spending, balances, debts, bills, pay, goals and budgets.</p>
           
           </div>
         </div>

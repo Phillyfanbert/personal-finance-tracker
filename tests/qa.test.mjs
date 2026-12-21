@@ -11,7 +11,8 @@ import { answerQuestion, tierOneShape, buildVerifiedContext, verifyAnswerFigures
 import { periodValues, querySchema, queryPrompt, queryPromptOpening, appReading, checkQuery, runQuery, declineMessage, ADVICE, ASKS_FOR_FIGURE, MEASURES } from "../app/qaReader.js";
 import { askGemma, gemmaJson, QaCutOffError, generatePortfolioRecap } from "../app/gemma.js";
 import { APP, read as readFile, slice } from "./source.mjs";
-import { DATA, CATEGORIES_PRESENT, NAMES } from "./qa-fixture.mjs";
+import { BOOK, DATA, CATEGORIES_PRESENT, NAMES } from "./qa-fixture.mjs";
+import { answerRecords } from "../app/qaRecords.js";
 
 const ask = (q) => answerQuestion(q, DATA);
 const query = (o) => ({ categories: [], places: [], other_places: "", account: "none", period: "none", period2: "none", left_out: "nothing", ...o });
@@ -69,8 +70,8 @@ test("tier 1 still answers plain questions, and says what it counted", () => {
     ["what was my biggest expense in september 2026", /\$1,450\.00 at Oakview Rentals \(rent\) on 2026-09-01/],
     ["when did I last pay at Northside Pharmacy", /^You last paid Northside Pharmacy on 2026-12-01, \$41\.38\.$/],
     ["did I spend more in august or september 2026", /in September 2026 against .* in August 2026/],
-    ["total debt?", /^You owe \$2,310\.55 in total\.$/],
-    ["what is my net worth", /^Your net worth is \$16,139\.65/],
+    ["total debt?", /^You owe \$8,510\.55 in total\.$/],
+    ["what is my net worth", /^Your net worth is \$26,770\.05/],
   ];
   for (const [q, want] of cases) {
     const a = ask(q);
@@ -388,7 +389,7 @@ test("getting the model ready early sends nothing of the user's", () => {
   assert.match(slice(APP, "async function loadReports() {", "\n}"), /readyQaModel\(\);/);
 });
 
-test("the question box offers no browser history, asks on Enter, and leads the page", () => {
+test("the question box offers no browser history, asks on Enter, and follows the monthly report", () => {
   const html = readFile("app/index.html");
   const box = html.match(/<(\w+) id="qaQuestion"[^>]*>/);
   assert.equal(box[1], "textarea");
@@ -396,13 +397,15 @@ test("the question box offers no browser history, asks on Enter, and leads the p
   assert.match(slice(APP, '$("qaQuestion").addEventListener("keydown"', "\n});"), /ev\.key !== "Enter" \|\| ev\.isComposing[\s\S]*\$\("qaAskBtn"\)\.click\(\)/);
   const page = slice(html, '<div id="reportsView"', '<div id="investView"');
   const cards = [...page.matchAll(/<div class="card[^"]*" id="(\w+)"/g)].map((m) => m[1]);
-  assert.equal(cards[0], "qaCard");
+  assert.equal(cards.indexOf("qaCard"), cards.indexOf("insightsCard") + 1);
   // The help picture and the tour go in the page's order.
   const diagram = slice(html, 'id="helpDiagramReports"', "</svg>");
-  assert.ok(diagram.indexOf("Ask about your spending") < diagram.indexOf(">Trips<"));
+  const rows = [...diagram.matchAll(/<text[^>]*>([^<]+)</g)].map((m) => m[1]);
+  assert.equal(rows.indexOf("Ask about your money"), rows.indexOf("Monthly report") + 1);
+  assert.match(page, /<h2>Ask about your money<\/h2>/);
   const tour = readFile("app/tour.js");
-  assert.ok(tour.indexOf('target: "qaCard"') < tour.indexOf('target: "tripsCard"'));
+  assert.ok(tour.indexOf('target: "qaCard"') > tour.indexOf('target: "reportTotals"') && tour.indexOf('target: "qaCard"') < tour.indexOf('target: "rptExpListCard"'));
   // The example in the box is one the app answers by itself.
   const example = html.match(/id="qaQuestion"[^>]*placeholder="([^"]+)"/)[1];
-  assert.ok(ask(example), example);
+  assert.ok(answerRecords(example, BOOK, DATA, { today: DATA.today })?.answer, example);
 });

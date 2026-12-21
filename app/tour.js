@@ -165,12 +165,6 @@ export const TOUR_STEPS = {
       placement: "center",
     },
     {
-      target: "qaCard",
-      title: "Just ask a question",
-      body: "Type a plain question like \"how much did I spend on food last month\" and tap Ask. The figure is counted from your own records, and the answer says what it counted. If something cannot be counted exactly, the app tells you why instead of guessing.",
-      placement: "bottom",
-    },
-    {
       target: "tripsCard",
       title: "What a trip cost",
       body: "Going away somewhere? Make a trip here with its name and dates, then pick it when you write down what you spend. Its report shows what the whole trip cost, how much a day, and where the money went. It is only a label, so your monthly totals still count the spending as usual.",
@@ -186,6 +180,12 @@ export const TOUR_STEPS = {
       target: "reportTotals",
       title: "The three totals",
       body: "What you spent in the month you picked, how much of that was subscriptions, and a third that changes with what you have recorded: what a normal month costs you, or what you have left over after paying for everything once the app knows about any money coming in. The small line underneath always says how many months it is based on, so a figure resting on very little is obvious.",
+      placement: "bottom",
+    },
+    {
+      target: "qaCard",
+      title: "Just ask a question",
+      body: "Type a plain question about anything you have written down, like \"how many accounts do I have\" or \"how much did I spend on food last month\", and tap the arrow. The figure is counted from your own records, and the answer says what it counted. If there is no exact answer, the app says so instead of guessing.",
       placement: "bottom",
     },
     {

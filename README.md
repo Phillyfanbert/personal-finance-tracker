@@ -71,14 +71,17 @@ from what your profile says: a current student, a teacher, someone working in
 healthcare, military or veteran status. When a cheaper plan you can actually
 get exists, it says so and says which detail qualified you.
 
-**Ask about your own money.** "How much did I spend on food last month", "where
-do I spend the most", "how much is in my savings", "what bills are due next
-week". Every figure is counted from your records by the app itself. A question
-it cannot read on its own is read by a model into a small query, which the app
-checks against its own reading of the dates, places, accounts and amounts in
-the question before counting; anything that cannot be counted exactly gets a
-reason rather than a guess. Every answer says what it counted and how it was
-produced.
+**Ask about your own money.** "How many accounts do I have", "when is my card
+due", "when will I be debt free", "how much did I spend on food last month",
+"how has my net worth changed this year". Questions about what you hold
+(accounts, debts, bills, pay, goals, budgets, investments, net worth) are
+answered instantly from your records with no AI at all, and only when every
+word of the question is accounted for. A spending question the app cannot read
+on its own is read by a model into a small query, which the app checks against
+its own reading of the dates, places, accounts and amounts before counting.
+Every answer says what it counted and how it was produced. When there is no
+exact answer you get a reason, or what your records say about the thing you
+named, clearly labelled as not the answer.
 
 **Get your data out.** Every page exports to CSV, Excel or JSON, reports print
 to PDF, and a single button downloads everything you have ever recorded.

@@ -34,7 +34,7 @@ import { monthLabel } from "./charts.js";
 // one: this groups on merchant AND exact amount, matches the real gaps
 // between charges against known billing intervals, checks the run is still
 // current, and excludes anything already declared as a subscription.
-import { detectRecurringExpenses } from "./subscriptions.js";
+import { detectRecurringExpenses, monthlyAmount, totalMonthly } from "./subscriptions.js";
 
 // Two windows that both happen to be six months and are NOT the same thing.
 // Named rather than left as bare 6s so the next person can see at a glance
@@ -743,8 +743,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
   if (mentionsWholeWord(q, "subscriptions") && asksSpend && !range) {
     const active = subscriptions.filter((s) => s.is_active);
     if (!active.length) return null;
-    const monthlyTotal = r2(active.reduce(
-      (sum, s) => sum + (s.billing_cycle === "annual" ? num(s.amount) / 12 : num(s.amount)), 0));
+    const monthlyTotal = totalMonthly(active);
     return { shape: "subscriptions_total",
       answer: `Your ${active.length} active subscription${active.length === 1 ? "" : "s"} cost ${money(monthlyTotal)} a month.`,
       figures: { monthly_total: monthlyTotal, count: active.length },
@@ -892,11 +891,10 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
   if (/\b(biggest|largest|most expensive|priciest)\b/.test(q) && /\b(bill|bills|subscription|subscriptions)\b/.test(q)) {
     const active = subscriptions.filter((x) => x.is_active);
     if (active.length) {
-      const monthly = (x) => (x.billing_cycle === "annual" ? num(x.amount) / 12 : num(x.amount));
-      const top = [...active].sort((a, b) => monthly(b) - monthly(a))[0];
+      const top = [...active].sort((a, b) => monthlyAmount(b) - monthlyAmount(a))[0];
       return { shape: "biggest_bill",
-        answer: `Your biggest is ${top.name}, at ${money(r2(monthly(top)))} a month.`,
-        figures: { amount: r2(monthly(top)) },
+        answer: `Your biggest is ${top.name}, at ${money(r2(monthlyAmount(top)))} a month.`,
+        figures: { amount: r2(monthlyAmount(top)) },
       };
     }
   }
@@ -1327,8 +1325,7 @@ export function buildVerifiedContext({ expenses = [], subscriptions = [], facts 
   }
 
   const activeSubs = subscriptions.filter((s) => s.is_active);
-  const subscriptions_monthly_total = r2(activeSubs.reduce(
-    (sum, s) => sum + (s.billing_cycle === "annual" ? num(s.amount) / 12 : num(s.amount)), 0));
+  const subscriptions_monthly_total = totalMonthly(activeSubs);
 
   const window_total = r2(Object.values(monthly_totals).reduce((a, b) => a + b, 0));
 

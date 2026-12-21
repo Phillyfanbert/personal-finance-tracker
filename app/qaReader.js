@@ -202,13 +202,8 @@ const WHOLE_CATEGORY = { Food: ["food"], Transport: ["transport", "transportatio
 // about ("most expensive meal out" answered with a grocery run).
 const BROAD_OK = new Set(["spent", "count", "average", "per_month", "per_day", "share", "compare", "trend", "budget"]);
 
-/**
- * The app's own reading of a question: its spans of time, purchase-size
- * range, way of paying, account, days of the week, places and categories,
- * plus a reason when something in it cannot be read. `future` reads spans
- * forward, for bills that are coming up.
- */
-export function appReading(question, { today = new Date(), accounts = [], placeNames = [], expenses = [], future = false, measure = null } = {}) {
+/** One question's text, with what has been read out of it replaced by markers. */
+function textReader(question, today) {
   const st = {
     t: ` ${String(question || "").toLowerCase().replace(/[\u2018\u2019`]/g, "'").replace(/[?!;:()"]/g, " ").replace(/,(?!\d{3})/g, " ")} `,
     spans: [], rate: null, days: null, min: null, max: null, minInclusive: false, maxInclusive: false,
@@ -229,95 +224,11 @@ export function appReading(question, { today = new Date(), accounts = [], placeN
     });
   };
   const addSpan = (span, at) => { if (span) st.spans.push({ ...span, at }); else fail("date"); };
+  return { st, eat, addSpan, fail, t0, yearHint };
+}
 
-  // Places: whole names first, then a word that belongs to only one name. A
-  // word that is also an everyday word for a category ("pharmacy", "fuel") is
-  // noted as either reading, so "the pharmacy" may be the place or Health.
-  const names = [...new Set(placeNames.map((n) => String(n || "").trim()).filter((n) => n.length > 2))].sort((a, b) => b.length - a.length);
-  for (const name of names) {
-    eat(new RegExp(`(?<![a-z0-9])${escRe(name.toLowerCase())}(?:'s)?(?![a-z0-9])`, "g"), () => { if (!st.places.includes(name)) st.places.push(name); });
-  }
-  const owners = new Map();
-  for (const name of names) {
-    for (const w of new Set(name.toLowerCase().split(/[^a-z0-9]+/).filter((x) => x.length >= 4 && !GENERIC_PLACE.has(x)))) {
-      owners.set(w, [...(owners.get(w) || []), name]);
-    }
-  }
-  for (const [w, who] of owners) {
-    if (who.length !== 1) continue;
-    const re = new RegExp(`(?<![a-z0-9])${escRe(w)}(?:s|'s)?(?![a-z0-9])`, "g");
-    if (!new RegExp(re.source).test(st.t)) continue;
-    if (CATEGORY_WORDS.has(w)) { st.weakPlaces.push({ word: w, place: who[0] }); continue; }
-    eat(re, () => { if (!st.places.includes(who[0])) st.places.push(who[0]); });
-  }
-
-  // Accounts: the account whose own words the question uses most.
-  const info = accounts.map((a) => {
-    const words = [...new Set(`${a.label || ""} ${a.bank || ""} ${a.name || ""}`.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !GENERIC_ACCOUNT.has(w)))];
-    return { a, found: words.filter((w) => new RegExp(`(?<![a-z0-9])${escRe(w)}(?![a-z0-9])`).test(st.t)) };
-  });
-  let cands = info.filter((x) => x.found.length);
-  if (cands.length > 1) { const best = Math.max(...cands.map((x) => x.found.length)); cands = cands.filter((x) => x.found.length === best); }
-  if (cands.length > 1) fail("account");
-  else if (cands.length === 1) {
-    st.account = cands[0].a;
-    const alt = cands[0].found.map(escRe).join("|");
-    eat(new RegExp(`(?:\\b(?:on|in|from|with|using|my|the)\\s+)*(?:(?<![a-z0-9])(?:${alt})(?![a-z0-9])\\s*)+(?:\\s*(?:credit card|debit card|card|account|checking|savings))*(?![a-z])`, "g"), () => {});
-  }
-
-  // How it was paid.
-  eat(/\b(?:(?:on|with|using|by|via|in|paid (?:by|with|on|in|using))\s+)?(?:my\s+|a\s+|the\s+)?(credit cards?|credit|debit cards?|debit)\b/g, (m, g) => {
-    const p = g[0].startsWith("credit") ? "credit" : "debit";
-    if (st.payment && st.payment !== p) fail("payment");
-    st.payment = p;
-  });
-  eat(/\b(?:(?:in|with|using|paid in|by)\s+)?cash\b/g, () => { if (st.payment && st.payment !== "cash") fail("payment"); st.payment = "cash"; });
-  // In a balance question "cash" is the Cash account (the app keeps exactly
-  // one), not a way of paying.
-  const cashAccounts = accounts.filter((a) => String(a.label || "").trim().toLowerCase() === "cash");
-  if (measure === "account_balance" && st.payment === "cash" && !st.account && cashAccounts.length === 1) { st.account = cashAccounts[0]; st.payment = null; }
-
-  // A purchase-size limit, only when it is about purchases ("purchases over
-  // $100"). "Did I spend more than $500" is a different question: it stays
-  // unread and is declined.
-  eat(/\b(purchases?|transactions?|expenses?|things|items?|anything|something|payments?|charges?|ones|stuff|buys)\s+(?:that\s+(?:were|was|are|is|cost|costs)\s+|costing\s+|worth\s+|of\s+)?(over|above|more than|greater than|bigger than|at least|under|below|less than|smaller than|at most|cheaper than|between)\s+\$?\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(?:dollars|bucks))?(?:\s+and\s+\$?\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(?:dollars|bucks))?)?/g, (m, g) => {
-    const a = Number(g[2].replace(/,/g, ""));
-    const b = g[3] ? Number(g[3].replace(/,/g, "")) : null;
-    if (g[1] === "between") {
-      if (b == null || b < a) return false;
-      st.min = a; st.max = b; st.minInclusive = st.maxInclusive = true;
-      return true;
-    }
-    if (b != null) return false;
-    if (/^(over|above|more than|greater than|bigger than)$/.test(g[1])) st.min = a;
-    else if (g[1] === "at least") { st.min = a; st.minInclusive = true; }
-    else if (g[1] === "at most") { st.max = a; st.maxInclusive = true; }
-    else st.max = a;
-    return true;
-  });
-
-  // "a month", "per day", "monthly": an average, not a span.
-  eat(/\b(?:on\s+)?(?:an?\s+)?average\s+(?:per|a|each|every)\s+(day|week|month|year)\b|\b(?:in\s+|on\s+)?(?:an?\s+)(?:typical|average|normal|usual|regular)\s+(day|week|month|year)\b|\b(?:per|a|each|every)\s+(day|week|month|year)\b|\b(daily|weekly|monthly|yearly|annually)\b/g, (m, g) => {
-    const unit = g[0] || g[1] || g[2] || { daily: "day", weekly: "week", monthly: "month", yearly: "year", annually: "year" }[g[3]];
-    if (st.rate && st.rate !== unit) fail(`word:${m.trim()}`);
-    st.rate = unit;
-  });
-  eat(/\b(?:which|what)\s+months?\b|\b(?:highest|biggest|most expensive|worst|lowest|cheapest|top)\s+months?\b|\bmonth by month\b|\bby month\b/g, () => { st.monthsAsked = true; });
-  eat(/\b(lately|recently|these days|of late|so far)\b/g, () => { st.vague = true; });
-
-  // Days of the week.
-  eat(/\b(?:on\s+)?(?:saturdays?\s+(?:and|or|&)\s+sundays?|sundays?\s+(?:and|or|&)\s+saturdays?)\b/g, () => { if (st.days && st.days !== "weekends") fail("days"); st.days = "weekends"; });
-  eat(/\b(?:on\s+)?mondays?\s+(?:to|through|thru|-)\s+fridays?\b/g, () => { if (st.days && st.days !== "weekdays") fail("days"); st.days = "weekdays"; });
-  eat(/\b(?:on\s+|at\s+)?(?:the\s+)?(weekends|weekdays)\b|\b(?:on|at)\s+the\s+(weekend)\b/g, (m, g) => {
-    const d = g[0] || "weekends";
-    if (st.days && st.days !== d) fail("days");
-    st.days = d;
-  });
-  eat(new RegExp(`\\b(?:on\\s+)?(${WEEKDAYS.join("|")})s\\b`, "g"), (m, g) => {
-    if (st.days && st.days !== g[0]) fail("days");
-    st.days = g[0];
-  });
-
+/** Reads every span of time out of the text, forward for bills coming up. */
+function eatDates({ st, eat, addSpan, fail, t0, yearHint }, { future = false, today }) {
   const DAY = `(?:${MON}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?!\\d)(?:\\s+20\\d{2})?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MON}\\.?(?:\\s+20\\d{2})?|20\\d{2}-\\d{2}-\\d{2})`;
   const parseDay = (text, hint) => {
     let m = text.match(/^(20\d{2})-(\d{2})-(\d{2})$/);
@@ -490,6 +401,119 @@ export function appReading(question, { today = new Date(), accounts = [], placeN
       addSpan(yearSpan(Number(g[0]), today), at);
     });
   }
+}
+
+/**
+ * Only the spans of time in a question: { text, spans, reason }, for the
+ * records path (qaRecords.js), so both read a date the same way. `text` has
+ * each span replaced by a run of # marks.
+ */
+export function readDates(question, { today = new Date(), future = false } = {}) {
+  const R = textReader(question, today);
+  eatDates(R, { future, today });
+  R.st.spans.sort((a, b) => a.at - b.at);
+  return { text: R.st.t, spans: R.st.spans, reason: R.st.reason };
+}
+
+/**
+ * The app's own reading of a question: its spans of time, purchase-size
+ * range, way of paying, account, days of the week, places and categories,
+ * plus a reason when something in it cannot be read. `future` reads spans
+ * forward, for bills that are coming up.
+ */
+export function appReading(question, { today = new Date(), accounts = [], placeNames = [], expenses = [], future = false, measure = null } = {}) {
+  const R = textReader(question, today);
+  const { st, eat, fail } = R;
+
+  // Places: whole names first, then a word that belongs to only one name. A
+  // word that is also an everyday word for a category ("pharmacy", "fuel") is
+  // noted as either reading, so "the pharmacy" may be the place or Health.
+  const names = [...new Set(placeNames.map((n) => String(n || "").trim()).filter((n) => n.length > 2))].sort((a, b) => b.length - a.length);
+  for (const name of names) {
+    eat(new RegExp(`(?<![a-z0-9])${escRe(name.toLowerCase())}(?:'s)?(?![a-z0-9])`, "g"), () => { if (!st.places.includes(name)) st.places.push(name); });
+  }
+  const owners = new Map();
+  for (const name of names) {
+    for (const w of new Set(name.toLowerCase().split(/[^a-z0-9]+/).filter((x) => x.length >= 4 && !GENERIC_PLACE.has(x)))) {
+      owners.set(w, [...(owners.get(w) || []), name]);
+    }
+  }
+  for (const [w, who] of owners) {
+    if (who.length !== 1) continue;
+    const re = new RegExp(`(?<![a-z0-9])${escRe(w)}(?:s|'s)?(?![a-z0-9])`, "g");
+    if (!new RegExp(re.source).test(st.t)) continue;
+    if (CATEGORY_WORDS.has(w)) { st.weakPlaces.push({ word: w, place: who[0] }); continue; }
+    eat(re, () => { if (!st.places.includes(who[0])) st.places.push(who[0]); });
+  }
+
+  // Accounts: the account whose own words the question uses most.
+  const info = accounts.map((a) => {
+    const words = [...new Set(`${a.label || ""} ${a.bank || ""} ${a.name || ""}`.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !GENERIC_ACCOUNT.has(w)))];
+    return { a, found: words.filter((w) => new RegExp(`(?<![a-z0-9])${escRe(w)}(?![a-z0-9])`).test(st.t)) };
+  });
+  let cands = info.filter((x) => x.found.length);
+  if (cands.length > 1) { const best = Math.max(...cands.map((x) => x.found.length)); cands = cands.filter((x) => x.found.length === best); }
+  if (cands.length > 1) fail("account");
+  else if (cands.length === 1) {
+    st.account = cands[0].a;
+    const alt = cands[0].found.map(escRe).join("|");
+    eat(new RegExp(`(?:\\b(?:on|in|from|with|using|my|the)\\s+)*(?:(?<![a-z0-9])(?:${alt})(?![a-z0-9])\\s*)+(?:\\s*(?:credit card|debit card|card|account|checking|savings))*(?![a-z])`, "g"), () => {});
+  }
+
+  // How it was paid.
+  eat(/\b(?:(?:on|with|using|by|via|in|paid (?:by|with|on|in|using))\s+)?(?:my\s+|a\s+|the\s+)?(credit cards?|credit|debit cards?|debit)\b/g, (m, g) => {
+    const p = g[0].startsWith("credit") ? "credit" : "debit";
+    if (st.payment && st.payment !== p) fail("payment");
+    st.payment = p;
+  });
+  eat(/\b(?:(?:in|with|using|paid in|by)\s+)?cash\b/g, () => { if (st.payment && st.payment !== "cash") fail("payment"); st.payment = "cash"; });
+  // In a balance question "cash" is the Cash account (the app keeps exactly
+  // one), not a way of paying.
+  const cashAccounts = accounts.filter((a) => String(a.label || "").trim().toLowerCase() === "cash");
+  if (measure === "account_balance" && st.payment === "cash" && !st.account && cashAccounts.length === 1) { st.account = cashAccounts[0]; st.payment = null; }
+
+  // A purchase-size limit, only when it is about purchases ("purchases over
+  // $100"). "Did I spend more than $500" is a different question: it stays
+  // unread and is declined.
+  eat(/\b(purchases?|transactions?|expenses?|things|items?|anything|something|payments?|charges?|ones|stuff|buys)\s+(?:that\s+(?:were|was|are|is|cost|costs)\s+|costing\s+|worth\s+|of\s+)?(over|above|more than|greater than|bigger than|at least|under|below|less than|smaller than|at most|cheaper than|between)\s+\$?\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(?:dollars|bucks))?(?:\s+and\s+\$?\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(?:dollars|bucks))?)?/g, (m, g) => {
+    const a = Number(g[2].replace(/,/g, ""));
+    const b = g[3] ? Number(g[3].replace(/,/g, "")) : null;
+    if (g[1] === "between") {
+      if (b == null || b < a) return false;
+      st.min = a; st.max = b; st.minInclusive = st.maxInclusive = true;
+      return true;
+    }
+    if (b != null) return false;
+    if (/^(over|above|more than|greater than|bigger than)$/.test(g[1])) st.min = a;
+    else if (g[1] === "at least") { st.min = a; st.minInclusive = true; }
+    else if (g[1] === "at most") { st.max = a; st.maxInclusive = true; }
+    else st.max = a;
+    return true;
+  });
+
+  // "a month", "per day", "monthly": an average, not a span.
+  eat(/\b(?:on\s+)?(?:an?\s+)?average\s+(?:per|a|each|every)\s+(day|week|month|year)\b|\b(?:in\s+|on\s+)?(?:an?\s+)(?:typical|average|normal|usual|regular)\s+(day|week|month|year)\b|\b(?:per|a|each|every)\s+(day|week|month|year)\b|\b(daily|weekly|monthly|yearly|annually)\b/g, (m, g) => {
+    const unit = g[0] || g[1] || g[2] || { daily: "day", weekly: "week", monthly: "month", yearly: "year", annually: "year" }[g[3]];
+    if (st.rate && st.rate !== unit) fail(`word:${m.trim()}`);
+    st.rate = unit;
+  });
+  eat(/\b(?:which|what)\s+months?\b|\b(?:highest|biggest|most expensive|worst|lowest|cheapest|top)\s+months?\b|\bmonth by month\b|\bby month\b/g, () => { st.monthsAsked = true; });
+  eat(/\b(lately|recently|these days|of late|so far)\b/g, () => { st.vague = true; });
+
+  // Days of the week.
+  eat(/\b(?:on\s+)?(?:saturdays?\s+(?:and|or|&)\s+sundays?|sundays?\s+(?:and|or|&)\s+saturdays?)\b/g, () => { if (st.days && st.days !== "weekends") fail("days"); st.days = "weekends"; });
+  eat(/\b(?:on\s+)?mondays?\s+(?:to|through|thru|-)\s+fridays?\b/g, () => { if (st.days && st.days !== "weekdays") fail("days"); st.days = "weekdays"; });
+  eat(/\b(?:on\s+|at\s+)?(?:the\s+)?(weekends|weekdays)\b|\b(?:on|at)\s+the\s+(weekend)\b/g, (m, g) => {
+    const d = g[0] || "weekends";
+    if (st.days && st.days !== d) fail("days");
+    st.days = d;
+  });
+  eat(new RegExp(`\\b(?:on\\s+)?(${WEEKDAYS.join("|")})s\\b`, "g"), (m, g) => {
+    if (st.days && st.days !== g[0]) fail("days");
+    st.days = g[0];
+  });
+
+  eatDates(R, { future, today });
   st.spans.sort((a, b) => a.at - b.at);
 
   // Whatever is left must hold nothing the query cannot express.
@@ -924,9 +948,9 @@ export function runQuery(question, query, reading, data) {
       due.sort((a, b) => a.date.localeCompare(b.date));
       const note = (undated ? ` ${undated} bill${undated === 1 ? " has" : "s have"} no date set, so ${undated === 1 ? "is" : "are"} not listed.` : "")
         + (stuck ? ` ${stuck} bill${stuck === 1 ? " is" : "s are"} past ${stuck === 1 ? "its" : "their"} date on a schedule with no set gap, so ${stuck === 1 ? "is" : "are"} not listed.` : "");
-      const counted = `Bills due in ${w.label}.`;
-      if (!due.length) return { answer: `No bills are due in ${w.label}.${note}`, counted };
-      return { answer: `Due in ${w.label}: ${due.map((b) => `${b.name} ${money(b.amount)} on ${dayMonth(b.date)}`).join("; ")}. ${money(r2(due.reduce((s, b) => s + b.amount, 0)))} in total.${note}`, counted };
+      const counted = `Bills due ${/^(?:today|tomorrow)/.test(w.label) ? "" : "in "}${w.label}.`;
+      if (!due.length) return { answer: `No bills are due ${/^(?:today|tomorrow)/.test(w.label) ? "" : "in "}${w.label}.${note}`, counted };
+      return { answer: `Due ${/^(?:today|tomorrow)/.test(w.label) ? "" : "in "}${w.label}: ${due.map((b) => `${b.name} ${money(b.amount)} on ${dayMonth(b.date)}`).join("; ")}. ${money(r2(due.reduce((s, b) => s + b.amount, 0)))} in total.${note}`, counted };
     }
     case "interest": {
       if ((query.categories || []).length || (query.places || []).length || reading.payment || reading.days || reading.min != null || reading.max != null || !oneSpan) return { decline: "cannot" };
@@ -1035,6 +1059,7 @@ Question: ${question}`;
 export function declineMessage(reason) {
   const tryThis = ' Try one category, place or span of time at a time, like "how much did I spend on food last month".';
   if (reason === "date") return "The dates in that question could not be read for certain, so no figure is shown." + tryThis;
+  if (reason === "not kept") return "The app does not keep a credit score. It only knows what you have entered: your accounts, debts, bills, income and spending.";
   if (reason === "history") return "That reaches back further than the records the app has here, so no figure is shown.";
   if (reason === "category") return "The categories in that question could not be matched for certain, so no figure is shown." + tryThis;
   if (reason === "narrower") return "The app records spending by category, and that asks about something narrower than a category, so it cannot pick out the right purchase. Ask about the whole category, or about one place.";

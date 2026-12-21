@@ -77,9 +77,58 @@ for (const e of expenses) monthTotals.set(e.occurred_at.slice(0, 7), (monthTotal
 const last6 = ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"].map((k) => monthTotals.get(k) || 0);
 const spend = r2(last6.reduce((a, b) => a + b, 0) / 6);
 const typical = { spend, monthsCounted: 6, hasIncome: true, net: r2(4200 - spend) };
-const balances = { assets: 18450.2, liabilities: 2310.55, net: 16139.65 };
+// The four accounts, the Roth IRA (the portfolio) and the car, less the card
+// and the car loan, the same records BOOK holds.
+const balances = { assets: 35280.6, liabilities: 8510.55, net: 26770.05 };
 const history = { from: "2025-01-01", months: 24 };
 
 export const DATA = { expenses, income, subscriptions, balances, typical, history, today: TODAY, accounts, budgets, portfolio, activity, activityFrom: "2025-01-01" };
 export const CATEGORIES_PRESENT = [...new Set(expenses.map((e) => e.category))].sort();
 export const NAMES = [...new Set([...expenses.map((e) => e.merchant), ...subscriptions.map((s) => s.name)])].sort();
+
+// What app.js's qaBook() hands qaRecords.js: every record in one shape.
+const money = (o) => ({ side: "has", isAccount: true, investment: false, earns: false, rate: null, hasLimit: false, limit: null, minimum: null, statementDay: null, due: null, payoff: null, maturity: null, bank: "", alias: "", ...o });
+export const BOOK = {
+  money: [
+    money({ id: "acc-chk", assetId: "a-chk", label: "Riverbank Everyday Checking", bank: "Riverbank", type: "bank", value: 3210.4, earns: true }),
+    money({ id: "acc-sav", assetId: "a-sav", label: "Riverbank Savings", bank: "Riverbank", type: "savings", value: 12000, earns: true, rate: 4.1 }),
+    money({ id: "acc-card", debtId: "d-card", label: "Northstar Rewards Credit", bank: "Northstar", type: "credit_card", side: "owed", value: 2310.55, rate: 24.99, hasLimit: true, limit: 8000, limitNoun: "credit limit", minimum: 65, statementDay: 18, due: "2027-01-12", payoff: { months: 66, totalInterest: 1953.1, payoffDate: "2032-06-20" } }),
+    money({ id: "acc-cash", assetId: "a-cash", label: "Cash", type: "cash", value: 120 }),
+    money({ id: "a-roth", assetId: "a-roth", label: "Harborview Roth IRA", type: "roth_ira", value: 8450.2, investment: true }),
+    money({ id: "a-car", assetId: "a-car", label: "Blue hatchback", type: "vehicle", value: 11500, isAccount: false }),
+    money({ id: "d-auto", debtId: "d-auto", label: "Lakeside Auto Loan", type: "auto_loan", side: "owed", value: 6200, rate: 5.5, minimum: 240, isAccount: false, payoff: { months: 28, totalInterest: 412.3, payoffDate: "2029-04-20" } }),
+  ],
+  bills: [
+    { id: "b1", label: "Streamly", amount: 15.99, cycle: "monthly", monthly: 15.99, next: "2027-01-03", account: "Northstar Rewards Credit", accountId: "acc-card" },
+    { id: "b2", label: "Tunebox", amount: 10.99, cycle: "monthly", monthly: 10.99, next: "2026-12-22", account: "Riverbank Everyday Checking", accountId: "acc-chk" },
+    { id: "b3", label: "CloudBox Storage", amount: 99, cycle: "annual", monthly: 8.25, next: null, account: "", accountId: null },
+  ],
+  income: [{ id: "i1", label: "Acme", amount: 2100, cadence: "semimonthly", yearly: 50400, next: "2027-01-01", day1: 1, day2: 15, account: "Riverbank Everyday Checking", accountId: "acc-chk" }],
+  goals: [
+    { id: "g1", name: "Emergency fund", target: 10000, saved: 4000, remaining: 6000, pct: 40, complete: false, targetDate: null, monthsLeft: null, monthlyNeeded: null, overdue: false },
+    { id: "g2", name: "Lisbon trip", target: 2400, saved: 900, remaining: 1500, pct: 38, complete: false, targetDate: "2027-05-01", monthsLeft: 5, monthlyNeeded: 300, overdue: false },
+  ],
+  budgets,
+  safe: { budgetedRoom: -90.8, overspent: 90.8, upcoming: 10.99, funds: 300, available: -401.79 },
+  holdings: [
+    { id: "h1", parentId: "a-roth", symbol: "AAPL", company: "Apple", label: "Apple (AAPL)", quantity: 20, price: 300, value: 6000, cost: 5000, gain: 1000, gainPct: 20, dayChange: -40, dayPct: -0.66 },
+    { id: "h2", parentId: "a-roth", symbol: "VTI", company: "Vanguard Total Stock Market ETF", label: "Vanguard Total Stock Market ETF (VTI)", quantity: 7, price: 350.03, value: 2450.2, cost: 2000, gain: 450.2, gainPct: 22.51, dayChange: 4.9, dayPct: 0.2 },
+  ],
+  tracked: [{ symbol: "AAPL", company: "Apple", price: 300 }, { symbol: "NVDA", company: "NVIDIA", price: 190 }],
+  trips: [{ id: "t1", name: "Quebec 2026", range: "3 to 9 Jul 2026", start: "2026-07-03", end: "2026-07-09" }],
+  limits: [{ label: "IRA (Traditional + Roth combined)", types: ["traditional_ira", "roth_ira", "ira"], limit: 7500, contributed: 3000, remaining: 4500 }],
+  split: [{ bucket: "Stocks", value: 6000, target: 60 }, { bucket: "ETFs", value: 2450.2, target: 40 }],
+  sales: [{ symbol: "AAPL", quantity: 2, proceeds: 580, gain: 80, date: "2026-09-14" }],
+  activity: [
+    ...activity,
+    ...income.map((r) => ({ ...r, description: r.note, account_id: "acc-chk" })),
+    { kind: "liability_payment", occurred_at: "2026-10-12", amount: 300, account_id: "acc-chk", related_account_id: "acc-card", liability_id: "d-card", description: "Paid $300.00 to Northstar Rewards Credit" },
+    { kind: "liability_payment", occurred_at: "2026-12-12", amount: 450, account_id: "acc-chk", related_account_id: "acc-card", liability_id: "d-card", description: "Paid $450.00 to Northstar Rewards Credit" },
+    { kind: "liability_payment", occurred_at: "2026-12-05", amount: 240, account_id: "acc-chk", related_account_id: null, liability_id: "d-auto", description: "Paid $240.00 to Lakeside Auto Loan" },
+    { kind: "transfer", occurred_at: "2026-11-20", amount: 500, account_id: "acc-chk", related_account_id: "acc-sav", description: "Transferred $500.00" },
+    { kind: "income", occurred_at: "2026-11-14", amount: 12.4, account_id: "acc-chk", asset_id: "h1", description: "Dividend from Apple (AAPL)" },
+  ],
+  activityFrom: "2025-01-01", activityMonths: 24,
+  netWorth: 26770.05,
+  snapshots: [{ date: "2026-01-02", value: 19000 }, { date: "2026-06-30", value: 23000 }, { date: "2026-11-30", value: 26100.5 }, { date: "2026-12-19", value: 26700 }],
+};

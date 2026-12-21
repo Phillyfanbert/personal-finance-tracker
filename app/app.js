@@ -38,7 +38,8 @@ import { forecastCashFlow } from "./cashflow.js";
 import { findDeals, studentUpsell, eligibilityUpsells, matchService, bestFindingPerSubscription } from "./discounts.js";
 import { parseWithGemma, askGemma, warmUpGemma, embedText, QaAdviceRejectedError, QaCutOffError, gemmaJson, plainDashes, buildPortfolioRecapPrompt, knownRecapFigures, generatePortfolioRecap } from "./gemma.js";
 import { ADVICE, ASKS_FOR_FIGURE, periodValues, querySchema, queryPrompt, queryPromptOpening, appReading, checkQuery, runQuery, declineMessage } from "./qaReader.js";
-import { deriveWikiFacts, answerQuestion, buildVerifiedContext, verifyAnswerFigures, isAboutOwnMoney, resolveRange, resolveMonths, resolveTrips, CONTEXT_WINDOW_MONTHS } from "./wiki.js";
+import { answerRecords, relatedRecords, recordsContext, nextDayOfMonth } from "./qaRecords.js";
+import { deriveWikiFacts, answerQuestion, buildVerifiedContext, verifyAnswerFigures, statedFigures, isAboutOwnMoney, resolveRange, resolveMonths, resolveTrips, CONTEXT_WINDOW_MONTHS } from "./wiki.js";
 import { tripReport, tripStatus, suggestedTrip, tripsCovering, TRIP_DATE_MIN, TRIP_DATE_MAX, sortTrips, tripNameKey, untaggedInTrip, tripDateRange, originalAmountLabel, daysInclusive, COMMON_CURRENCIES } from "./trips.js";
 import { computeNetWorth, netWorthCaveats } from "./networth.js";
 import { BANK_NAMES } from "./bankNames.js";
@@ -6896,7 +6897,7 @@ $("editDelete").onclick = async () => {
 //
 // The report's arithmetic is trips.js (tripReport), shared by the sheet, the
 // Trips card's totals, the line on Log, the export and "Ask about your
-// spending", so no two of them can disagree about what a trip cost.
+// money", so no two of them can disagree about what a trip cost.
 
 const NEW_TRIP = "__new_trip";
 const NO_TRIP = "__no_trip";
@@ -11694,12 +11695,17 @@ function showQaAnswer(answer, kind, note = "", counted = "") {
     ? "Exact, counted from your own records, no AI involved"
     : kind === "read"
       ? "Exact, counted from your own records. An AI model only read the question."
-      : "AI-written from figures this app calculated";
+      : kind === "related"
+        ? "Not an exact answer. This is what your records say about it now."
+        : "AI-written from figures this app calculated";
   // What was counted, said first, so a question that was read differently
   // from what was meant is plain to see rather than silently answered.
   const countedLine = counted ? `<div class="qa-counted"><strong>Counted:</strong> ${esc(counted)}</div>` : "";
   const exact = kind === "computed" || kind === "read";
-  $("qaAnswer").innerHTML = `<div class="qa-kind muted">${label}</div>${countedLine}<div class="qa-text${exact ? " is-exact" : ""}">${esc(answer)}</div>`;
+  const body = exact || kind === "related"
+    ? String(answer).split("\n").map((l) => (l.startsWith("• ") ? `<div class="qa-item">${esc(l.slice(2))}</div>` : `<div>${esc(l)}</div>`)).join("")
+    : esc(answer);
+  $("qaAnswer").innerHTML = `<div class="qa-kind muted">${label}</div>${countedLine}<div class="qa-text${exact ? " is-exact" : ""}">${body}</div>`;
   $("qaAnswer").classList.remove("hidden");
   $("qaStatus").textContent = note;
 }
@@ -11742,15 +11748,84 @@ async function answerByReading(question, liveFacts) {
   if (why) return { decline: declineMessage(why) };
   const earliest = reading.spans.map((x) => x.from).sort()[0] || null;
   const rows = await qaRowsFor(question, today, query.measure === "bills_due" ? null : earliest);
-  const result = runQuery(question, query, reading, {
+  const result = runQuery(question, query, reading, qaData(rows, liveFacts, today));
+  if (result.decline) return { decline: declineMessage(result.decline) };
+  return { answer: result.answer, counted: result.counted };
+}
+
+// Everything runQuery() counts from, for the reader and the records path.
+function qaData(rows, liveFacts, today) {
+  return {
     expenses: rows.expenses, subscriptions, income: rows.income, facts: liveFacts,
     balances: qaBalances(), typical: typicalMonth(),
     history: { from: rows.from, months: HISTORY_CACHE_MONTHS }, today,
-    accounts: acctList, budgets: qaBudgets(), portfolio: qaPortfolio(),
+    accounts: qaAccounts(), budgets: qaBudgets(), portfolio: qaPortfolio(),
     activity: accountActivity, activityFrom: lastMonths(HISTORY_CACHE_MONTHS)[0] + "-01",
+  };
+}
+
+// Every record the app holds, in the one shape qaRecords.js reads. Each
+// figure comes from the function the page showing it uses, so an answer and
+// its card cannot disagree, and anything archived or being deleted is left
+// out the same way it is everywhere else.
+function qaBook(today = new Date()) {
+  const t0 = localDateISO(today);
+  const owned = new Map(netWorthAssets().map((a) => [a.id, a]));
+  const owing = new Map(countableDebts().map((d) => [d.id, d]));
+  const bills = subscriptions.filter((x) => x.is_active);
+  const fromAsset = (a) => ({
+    assetId: a.id, type: a.type, typeLabel: assetTypeLabel(a.type), side: "has", value: Number(a.value || 0),
+    rate: Number(a.interest_rate) || null, earns: INTEREST_BEARING_ASSET_TYPES.has(a.type) || Number(a.interest_rate) > 0,
+    maturity: a.maturity_date || null, investment: INVESTMENT_ASSET_TYPES.has(a.type) || a.type === "investment",
   });
-  if (result.decline) return { decline: declineMessage(result.decline) };
-  return { answer: result.answer, counted: result.counted };
+  const fromDebt = (d) => {
+    const drawing = helocPhaseInfo(d, today)?.phase === "draw";
+    const autopay = bills.filter((b) => b.pays_liability_id === d.id && b.next_renewal >= t0).map((b) => b.next_renewal).sort()[0];
+    return {
+      debtId: d.id, type: d.type, typeLabel: DEBT_TYPE_LABEL[d.type] || cap(d.type), side: "owed", value: Number(d.balance || 0),
+      rate: d.interest_rate == null ? null : Number(d.interest_rate), minimum: Number(d.minimum_payment) || null,
+      hasLimit: CREDIT_LIMIT_LIABILITY_TYPES.has(d.type), limit: Number(d.credit_limit) || null, limitNoun: creditLimitNoun(d.type),
+      statementDay: d.statement_day || null,
+      due: d.due_day ? nextDayOfMonth(d.due_day, today) : d.due_date && d.due_date >= t0 ? d.due_date : autopay || null,
+      payoff: d.interest_rate == null || d.minimum_payment == null || drawing ? null : payoffProjection(d.balance, d.interest_rate, d.minimum_payment, today),
+    };
+  };
+  const money = []; const linked = new Set();
+  for (const a of accounts) {
+    const row = a.linked_asset_id ? owned.get(a.linked_asset_id) : a.linked_liability_id ? owing.get(a.linked_liability_id) : null;
+    linked.add(a.linked_asset_id || a.linked_liability_id);
+    if (a.archived_at || !row) continue;
+    money.push({ id: a.id, label: acctLabel(a), bank: a.bank_name || "", alias: a.bank_name ? `${a.bank_name} ${a.name}` : "", isAccount: true, ...(a.linked_asset_id ? fromAsset(row) : fromDebt(row)) });
+  }
+  for (const a of owned.values()) if (!linked.has(a.id)) money.push({ id: a.id, label: a.name, bank: "", isAccount: !["property", "vehicle", "other"].includes(a.type), ...fromAsset(a) });
+  for (const d of owing.values()) if (!linked.has(d.id)) money.push({ id: d.id, label: d.name, bank: "", isAccount: false, ...fromDebt(d) });
+
+  const countable = countableInvestmentAssets();
+  const holdings = investmentHoldings(countable, pricedAssetFindings());
+  const named = (sym) => { const n = trackedCompanyName(sym); return { symbol: sym, company: n, label: n ? `${n} (${sym})` : sym }; };
+  const targeted = new Set(investmentTargets.map((t) => t.bucket));
+  const untargeted = [...new Set(countable.map((a) => a.investment_bucket).filter((b) => b && !targeted.has(b)))];
+  const budgetRows = qaBudgets();
+  const goals = sinkingFundStatus(sinkingFunds, today);
+  const followed = marketIndexSummary(moverSymbols(), pricedMarketFindings());
+  return {
+    money, goals, budgets: budgetRows,
+    bills: bills.map((b) => ({ id: b.id, label: b.name, amount: Number(b.amount || 0), cycle: b.billing_cycle, monthly: monthlyAmount(b), next: b.next_renewal || null, account: acctName(b.account_id), accountId: b.account_id })),
+    income: incomeSources.filter((x) => x.is_active !== false).map((x) => ({ id: x.id, label: x.source, amount: Number(x.amount || 0), cadence: x.cadence, yearly: annualIncome([x]), next: x.next_expected || null, day1: x.semimonthly_day_1, day2: x.semimonthly_day_2, account: acctName(x.account_id), accountId: x.account_id })),
+    safe: safeToSpend(budgetRows, subscriptions, sinkingFundMonthlyTotal(goals), today),
+    holdings: holdings.map((h) => ({
+      id: h.asset.id, parentId: h.asset.parent_asset_id, ...named(h.symbol), quantity: h.quantity, price: h.latestPrice, value: h.currentValue,
+      cost: h.costBasis, gain: h.gainLoss, gainPct: h.gainLossPct, dayChange: h.dayChange, dayPct: h.dayChangePct,
+    })),
+    tracked: moverSymbols().map((sym) => ({ ...named(sym), price: followed.find((f) => f.label === sym)?.price ?? null })),
+    trips: trips.map((t) => ({ id: t.id, name: t.name, range: tripDateRange(t), start: t.start_date, end: t.end_date })),
+    limits: contributionLimitUsage(allInvestmentAssets(), accountActivity.filter((a) => a.kind === "contribution"), CONTRIBUTION_LIMIT_GROUPS, today).map((g) => ({ ...g, types: CONTRIBUTION_LIMIT_GROUPS[g.groupId].types })),
+    split: allocationVsTarget(countable, holdings, [...investmentTargets, ...untargeted.map((bucket) => ({ bucket, target_percent: 0 }))])
+      .map((x) => ({ bucket: x.bucket, value: x.currentValue, target: targeted.has(x.bucket) ? x.targetPercent : null })),
+    sales: holdingSales.map((x) => ({ symbol: (x.symbol || "").toUpperCase(), quantity: Number(x.quantity || 0), proceeds: Number(x.proceeds || 0), gain: Number(x.realized_gain || 0), date: x.sold_on })),
+    activity: accountActivity, activityFrom: lastMonths(HISTORY_CACHE_MONTHS)[0] + "-01", activityMonths: HISTORY_CACHE_MONTHS,
+    netWorth: qaBalances().net,
+  };
 }
 
 // What the Q&A may say about accounts, budgets and investments: the same
@@ -11778,6 +11853,17 @@ $("qaQuestion").addEventListener("keydown", (ev) => {
   $("qaAskBtn").click();
 });
 $("qaQuestion").addEventListener("focus", readyQaModel);
+// One line until the question needs more.
+$("qaQuestion").addEventListener("input", () => {
+  const box = $("qaQuestion");
+  box.style.height = "auto";
+  box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`;
+});
+
+// Spending, which only the reader can count, and words for things it can
+// count better than a plain list of records answers them.
+const ABOUT_PURCHASES = /\b(?:spen[dt]|spending|spendings|bought|buy|purchases?|purchased|transactions?|refund(?:s|ed)?|put on|charged on|withdr[ae]wn?|took out|take out)\b/i;
+const NEEDS_THE_READER = /\b(?:budgets?|bills?|subscriptions?|investments?|portfolio|today|yesterday|this|next|paid|pay|paying|cost|costs|earn(?:ed|ing|ings)?|made|make|income|came in|come in|interest|average|usually|typical|most|least|last|since|between|during|compared?|than|ago|january|february|march|april|may|june|july|august|september|october|november|december|20\d\d)\b/i;
 
 $("qaAskBtn").onclick = async () => {
   // Pasted text can still carry line breaks.
@@ -11845,6 +11931,29 @@ $("qaAskBtn").onclick = async () => {
       return;
     }
 
+    // What the app holds rather than what was spent: accounts, debts, bills,
+    // pay, goals, budgets, investments, net worth over time. Counted from the
+    // records with no model, and understood word for word or not at all.
+    const now = new Date();
+    const book = qaBook(now);
+    const data = qaData(rows, liveFacts, now);
+    let held = answerRecords(question, book, data, { today: now });
+    if (held?.needs === "snapshots") {
+      const { data: points, error } = await sb.from("net_worth_snapshots").select("snapshot_date, net_worth").order("snapshot_date", { ascending: false }).limit(1000);
+      if (error) { $("qaStatus").textContent = "Could not load your net worth history, so there is no answer to give. Try again in a moment."; return; }
+      book.snapshots = points.map((p) => ({ date: p.snapshot_date, value: Number(p.net_worth) }));
+      held = answerRecords(question, book, data, { today: now });
+    }
+    if (held?.answer) { showQaAnswer(held.answer, "computed", "", held.counted); return; }
+    if (held?.decline) { $("qaStatus").textContent = declineMessage(held.decline); return; }
+
+    // When nothing can answer it exactly, what the records say about the
+    // things it names is still worth having, labelled as not the answer.
+    // A question about what was spent or bought gets no such stand-in: the
+    // balance of a card says nothing about what was put on it.
+    const related = ADVICE.test(question) || ABOUT_PURCHASES.test(question) ? null : relatedRecords(question, book, data, { today: now });
+    if (related && !NEEDS_THE_READER.test(question)) { showQaAnswer(related, "related"); return; }
+
     // Tier 1b: anything tier 1 did not understand word for word is READ by
     // the model and counted here. A question asking for a figure gets an
     // exact one or a reason it cannot; only a question that is not asking for
@@ -11855,10 +11964,12 @@ $("qaAskBtn").onclick = async () => {
       try {
         read = await answerByReading(question, liveFacts);
       } catch (err) {
+        if (related) { showQaAnswer(related, "related"); return; }
         $("qaStatus").textContent = "Couldn't reach the AI model that reads questions, so this one can't be answered right now. A plain question like \"how much did I spend on food last month\" is answered without it.";
         return;
       }
       if (read.answer) { showQaAnswer(read.answer, "read", "", read.counted); return; }
+      if (related) { showQaAnswer(related, "related"); return; }
       if (read.decline) { $("qaStatus").textContent = read.decline; return; }
       $("qaStatus").textContent = "";
     }
@@ -11886,6 +11997,7 @@ $("qaAskBtn").onclick = async () => {
     // Tier 2: the model, but handed ONLY figures this app calculated, and
     // checked afterwards against them.
     if (!GEMMA_ENDPOINT) {
+      if (related) { showQaAnswer(related, "related"); return; }
       $("qaStatus").textContent = "That one needs the AI assistant, which is not set up. Try asking about a category or a month, which this app can answer exactly on its own.";
       return;
     }
@@ -11899,6 +12011,15 @@ $("qaAskBtn").onclick = async () => {
     const { context, allowed, checks } = buildVerifiedContext({
       expenses: allExpenses, subscriptions, facts: liveFacts, profile, today: new Date(),
     });
+    // Balances, debts, bills, pay, goals and budgets, so a question like
+    // "should I pay off my card or save" is answered from the real ones.
+    const holds = recordsContext(book);
+    Object.assign(context, holds.context);
+    allowed.push(...holds.figures);
+    // An amount in the question ("a $500 trip") may be said back.
+    allowed.push(...statedFigures(question).map((f) => f.value));
+    checks.counts.push(...holds.counts);
+    checks.dates.push(...holds.dates);
     if (relevantHistory.length) {
       context.relevant_history = relevantHistory;
       // Rows it was handed may be quoted, so their amounts and days count as
@@ -11931,6 +12052,11 @@ $("qaAskBtn").onclick = async () => {
     // displaying something plausible.
     const check = verifyAnswerFigures(answer, allowed, checks);
     if (!check.ok) {
+      const why = "The written answer stated a figure, count or date that does not match your records, so it was thrown away.";
+      const instead = /\b(?:afford|enough)\b/i.test(question)
+        ? answerRecords("give me an overview of my money", book, data, { today: now })?.answer
+        : ABOUT_PURCHASES.test(question) ? null : relatedRecords(question, book, data, { today: now });
+      if (instead) { showQaAnswer(instead, "related", why); return; }
       $("qaStatus").textContent = "That answer stated a figure, count or date that does not match your records, so it has been discarded. Try asking about one category, one place or one month, which can be answered exactly.";
       return;
     }

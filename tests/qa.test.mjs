@@ -11,8 +11,7 @@ import { answerQuestion, tierOneShape, buildVerifiedContext, verifyAnswerFigures
 import { periodValues, querySchema, queryPrompt, queryPromptOpening, appReading, checkQuery, runQuery, declineMessage, ADVICE, ASKS_FOR_FIGURE, MEASURES } from "../app/qaReader.js";
 import { askGemma, gemmaJson, QaCutOffError, generatePortfolioRecap } from "../app/gemma.js";
 import { APP, read as readFile, slice } from "./source.mjs";
-import { BOOK, DATA, CATEGORIES_PRESENT, NAMES } from "./qa-fixture.mjs";
-import { answerRecords } from "../app/qaRecords.js";
+import { DATA, CATEGORIES_PRESENT, NAMES } from "./qa-fixture.mjs";
 
 const ask = (q) => answerQuestion(q, DATA);
 const query = (o) => ({ categories: [], places: [], other_places: "", account: "none", period: "none", period2: "none", left_out: "nothing", ...o });
@@ -405,7 +404,12 @@ test("the question box offers no browser history, asks on Enter, and follows the
   assert.match(page, /<h2>Ask about your money<\/h2>/);
   const tour = readFile("app/tour.js");
   assert.ok(tour.indexOf('target: "qaCard"') > tour.indexOf('target: "reportTotals"') && tour.indexOf('target: "qaCard"') < tour.indexOf('target: "rptExpListCard"'));
-  // The example in the box is one the app answers by itself.
+  // The example in the box is about spending, and the app answers it by itself
+  // for someone who has written down only a little too.
   const example = html.match(/id="qaQuestion"[^>]*placeholder="([^"]+)"/)[1];
-  assert.ok(answerRecords(example, BOOK, DATA, { today: DATA.today })?.answer, example);
+  const food = DATA.expenses.filter((e) => e.category === "Food");
+  for (const expenses of [DATA.expenses, food.slice(-1), []]) {
+    assert.ok(answerQuestion(example, { ...DATA, expenses })?.answer, `${example} with ${expenses.length} expenses`);
+  }
+  assert.match(answerQuestion(example, DATA).answer, /^You spent \$[\d,.]+ on Food in November 2026/);
 });

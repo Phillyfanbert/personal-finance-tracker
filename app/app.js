@@ -36,7 +36,8 @@ import { loanInterestEligible, loanInterestAccruals } from "./loanInterest.js";
 import { cardInterestEligible, cardInterestCharges, seedCardMarker } from "./cardInterest.js";
 import { forecastCashFlow } from "./cashflow.js";
 import { findDeals, studentUpsell, eligibilityUpsells, matchService, bestFindingPerSubscription } from "./discounts.js";
-import { parseWithGemma, askGemma, warmUpGemma, embedText, QaAdviceRejectedError, plainDashes, buildPortfolioRecapPrompt, knownRecapFigures, generatePortfolioRecap } from "./gemma.js";
+import { parseWithGemma, askGemma, warmUpGemma, embedText, QaAdviceRejectedError, QaCutOffError, gemmaJson, plainDashes, buildPortfolioRecapPrompt, knownRecapFigures, generatePortfolioRecap } from "./gemma.js";
+import { ADVICE, ASKS_FOR_FIGURE, periodValues, querySchema, queryPrompt, appReading, checkQuery, runQuery, declineMessage } from "./qaReader.js";
 import { deriveWikiFacts, answerQuestion, buildVerifiedContext, verifyAnswerFigures, isAboutOwnMoney, resolveRange, resolveMonths, resolveTrips, CONTEXT_WINDOW_MONTHS } from "./wiki.js";
 import { tripReport, tripStatus, suggestedTrip, tripsCovering, TRIP_DATE_MIN, TRIP_DATE_MAX, sortTrips, tripNameKey, untaggedInTrip, tripDateRange, originalAmountLabel, daysInclusive, COMMON_CURRENCIES } from "./trips.js";
 import { computeNetWorth, netWorthCaveats } from "./networth.js";
@@ -11618,11 +11619,13 @@ async function saveQaCache(question, answer, answerKind) {
 // `from` is the earliest date the returned rows are complete from, which the
 // answer path checks its span against. A failed load throws, so a part
 // period is never handed over as though it were whole.
-async function qaRowsFor(question, today) {
+async function qaRowsFor(question, today, earliest = null) {
   const cacheFrom = lastMonths(HISTORY_CACHE_MONTHS)[0] + "-01";
   const income = accountActivity.filter((a) => a.kind === "income");
   const range = resolveRange(question, today);
-  const asked = [range && range.from, ...resolveMonths(question, today).map((m) => `${m}-01`)].filter(Boolean).sort()[0];
+  // `earliest` is the start of a span the reader read itself (a quarter, a
+  // season, exact days), which resolveRange does not know.
+  const asked = [range && range.from, ...resolveMonths(question, today).map((m) => `${m}-01`), earliest].filter(Boolean).sort()[0];
   if (!asked || asked >= cacheFrom) return { expenses: allExpenses, income, from: cacheFrom };
   const [olderExpenses, olderIncome] = await Promise.all([
     // `id` breaks every tie, which is what makes paging on a date sound.
@@ -11674,13 +11677,83 @@ async function retrieveRelevantHistory(question, sinceDate) {
 // decoration: a computed answer is exact by construction and a written one
 // is a model restating figures it was handed, and the reader should never
 // have to guess which they are looking at.
-function showQaAnswer(answer, kind, note = "") {
+function showQaAnswer(answer, kind, note = "", counted = "") {
   const label = kind === "computed"
     ? '<span class="muted" style="font-size:11px">Exact, counted from your own records, no AI involved</span><br>'
-    : '<span class="muted" style="font-size:11px">AI-written from figures this app calculated</span><br>';
-  $("qaAnswer").innerHTML = label + esc(answer);
+    : kind === "read"
+      ? '<span class="muted" style="font-size:11px">Exact, counted from your own records. An AI model only read the question.</span><br>'
+      : '<span class="muted" style="font-size:11px">AI-written from figures this app calculated</span><br>';
+  // What was counted, said first, so a question that was read differently
+  // from what was meant is plain to see rather than silently answered.
+  const countedLine = counted ? `<strong>Counted:</strong> ${esc(counted)}<br>` : "";
+  $("qaAnswer").innerHTML = label + countedLine + esc(answer);
   $("qaAnswer").classList.remove("hidden");
   $("qaStatus").textContent = note;
+}
+
+// The net worth and debt figures a question is answered with: the SAME ones
+// the Net worth card shows, live prices included. It used to leave the live
+// prices out, so the Q&A and the card could give two different net worths.
+function qaBalances() {
+  const nw = computeNetWorth(netWorthAssets(), countableDebts());
+  return { assets: nw.assetsTotal, liabilities: nw.liabilitiesTotal, net: nw.netWorth };
+}
+
+// Tier 1b, the reader: the model reads the question into a fixed-format
+// request, qaReader.js checks it against the app's own reading, and wiki.js
+// counts. Returns { answer, counted } or { decline } or { open: true } for a
+// question that is not asking for a figure.
+async function answerByReading(question, liveFacts) {
+  const today = new Date();
+  const byKey = new Map();
+  for (const n of [...allExpenses.map((e) => e.merchant), ...subscriptions.map((x) => x.name)]) {
+    const name = String(n || "").trim();
+    if (name.length > 2 && !byKey.has(name.toLowerCase())) byKey.set(name.toLowerCase(), name);
+  }
+  const names = [...byKey.values()].sort((a, b) => a.localeCompare(b));
+  const categories = [...new Set([...CATEGORIES, ...allExpenses.map((e) => e.category).filter(Boolean)])];
+  const acctList = qaAccounts();
+  const labels = [...new Set(acctList.map((a) => a.label))];
+  const gemma = { endpoint: GEMMA_ENDPOINT, model: GEMMA_MODEL, key: GEMMA_AUTH_KEY };
+  $("qaStatus").textContent = "Reading your question...";
+  const query = await gemmaJson(
+    queryPrompt(question, { categories, names, accounts: labels, today }),
+    querySchema({ categories, names, accounts: labels, periods: periodValues(today) }),
+    gemma,
+  );
+  // Only a question that is not asking for a figure goes on to be written.
+  if (query.measure === "open_question") return ASKS_FOR_FIGURE.test(question) ? { decline: declineMessage("figure") } : { open: true };
+  const reading = appReading(question, { today, accounts: acctList, placeNames: names, expenses: allExpenses, future: query.measure === "bills_due", measure: query.measure });
+  const why = checkQuery(question, query, reading, { expenses: allExpenses, today });
+  if (why) return { decline: declineMessage(why) };
+  const earliest = reading.spans.map((x) => x.from).sort()[0] || null;
+  const rows = await qaRowsFor(question, today, query.measure === "bills_due" ? null : earliest);
+  const result = runQuery(question, query, reading, {
+    expenses: rows.expenses, subscriptions, income: rows.income, facts: liveFacts,
+    balances: qaBalances(), typical: typicalMonth(),
+    history: { from: rows.from, months: HISTORY_CACHE_MONTHS }, today,
+    accounts: acctList, budgets: qaBudgets(), portfolio: qaPortfolio(),
+    activity: accountActivity, activityFrom: lastMonths(HISTORY_CACHE_MONTHS)[0] + "-01",
+  });
+  if (result.decline) return { decline: declineMessage(result.decline) };
+  return { answer: result.answer, counted: result.counted };
+}
+
+// What the Q&A may say about accounts, budgets and investments: the same
+// figures the account circles, the Plan page's Budgets card and the
+// Investments tiles show, from the same functions.
+function qaAccounts() {
+  return accounts.filter((a) => !a.archived_at).map((a) => ({
+    id: a.id, label: acctLabel(a), bank: a.bank_name || "", name: a.name || "",
+    balance: accountCurrentBalance(a), side: a.linked_liability_id ? "owed" : "has",
+  }));
+}
+function qaBudgets() {
+  return budgetStatus(budgets, sumBy(allExpenses, "category", monthKey()));
+}
+function qaPortfolio() {
+  const countable = countableInvestmentAssets();
+  return { ...portfolioTotals(investmentHoldings(countable, pricedAssetFindings()), countable), count: allInvestmentAssets().length };
 }
 
 $("qaAskBtn").onclick = async () => {
@@ -11731,10 +11804,9 @@ $("qaAskBtn").onclick = async () => {
     // The same figures the Net worth card shows, passed in rather than
     // recomputed: this module cannot see archived accounts or parent-rolled
     // holdings, so a second calculation could only disagree with the card.
-    const nw = computeNetWorth(topLevelAssets().map((a) => ({ ...a, value: effectiveAssetValue(a) })), countableDebts());
     const computed = answerQuestion(question, {
       expenses: rows.expenses, subscriptions, income: rows.income, facts: liveFacts,
-      balances: { assets: nw.assetsTotal, liabilities: nw.liabilitiesTotal, net: nw.netWorth },
+      balances: qaBalances(),
       typical: typicalMonth(),
       history: { from: rows.from, months: HISTORY_CACHE_MONTHS },
       today: new Date(),
@@ -11745,6 +11817,24 @@ $("qaAskBtn").onclick = async () => {
       // log an expense, ask the same thing, get the old total.
       showQaAnswer(computed.answer, "computed");
       return;
+    }
+
+    // Tier 1b: anything tier 1 did not understand word for word is READ by
+    // the model and counted here. A question asking for a figure gets an
+    // exact one or a reason it cannot; only a question that is not asking for
+    // a figure goes on to the written answer below, which can never be as
+    // exact. Advice goes straight there.
+    if (GEMMA_ENDPOINT && !ADVICE.test(question)) {
+      let read;
+      try {
+        read = await answerByReading(question, liveFacts);
+      } catch (err) {
+        $("qaStatus").textContent = "Couldn't reach the AI model that reads questions, so this one can't be answered right now. A plain question like \"how much did I spend on food last month\" is answered without it.";
+        return;
+      }
+      if (read.answer) { showQaAnswer(read.answer, "read", "", read.counted); return; }
+      if (read.decline) { $("qaStatus").textContent = read.decline; return; }
+      $("qaStatus").textContent = "";
     }
 
     // An identical question asked recently, for WRITTEN answers only, which
@@ -11780,10 +11870,18 @@ $("qaAskBtn").onclick = async () => {
     // double-count a month or skip one.
     const since = lastMonths(CONTEXT_WINDOW_MONTHS)[0] + "-01";
     const relevantHistory = await retrieveRelevantHistory(question, since);
-    const { context, allowed } = buildVerifiedContext({
+    const { context, allowed, checks } = buildVerifiedContext({
       expenses: allExpenses, subscriptions, facts: liveFacts, profile, today: new Date(),
     });
-    if (relevantHistory.length) context.relevant_history = relevantHistory;
+    if (relevantHistory.length) {
+      context.relevant_history = relevantHistory;
+      // Rows it was handed may be quoted, so their amounts and days count as
+      // known. They were left out before, which refused any answer quoting one.
+      for (const r of relevantHistory) {
+        if (Number.isFinite(Number(r.amount))) allowed.push(Math.round(Number(r.amount) * 100) / 100);
+        if (r.date) checks.dates.push(r.date);
+      }
+    }
 
     $("qaStatus").textContent = "Working it out… this usually takes about a minute, and the answer is written by an AI model on a computer belonging to the person who runs this app.";
     // Streams, but buffers: onProgress carries counts only, never the text,
@@ -11805,9 +11903,9 @@ $("qaAskBtn").onclick = async () => {
     // data, so the answer is discarded rather than shown - the whole point
     // of the accuracy rule, and the reason this declines instead of
     // displaying something plausible.
-    const check = verifyAnswerFigures(answer, allowed);
+    const check = verifyAnswerFigures(answer, allowed, checks);
     if (!check.ok) {
-      $("qaStatus").textContent = "That answer worked out its own figures, which this app will not show without checking them, so it has been discarded. Try asking about one category or one month, which can be answered exactly.";
+      $("qaStatus").textContent = "That answer stated a figure, count or date that does not match your records, so it has been discarded. Try asking about one category, one place or one month, which can be answered exactly.";
       return;
     }
 
@@ -11820,7 +11918,7 @@ $("qaAskBtn").onclick = async () => {
     // problem - the model answered fine and the answer was discarded on
     // purpose, so it gets its own message rather than "is Gemma reachable?",
     // which would be actively misleading here.
-    $("qaStatus").textContent = err instanceof QaAdviceRejectedError
+    $("qaStatus").textContent = err instanceof QaAdviceRejectedError || err instanceof QaCutOffError
       ? err.message
       : "Couldn't get an answer, is Gemma reachable? (" + err.message + ")";
   } finally {

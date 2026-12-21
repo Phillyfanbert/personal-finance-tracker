@@ -3353,7 +3353,7 @@
       <p class="muted" style="font-size:13px;margin:0 0 10px"><strong>The person who set this app up can.</strong> Running it requires a key that reads the whole database, and they hold it. That is normal for a small app run by one person, but you should know it rather than assume otherwise: treat what you record here as visible to them.</p>
 
       <h3 style="font-size:14px;margin:14px 0 4px">What is never shared</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Your transactions, balances, account names and notes are never given to an AI company, an advertiser or anyone else to use. When you ask the app a question, or it writes you a note, the words come from an AI model on a computer belonging to the person who runs this app. To reach that computer from your phone, the figures pass through Cloudflare, the same company that serves this app.</p>
+      <p class="muted" style="font-size:13px;margin:0 0 10px">Your transactions, balances, account names and notes are never given to an AI company, an advertiser or anyone else to use. When you ask the app a question, or it writes you a note, the words come from an AI model on a computer belonging to the person who runs this app. A question it reads is sent there with the names of your accounts and of the places and bills you have paid; the counting is done in the app. To reach that computer from your phone, the question and figures pass through Cloudflare, the same company that serves this app.</p>
 
       <h3 style="font-size:14px;margin:14px 0 4px">What does get sent out</h3>
       <p class="muted" style="font-size:13px;margin:0 0 6px">Two things leave, and neither includes who you are or what you spend:</p>
@@ -3758,8 +3758,9 @@
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-ask-about-your-spending-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Ask about your spending</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-ask-about-your-spending-body">
           <p>Ask in plain English, like "how much did I spend on groceries last month".</p>
-          <p>Most answers are counted straight from your records and labelled <strong>Exact</strong>. Harder ones are written by an AI model on a computer belonging to the person who runs this app, take about a minute, and are labelled <strong>AI-written</strong>.</p>
-          <p>It only answers questions about your own money, and nothing about your records leaves the app.</p>
+          <p>Answers labelled <strong>Exact</strong> are counted from your records, and each says what it counted. Check that part: if it is not what you meant, ask again more plainly.</p>
+          <p>When the app cannot read a question by itself, an AI model reads it and the app still does the counting. It can count by category, place, account, way of paying, purchase size, day of the week and span of time, and it can answer about balances, this month's budgets, bills coming up, interest the app added and your investments. Anything it cannot count exactly gets a reason, never a guess. A question that is not asking for a figure gets an <strong>AI-written</strong> answer, which takes about a minute.</p>
+          <p>The AI model runs on a computer belonging to the person who runs this app. Your question, and the names of your accounts and of places and bills you have paid, reach it through Cloudflare.</p>
           
           </div>
         </div>

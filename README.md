@@ -71,10 +71,14 @@ from what your profile says: a current student, a teacher, someone working in
 healthcare, military or veteran status. When a cheaper plan you can actually
 get exists, it says so and says which detail qualified you.
 
-**Ask about your own money.** "How much did I spend on food last month", "what
-does Netflix cost me", "am I spending more than last month". Most questions are
-answered by counting your records directly, with no model involved at all, and
-every answer is labelled with how it was produced.
+**Ask about your own money.** "How much did I spend on food last month", "where
+do I spend the most", "how much is in my savings", "what bills are due next
+week". Every figure is counted from your records by the app itself. A question
+it cannot read on its own is read by a model into a small query, which the app
+checks against its own reading of the dates, places, accounts and amounts in
+the question before counting; anything that cannot be counted exactly gets a
+reason rather than a guess. Every answer says what it counted and how it was
+produced.
 
 **Get your data out.** Every page exports to CSV, Excel or JSON, reports print
 to PDF, and a single button downloads everything you have ever recorded.

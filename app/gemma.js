@@ -218,6 +218,11 @@ export function buildQaPrompt(question, context) {
     "$580.12). If answering properly would need a number that is not in the",
     "data, say plainly that you cannot answer that one exactly, and say what",
     "you would need, do not estimate it.",
+    "The same goes for counts: how many times or purchases must come from",
+    "place_counts, category_counts or window_count, never from counting the",
+    "transactions list yourself. Any date you name must be one in the data.",
+    "Today's date is the data's 'today', and records_cover says which days",
+    "the data holds. A span before records_cover.from is not in the data.",
     "",
     // Never legitimate here: the Q&A context never includes a stock, fund,
     // or ticker, so any recommendation or prediction language in an answer
@@ -249,6 +254,9 @@ export function buildQaPrompt(question, context) {
 // error so the UI can show an accurate message rather than "is Gemma
 // reachable?" for an answer that arrived just fine and was simply rejected.
 export class QaAdviceRejectedError extends Error {}
+
+/** The answer hit the output cap and was cut off, so it is not shown. */
+export class QaCutOffError extends Error {}
 
 /**
  * Strip em and en dashes out of model output.
@@ -529,17 +537,21 @@ function countWords(text) {
  * tools/mock-gemma-server.js ignores `stream` and answers with one JSON
  * object, and a leftover-buffer parse covers the same case mid-stream.
  */
+// Returns the text and why the model stopped. "length" means it hit the
+// output cap mid-answer: a real answer was cut off mid-table and would have
+// been shown, so callers refuse it rather than display half an answer.
 async function readStreamedAnswer(res, { onActivity, onProgress }) {
   if (!res.body || typeof res.body.getReader !== "function") {
     const data = await res.json();
     if (data && data.error) throw new Error(`Gemma error: ${data.error}`);
-    return typeof data.response === "string" ? data.response : "";
+    return { text: typeof data.response === "string" ? data.response : "", doneReason: data.done_reason || null };
   }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
   let answer = "";
+  let doneReason = null;
 
   const consumeLine = (line) => {
     const trimmed = line.trim();
@@ -551,6 +563,7 @@ async function readStreamedAnswer(res, { onActivity, onProgress }) {
     try { data = JSON.parse(trimmed); } catch { return; }
     if (data.error) throw new Error(`Gemma error: ${data.error}`);
     if (typeof data.response === "string") answer += data.response;
+    if (data.done && data.done_reason) doneReason = data.done_reason;
   };
 
   const report = () => { if (onProgress) onProgress({ chars: answer.length, words: countWords(answer) }); };
@@ -568,7 +581,7 @@ async function readStreamedAnswer(res, { onActivity, onProgress }) {
   pending += decoder.decode();
   consumeLine(pending);
   report();
-  return answer;
+  return { text: answer, doneReason };
 }
 
 /**
@@ -607,7 +620,11 @@ export async function askGemma(question, context, opts = {}) {
       signal: controller.signal,
     });
     if (!res.ok) throw new Error(`Gemma HTTP ${res.status}`);
-    const text = (await readStreamedAnswer(res, { onActivity: armIdle, onProgress })).trim();
+    const { text: raw, doneReason } = await readStreamedAnswer(res, { onActivity: armIdle, onProgress });
+    if (doneReason === "length") {
+      throw new QaCutOffError("That answer ran too long and was cut off, so it is not shown. Try asking about one category, one place or one month.");
+    }
+    const text = raw.trim();
     if (!text) throw new Error("Gemma returned an empty answer");
     const validated = validateQaAnswer(text);
     if (!validated.answer) {
@@ -619,6 +636,40 @@ export async function askGemma(question, context, opts = {}) {
   } finally {
     clearTimeout(idleTimer);
     clearTimeout(hardTimer);
+  }
+}
+
+/**
+ * Ask the model for a short reply held to a JSON schema: reading a question
+ * into a query, and the yes/no second look at what was counted (qaReader.js).
+ * The model server holds the reply to `schema`, so it can only name real
+ * categories, places and spans, and it is short, which is what makes this
+ * take seconds rather than a minute. Resolves to the parsed object, or
+ * throws. Nothing it returns is shown to anyone.
+ */
+export async function gemmaJson(prompt, schema, opts = {}) {
+  // Long enough for a cold load of the model (measured 3 to 11 seconds) plus
+  // the read itself.
+  const { endpoint, model = "gemma", key, timeoutMs = 25000 } = opts;
+  if (!endpoint) throw new Error("Gemma endpoint not configured");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(key ? { "X-Gemma-Key": key } : {}) },
+      body: JSON.stringify({ model, prompt, stream: false, format: schema, think: GEMMA_THINK, keep_alive: GEMMA_KEEP_ALIVE, options: { ...DETERMINISTIC, num_predict: 300 } }),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`Gemma HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.error) throw new Error(`Gemma error: ${data.error}`);
+    if (data.done_reason === "length") throw new Error("Gemma's reply was cut off");
+    const reply = JSON.parse(String(data.response || ""));
+    if (!reply || typeof reply !== "object" || Array.isArray(reply)) throw new Error("Gemma's reply was not an object");
+    return reply;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -678,7 +729,9 @@ export async function generatePortfolioRecap(prompt, knownFigures = [], opts = {
       signal: controller.signal,
     });
     if (!res.ok) return { reason: `http_${res.status}` };
-    const text = (await readStreamedAnswer(res, { onActivity: armIdle })).trim();
+    const { text: raw, doneReason } = await readStreamedAnswer(res, { onActivity: armIdle });
+    if (doneReason === "length") return { reason: "cut_off" };
+    const text = raw.trim();
     if (!text) return { reason: "empty" };
     // Same advice boundary as the Q&A. A recap about securities is exactly
     // the surface that must never drift into telling someone what to do.

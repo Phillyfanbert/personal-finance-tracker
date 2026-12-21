@@ -307,6 +307,20 @@ export function resolveCategory(question, expenses) {
   return hits.length === 1 ? hits[0] : null;
 }
 
+/**
+ * Every one of the user's categories a question names, by name or by an
+ * everyday word for it. resolveCategory() wants exactly one; the reader's
+ * checks need all of them, so "food and transport" is seen as two.
+ */
+export function categoriesNamed(question, expenses) {
+  const q = String(question || "").toLowerCase();
+  return categoriesIn(expenses).filter((c) => [c, ...(CATEGORY_SYNONYMS[c] || [])].some((t) => mentionsWholeWord(q, t)));
+}
+
+// Shared with the question reader (qaReader.js), so an answer it counts is
+// worded and grouped exactly as an instant one.
+export { money as formatMoney, merchantKey, CATEGORY_SYNONYMS };
+
 /** A merchant the user has actually paid, named in the question. */
 export function resolveMerchant(question, expenses) {
   const q = question.toLowerCase();
@@ -360,7 +374,11 @@ export function resolveRange(question, today = new Date()) {
     return { from: d, to: d, label: "today" };
   }
   if (/\blast week\b/.test(q)) {
-    return { from: dayOf(shiftDays(today, -14)), to: dayOf(shiftDays(today, -8)), label: "last week" };
+    // Days 8 to 14 back, not a calendar week, so the answer names the days.
+    const from = shiftDays(today, -14);
+    const to = shiftDays(today, -8);
+    const said = (d) => `${d.getDate()} ${MONTH_NAMES[d.getMonth()][0].toUpperCase()}${MONTH_NAMES[d.getMonth()].slice(1)}`;
+    return { from: dayOf(from), to: dayOf(to), label: `the week from ${said(from)} to ${said(to)}` };
   }
   if (/\b(this week|past week|last 7 days|past 7 days)\b/.test(q)) {
     return { from: dayOf(shiftDays(today, -6)), to: dayOf(today), label: "the last 7 days" };
@@ -401,6 +419,148 @@ export function resolveRange(question, today = new Date()) {
   return null;
 }
 
+// ---- Tier 1's gate: every word accounted for ------------------------------
+//
+// Tier 1 used to answer whenever it recognised SOMETHING in a question, and
+// quietly dropped whatever it did not: "what did I pay Oakview this year" was
+// answered with everything spent this year, "how many paychecks did I get"
+// with a count of purchases, "food and transport combined" with all spending,
+// each labelled exact. Measured on 73 made-up questions, 24 got a wrong
+// answer that way.
+//
+// So it now answers only a question it understands COMPLETELY. The question
+// is reduced to a skeleton, with the one place, category and date it named
+// replaced by @place, @cat and @date, and that skeleton must match one of the
+// shapes below word for word. Anything left over (a name it does not know, a
+// second category, "since", "weekends", "per month") means no answer here,
+// and the question goes to the reader, which states what it counted. And the
+// answer it computes must be the shape that matched, so a skeleton can never
+// be answered by a different branch.
+
+// The words that mean a WHOLE category. Narrower words ("groceries", "rent",
+// "coffee") are not here on purpose: answering them with the whole category
+// counted more than was asked.
+const WHOLE_CATEGORY_WORDS = {
+  Food: ["food"],
+  Transport: ["transport", "transportation"],
+  Subscriptions: ["subscriptions"],
+  Shopping: ["shopping"],
+  Utilities: ["utilities"],
+  Housing: ["housing"],
+  Health: ["health", "healthcare"],
+  Entertainment: ["entertainment"],
+  Other: ["other"],
+};
+
+// The date phrases resolveRange() reads, in its order, each taking the
+// preposition in front of it. Kept beside it: a phrase added there and not
+// here only means fewer instant answers, never a wrong one.
+const DATE_PHRASES = [
+  [/\b(?:in |during |over |for )?(?:the )?last (\d+) days?\b/g, "last n days"],
+  [/\b(?:in |during |over |for )?(?:the )?last (?:\d+|three|six|twelve) months?\b/g, "last n months"],
+  [/\b(?:in |during |over )?(?:the )?(?:this week|past week|last 7 days|past 7 days)\b/g, "last 7 days"],
+  [/\b(?:in |during |over )?(?:the )?last week\b/g, "last week"],
+  [/\byesterday\b/g, "yesterday"],
+  [/\btoday\b/g, "today"],
+  [/\b(?:so far )?(?:in |during )?this year(?: so far)?\b/g, "this year"],
+  [/\b(?:in |during )?last year\b/g, "last year"],
+  [/\b(?:so far )?(?:in |during )?(?:this|current) month(?: so far)?\b/g, "this month"],
+  [/\b(?:in |during )?last month\b/g, "last month"],
+  [/\b(?:in |during |for |of )?(?:january|february|march|april|may|june|july|august|september|october|november|december)(?: (?:of )?20\d{2})?\b/g, "month"],
+  [/\b(?:in|during|for|of) 20\d{2}\b/g, "year"],
+];
+
+const MONTH_CAPTURE = "(?:january|february|march|april|may|june|july|august|september|october|november|december)";
+
+/**
+ * The question with what it names replaced by placeholders, or null when it
+ * names something twice in a way no shape below accepts.
+ */
+export function questionSkeleton(question, { expenses = [], subscriptions = [] } = {}) {
+  let q = ` ${String(question || "").toLowerCase().replace(/[\u2018\u2019`]/g, "'")} `;
+  q = q.replace(/\bwhat's\b/g, "what is").replace(/\bwhere's\b/g, "where is")
+    .replace(/\bi've\b/g, "i have").replace(/\bi'm\b/g, "i am");
+  const found = { places: [], cats: [], dates: [], years: new Set() };
+  // Places first, longest first, so a name holding a category word ("Food
+  // Lion") or another place's name is taken whole.
+  const names = [...new Set([...expenses.map((e) => e.merchant), ...subscriptions.map((x) => x.name)]
+    .map((n) => String(n || "").trim()).filter((n) => n.length > 2))]
+    .sort((a, b) => b.length - a.length);
+  for (const name of names) {
+    const re = new RegExp(`(?<![a-z0-9])${name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "g");
+    q = q.replace(re, () => { found.places.push(name); return " @place "; });
+  }
+  for (const [cat, words] of Object.entries(WHOLE_CATEGORY_WORDS)) {
+    for (const w of words) {
+      q = q.replace(new RegExp(`(?<![a-z0-9@])${w}(?![a-z0-9])`, "g"), () => { found.cats.push(cat); return " @cat "; });
+    }
+  }
+  for (const [re, kind] of DATE_PHRASES) {
+    q = q.replace(re, (m) => {
+      found.dates.push(kind);
+      const y = m.match(/20\d{2}/);
+      if (y) found.years.add(y[0]);
+      return " @date ";
+    });
+  }
+  q = q.replace(/[^a-z0-9@ ]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/^(?:(?:please|hey|hi|ok|okay|so) )*(?:(?:can|could|would) you )?(?:please )?(?:tell me |show me )?/, "")
+    .replace(/ please$/, "");
+  return { skeleton: q, ...found, years: [...found.years] };
+}
+
+const DATE = "(?: @date)?";
+const SCOPE = "(?: (?:on|at) (?:@cat|@place))?";
+const oneDate = (f) => f.dates.length <= 1;
+const TIER_ONE_SHAPES = [
+  ["spend_total", `(?:how much|what) (?:did|have) i (?:spend|spent|paid)(?: in total| altogether)?${SCOPE}${DATE}`],
+  ["spend_total", `how much (?:on|at) (?:@cat|@place)${DATE}`],
+  ["spend_total", `(?:what (?:is|was) )?(?:my )?(?:total )?spending${SCOPE}${DATE}`],
+  ["spend_total", `(?:what (?:is|was) )?(?:my )?(?:total )?@cat spending${DATE}`],
+  // "came in" loses its "in" when a date follows ("came in this year" reads
+  // as "came" plus the date), so it is optional.
+  ["income_total", `how much (?:did i (?:earn|make|get paid)|have i (?:earned|made)|income (?:came(?: in)?|did i (?:have|get))|money came(?: in)?|came(?: in)?)${DATE}`],
+  ["income_total", `what (?:is|was) my (?:total )?income${DATE}`],
+  ["net", `how much (?:did i save|have i saved|did i have left(?: over)?)${DATE}`],
+  ["count", `how many (?:transactions|purchases|payments|expenses)(?: did i make| have i made)?${SCOPE}${DATE}`],
+  ["count", `how many times did i (?:pay|shop|spend money|go|buy something)(?: at| from| to)? @place${DATE}`],
+  ["biggest_expense", `what (?:was|is) my (?:biggest|largest|most expensive|priciest) (?:single )?(?:expense|purchase|transaction|payment)${DATE}`],
+  ["smallest_expense", `what (?:was|is) my (?:smallest|cheapest) (?:single )?(?:expense|purchase|transaction|payment)${SCOPE}${DATE}`],
+  ["average_purchase", `what (?:was|is) my average (?:transaction|purchase|expense|payment)${SCOPE}${DATE}`],
+  ["biggest_category", `what (?:was|is) my (?:biggest|largest|top) (?:spending )?category${DATE}`],
+  ["where_money_went", `where (?:did|does|is|has) (?:all )?my money (?:go|going|gone)${DATE}`],
+  ["compare_months", `did i spend more(?: on @cat)? @date or @date`, (f) => f.dates.length === 2 && f.dates.every((d) => d === "month") && f.years.length <= 1],
+  ["compare_months", `(?:am i spending|have i spent|did i spend) (?:more|less)(?: on @cat)? @date than @date`, (f) => f.dates.join() === "this month,last month"],
+  ["compare_months", `(?:am i spending|have i spent) (?:more|less)(?: on @cat)? than @date`, (f) => f.dates.join() === "last month"],
+  ["trend", `is my(?: @cat)? spending (?:going up|going down|rising|falling|increasing|decreasing)`],
+  ["last_time", `when did i last (?:pay(?: at)?|shop at|go to|visit|spend money at|buy something (?:at|from)) @place`],
+  ["last_time", `when was the last time i (?:paid|shopped at|went to|visited|bought something (?:at|from)) @place`],
+  ["subscriptions_total", `(?:what|how much) do (?:all )?my @cat cost(?: me)?(?: a month| per month| each month| in total)?`, (f) => f.cats[0] === "Subscriptions"],
+  ["subscriptions_total", `how much (?:do i spend|am i spending|do i pay) (?:on|for) @cat(?: a month| per month| each month)?`, (f) => f.cats[0] === "Subscriptions"],
+  ["biggest_bill", `what (?:is|was) my (?:biggest|largest|most expensive|priciest) (?:bill|subscription)`],
+  ["what_it_costs", `(?:how much|what) does @place cost(?: me)?(?: a month| per month| each month)?`],
+  ["what_it_costs", `how much (?:do i pay|am i paying) for @place(?: a month| per month| each month)?`],
+  ["net_worth", `what is my net worth(?: @date| right now| now)?`, (f) => f.dates.every((d) => d === "today")],
+  ["owed", `(?:how much do i owe(?: in total| altogether)?|what do i owe(?: in total)?|what is my total debt|how much debt do i have(?: in total)?|total debt)`],
+  ["typical_month", `(?:what|how much) do i (?:usually|typically|normally) spend (?:in|per|each) (?:a )?month`],
+  ["typical_month", `what is my (?:average|typical|usual) monthly spending`],
+  ["savings_rate", `what (?:is|was) my savings rate${DATE}`],
+  ["spending_vs_income", `am i spending more than i (?:earn|make)${DATE}`],
+  // The learned-facts path has shapes of its own.
+  ["price_changes", `(?:did|have) any (?:of my )?prices (?:go up|gone up|go down|gone down|change|changed|rise|risen|increase|increased)`],
+  ["price_change", `(?:did|has) @place (?:go up|gone up|get more expensive|got more expensive|raise (?:its|their|the) price|increase (?:its|their|the) price|change (?:its|their|the) price)`],
+  ["month_outlier", `why was @date (?:so )?(?:high|expensive|unusual)`, (f) => f.dates[0] === "month"],
+  ["month_outlier", `why did i spend so much @date`, (f) => f.dates[0] === "month"],
+].map(([shape, re, ok]) => ({ shape, re: new RegExp(`^${re}$`), ok: ok || oneDate }));
+
+/** The shape a question has, word for word, or null when any of it is unaccounted for. */
+export function tierOneShape(question, data = {}) {
+  const f = questionSkeleton(question, data);
+  if (f.places.length > 1 || f.cats.length > 1 || f.dates.length > 2) return null;
+  const hit = TIER_ONE_SHAPES.find((t) => t.re.test(f.skeleton) && t.ok(f));
+  return hit ? hit.shape : null;
+}
+
 /**
  * Answer a question outright when its shape is recognised, or return null so
  * the caller can fall back to the model. Never guesses: an unrecognised
@@ -419,14 +579,19 @@ export function answerQuestion(question, { expenses = [], subscriptions = [], in
     const summary = trips.find((t) => t.trip === named[0]);
     return answerFromTrip(question, summary, { expenses, accounts, today });
   }
+  // Only a question understood word for word, answered by the branch for
+  // that shape. See tierOneShape().
+  const shape = tierOneShape(question, { expenses, subscriptions });
+  if (!shape) return null;
+  if (["price_changes", "price_change", "month_outlier"].includes(shape)) {
+    // Facts make tier 1's coverage GROW as knowledge accumulates: a price
+    // change or a standout month has no direct path, but once the pattern
+    // has been noticed it can be answered exactly and instantly.
+    const fact = answerFromFacts(question, facts);
+    return fact && fact.shape === shape ? fact : null;
+  }
   const direct = answerFromTransactions(question, { expenses, subscriptions, income, balances, typical, history, today });
-  if (direct) return direct;
-  // Facts are tried only after the direct paths, which are more specific.
-  // This is what makes tier 1's coverage GROW as knowledge accumulates: a
-  // question about a merchant or a standout month has no direct path, but
-  // once the pattern behind it has been noticed it can be answered exactly
-  // and instantly instead of falling through to the model.
-  return answerFromFacts(question, facts);
+  return direct && direct.shape === shape ? direct : null;
 }
 
 function answerFromTransactions(question, { expenses = [], subscriptions = [], income = [], balances = null, typical = null, history = null, today = new Date() } = {}) {
@@ -469,6 +634,17 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
   // history than that.
   const when = range ? ` in ${range.label}`
     : history && history.months ? ` in the last ${history.months} months` : "";
+  // What an answer was limited to, said in every answer that is limited, so
+  // the reader can always see exactly what was counted.
+  const scopeWords = merchant ? ` at ${merchant}` : category ? ` on ${category}` : "";
+  // Where one expense was: the place, with its own description beside it
+  // when that says something more ("Oakview Rentals (rent)"). It used to be
+  // the description alone, which read "at rent".
+  const placeOf = (e) => {
+    const place = (e.merchant || "").trim();
+    const note = (e.description || "").trim();
+    return place && note && merchantKey(note) !== merchantKey(place) ? `${place} (${note})` : place || note;
+  };
   const monthTotal = (ym, cat) => r2(expenses
     .filter((e) => monthOf(e) === ym && (!cat || e.category === cat))
     .reduce((sum, e) => sum + num(e.amount), 0));
@@ -492,13 +668,13 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
       const out = r2(expenses.filter(inRange).reduce((sum, e) => sum + num(e.amount), 0));
       const againstSpending = /\b(spend|spent|spending|spends|outgoings|goes out|going out|went out)\b/.test(q);
       if (againstSpending && cameIn.length) {
-        return {
+        return { shape: "spending_vs_income",
           answer: `${money(inc)} came in${when} and ${money(out)} went out, so you are spending ${out > inc ? "more than" : out < inc ? "less than" : "exactly what"} you earn.`,
           figures: { income: inc, spent: out },
         };
       }
       if (againstSpending) {
-        return { answer: `You have nothing recorded as coming in${when}, so there is nothing to compare your spending with.`, figures: {} };
+        return { shape: "spending_vs_income", answer: `You have nothing recorded as coming in${when}, so there is nothing to compare your spending with.`, figures: {} };
       }
       // One month's pay against another's. Nothing here computes that, and
       // the month-pair logic below only knows about spending, so it would
@@ -521,7 +697,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
       // is true of the figures and false as an answer. Say "so far" rather
       // than let the reader assume a like-for-like month.
       const label = (ym) => monthName(ym) + (ym === localMonthKey(today) ? " so far" : "");
-      return {
+      return { shape: "compare_months",
         answer: dir === "the same"
           ? `You spent the same${what} in both: ${money(av)} in ${label(a)} and ${money(bv)} in ${label(b)}.`
           : `You spent ${money(bv)}${what} in ${label(b)} against ${money(av)} in ${label(a)}, so ${dir} by ${money(Math.abs(r2(bv - av)))}.`,
@@ -530,21 +706,29 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     }
     // "is my food spending going up" - compare the two halves of the window
     if (/\b(going up|going down|gone up|gone down|rising|falling|increasing|decreasing|trend)\b/.test(q)) {
-      const windowMonths = TREND_WINDOW_MONTHS;
-      const mid = shiftMonth(thisM, Math.floor(windowMonths / 2) - 1);
-      const oldest = shiftMonth(thisM, windowMonths - 1);
+      // COMPLETE months only. The month in progress used to sit in the recent
+      // half, so a few days into a month spending always looked like it was
+      // falling, which is true of the figures and false as an answer.
+      const half = Math.floor(TREND_WINDOW_MONTHS / 2);
+      const recentTo = shiftMonth(thisM, 1);
+      const recentFrom = shiftMonth(thisM, half);
+      const earlierTo = shiftMonth(thisM, half + 1);
+      const earlierFrom = shiftMonth(thisM, TREND_WINDOW_MONTHS);
+      if (history && history.from && `${earlierFrom}-01` < history.from) return null;
       const pick = (from, to) => r2(expenses
         .filter((e) => monthOf(e) >= from && monthOf(e) <= to && (!category || e.category === category))
         .reduce((sum, e) => sum + num(e.amount), 0));
-      const earlier = pick(oldest, shiftMonth(mid, 1));
-      const recent = pick(mid, thisM);
+      const earlier = pick(earlierFrom, earlierTo);
+      const recent = pick(recentFrom, recentTo);
       if (earlier > 0 && recent > 0) {
         const pct = r2(((recent - earlier) / earlier) * 100);
         const what = category ? `${category} spending` : "Your spending";
-        return {
-          answer: pct === 0
-            ? `${what} is level: ${money(recent)} in the last three months against ${money(earlier)} in the three before.`
-            : `${what} is ${pct > 0 ? "up" : "down"} ${Math.abs(pct).toFixed(0)}%: ${money(recent)} in the last three months against ${money(earlier)} in the three before.`,
+        const span = (from, to) => `${monthName(from)} to ${monthName(to)}`;
+        const figuresSaid = `${money(recent)} from ${span(recentFrom, recentTo)} against ${money(earlier)} from ${span(earlierFrom, earlierTo)}`;
+        return { shape: "trend",
+          answer: Math.abs(pct) < 0.5
+            ? `${what} is level: ${figuresSaid}.`
+            : `${what} is ${pct > 0 ? "up" : "down"} ${Math.abs(pct).toFixed(0)}%: ${figuresSaid}.`,
           figures: { recent, earlier, change_pct: pct },
         };
       }
@@ -561,7 +745,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     if (!active.length) return null;
     const monthlyTotal = r2(active.reduce(
       (sum, s) => sum + (s.billing_cycle === "annual" ? num(s.amount) / 12 : num(s.amount)), 0));
-    return {
+    return { shape: "subscriptions_total",
       answer: `Your ${active.length} active subscription${active.length === 1 ? "" : "s"} cost ${money(monthlyTotal)} a month.`,
       figures: { monthly_total: monthlyTotal, count: active.length },
     };
@@ -591,8 +775,8 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     // "how much": "how much did I earn this year" came back as "You spent
     // $1,713.37". The same went for a month with no pay in it.
     if (!cameIn.length) {
-      if (!asksNet) return { answer: `You have nothing recorded as coming in${when}.`, figures: {} };
-      return {
+      if (!asksNet) return { shape: "income_total", answer: `You have nothing recorded as coming in${when}.`, figures: {} };
+      return { shape: "net",
         answer: out > 0
           ? `You have nothing recorded as coming in${when}, so there is nothing to set against the ${money(out)} that went out.`
           : `You have nothing recorded as coming in or going out${when}.`,
@@ -601,12 +785,12 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     }
     if (asksNet) {
       const net = r2(inc - out);
-      return {
+      return { shape: "net",
         answer: `${when ? when.trim()[0].toUpperCase() + when.trim().slice(1) : "Across everything recorded"}, ${money(inc)} came in and ${money(out)} went out, so you were ${net >= 0 ? "ahead" : "behind"} by ${money(Math.abs(net))}.`,
         figures: { income: inc, spent: out, net: Math.abs(net) },
       };
     }
-    return { answer: `You had ${money(inc)} come in${when}.`, figures: { income: inc } };
+    return { shape: "income_total", answer: `You had ${money(inc)} come in${when}.`, figures: { income: inc } };
   }
 
   // Net worth and debt, from the totals app.js already computed for the Net
@@ -615,13 +799,13 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
   // and a second calculation could only ever disagree with the card.
   if (balances) {
     if (/\bnet worth\b/.test(q)) {
-      return {
+      return { shape: "net_worth",
         answer: `Your net worth is ${money(balances.net)}: ${money(balances.assets)} in things you own, less ${money(balances.liabilities)} you owe.`,
         figures: { net: balances.net, assets: balances.assets, liabilities: balances.liabilities },
       };
     }
     if (/\b(owe|owed|debt|debts)\b/.test(q)) {
-      return {
+      return { shape: "owed",
         answer: balances.liabilities > 0
           ? `You owe ${money(balances.liabilities)} in total.`
           : `You have nothing recorded as owed.`,
@@ -643,8 +827,8 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     const scope = expenses.filter(inRange);
     if (!scope.length) return null;
     const top = [...scope].sort((a, b) => num(b.amount) - num(a.amount))[0];
-    const what = (top.description || top.merchant || "").trim();
-    return {
+    const what = placeOf(top);
+    return { shape: "biggest_expense",
       answer: `Your biggest single expense${when} was ${money(num(top.amount))}${what ? ` at ${what}` : ""} on ${top.occurred_at}.`,
       figures: { amount: r2(num(top.amount)) },
     };
@@ -660,8 +844,8 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     const scope = scopedNow();
     if (scope.length) {
       const avg = r2(scope.reduce((sum, e) => sum + num(e.amount), 0) / scope.length);
-      return {
-        answer: `Your average transaction${when} was ${money(avg)}, across ${scope.length} of them.`,
+      return { shape: "average_purchase",
+        answer: `Your average transaction${scopeWords}${when} was ${money(avg)}, across ${scope.length} of them.`,
         figures: { average: avg, count: scope.length },
       };
     }
@@ -671,9 +855,9 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     const scope = scopedNow();
     if (scope.length) {
       const low = [...scope].sort((a, b) => num(a.amount) - num(b.amount))[0];
-      const what = (low.description || low.merchant || "").trim();
-      return {
-        answer: `Your smallest expense${when} was ${money(num(low.amount))}${what ? ` at ${what}` : ""} on ${low.occurred_at}.`,
+      const what = placeOf(low);
+      return { shape: "smallest_expense",
+        answer: `Your smallest expense${scopeWords}${when} was ${money(num(low.amount))}${what ? ` at ${what}` : ""} on ${low.occurred_at}.`,
         figures: { amount: r2(num(low.amount)) },
       };
     }
@@ -684,8 +868,8 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     const hits = expenses.filter((e) => paidAt(e, merchant))
       .sort((a, b) => (b.occurred_at || "").localeCompare(a.occurred_at || ""));
     if (hits.length) {
-      return {
-        answer: `The last time was ${hits[0].occurred_at}, for ${money(num(hits[0].amount))}.`,
+      return { shape: "last_time",
+        answer: `You last paid ${merchant} on ${hits[0].occurred_at}, ${money(num(hits[0].amount))}.`,
         figures: { amount: r2(num(hits[0].amount)) },
       };
     }
@@ -697,7 +881,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     const out = r2(expenses.filter(inRange).reduce((sum, e) => sum + num(e.amount), 0));
     if (inc > 0) {
       const kept = r2(((inc - out) / inc) * 100);
-      return {
+      return { shape: "savings_rate",
         answer: `Of the ${money(inc)} that came in${when}, you spent ${money(out)} and kept ${kept.toFixed(0)}%.`,
         figures: { income: inc, spent: out, kept_pct: kept },
       };
@@ -710,7 +894,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     if (active.length) {
       const monthly = (x) => (x.billing_cycle === "annual" ? num(x.amount) / 12 : num(x.amount));
       const top = [...active].sort((a, b) => monthly(b) - monthly(a))[0];
-      return {
+      return { shape: "biggest_bill",
         answer: `Your biggest is ${top.name}, at ${money(r2(monthly(top)))} a month.`,
         figures: { amount: r2(monthly(top)) },
       };
@@ -724,7 +908,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
       && (!merchant || paidAt(e, merchant)));
     if (!category && !merchant && !range) return null;
     const what = merchant ? ` at ${merchant}` : category ? ` on ${category}` : "";
-    return {
+    return { shape: "count",
       answer: `${scope.length} transaction${scope.length === 1 ? "" : "s"}${what}${when}.`,
       figures: { count: scope.length },
     };
@@ -740,7 +924,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
         totals.set(c, r2((totals.get(c) || 0) + num(e.amount)));
       }
       const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
-      return {
+      return { shape: "where_money_went",
         answer: `Mostly ${top.map(([c, v]) => `${c} at ${money(v)}`).join(", then ")}${when}.`,
         figures: Object.fromEntries(top),
       };
@@ -757,7 +941,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
       totals.set(c, r2((totals.get(c) || 0) + num(e.amount)));
     }
     const [topCat, topVal] = [...totals.entries()].sort((a, b) => b[1] - a[1])[0];
-    return {
+    return { shape: "biggest_category",
       answer: `Your biggest category${when} was ${topCat}, at ${money(topVal)}.`,
       figures: { total: topVal },
     };
@@ -774,7 +958,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
       const kept = typical.hasIncome && typical.net != null
         ? ` You keep about ${money(typical.net)} of what comes in.`
         : "";
-      return {
+      return { shape: "typical_month",
         answer: `You spend about ${money(typical.spend)} in a typical month, averaged across the ${typical.monthsCounted} months that have spending recorded.${kept}`,
         figures: Object.assign({ average: typical.spend, months_counted: typical.monthsCounted },
           typical.net != null ? { net: typical.net } : {}),
@@ -815,7 +999,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     if (bills.length === 1) {
       const every = { monthly: "a month", quarterly: "every three months", semiannual: "every six months", annual: "a year" }[bills[0].billing_cycle];
       if (every) {
-        return {
+        return { shape: "what_it_costs",
           answer: `${bills[0].name.trim()} costs ${money(num(bills[0].amount))} ${every}, going by the bill you entered.`,
           figures: { amount: r2(num(bills[0].amount)) },
         };
@@ -834,7 +1018,7 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     if (hits.length !== 1 && resolveMerchant(q, expenses)) return null;
     if (hits.length === 1) {
       const c = hits[0];
-      return {
+      return { shape: "what_it_costs",
         // cycleLabel is "month" / "year" / "~7 days", so it needs "every".
         answer: `${c.merchant} charges ${money(c.amount)} every ${c.cycleLabel.toLowerCase()}, and has done so ${c.occurrenceCount} times.`,
         figures: { amount: c.amount, occurrences: c.occurrenceCount },
@@ -853,10 +1037,10 @@ function answerFromTransactions(question, { expenses = [], subscriptions = [], i
     && (!merchant || paidAt(e, merchant)));
   const what = merchant ? ` at ${merchant}` : category ? ` on ${category}` : "";
   if (!scoped.length) {
-    return { answer: `You have nothing recorded${what}${when}.`, figures: {} };
+    return { shape: "spend_total", answer: `You have nothing recorded${what}${when}.`, figures: {} };
   }
   const total = r2(scoped.reduce((sum, e) => sum + num(e.amount), 0));
-  return {
+  return { shape: "spend_total",
     answer: `You spent ${money(total)}${what}${when}, across ${scoped.length} transaction${scoped.length === 1 ? "" : "s"}.`,
     figures: { total, count: scoped.length },
   };
@@ -1007,8 +1191,8 @@ function answerFromFacts(question, facts = []) {
   // above cannot reach it - but it is precisely what these facts are for.
   if (/\b(any|anything|which|what)\b/.test(q) && /\b(price|prices)\b/.test(q) && /\b(up|down|change|changed|risen|rise|increase|increased)\b/.test(q)) {
     const moves = facts.filter((f) => f.key.startsWith("price_change:"));
-    if (!moves.length) return { answer: "No price changes stood out in what you have recorded.", figures: {} };
-    return {
+    if (!moves.length) return { shape: "price_changes", answer: "No price changes stood out in what you have recorded.", figures: {} };
+    return { shape: "price_changes",
       answer: moves.map((f) => f.body).join(" "),
       figures: Object.assign({}, ...moves.map((f) => f.figures || {})),
     };
@@ -1016,7 +1200,7 @@ function answerFromFacts(question, facts = []) {
 
   if (candidates.length !== 1) return null;
   const hit = candidates[0];
-  return { answer: hit.body, figures: hit.figures || {} };
+  return { shape: hit.key.slice(0, hit.key.indexOf(":")), answer: hit.body, figures: hit.figures || {} };
 }
 
 // ---- The scope guard ------------------------------------------------------
@@ -1130,6 +1314,18 @@ export function buildVerifiedContext({ expenses = [], subscriptions = [], facts 
       note: (e.note || "").trim() || null,
     }));
 
+  // Counts, computed here for the same reason the totals are: a model asked
+  // "how often" counted a list and said "8 times" where the list held 21.
+  // It may quote these; a count it worked out itself is refused.
+  const category_counts = {};
+  const place_counts = {};
+  for (const e of inWindow) {
+    const c = e.category || "Uncategorized";
+    category_counts[c] = (category_counts[c] || 0) + 1;
+    const place = (e.merchant || "").trim();
+    if (place) place_counts[place] = (place_counts[place] || 0) + 1;
+  }
+
   const activeSubs = subscriptions.filter((s) => s.is_active);
   const subscriptions_monthly_total = r2(activeSubs.reduce(
     (sum, s) => sum + (s.billing_cycle === "annual" ? num(s.amount) / 12 : num(s.amount)), 0));
@@ -1138,10 +1334,17 @@ export function buildVerifiedContext({ expenses = [], subscriptions = [], facts 
 
   const live = facts.filter((f) => !f.dismissed_at);
   const context = {
+    // Without these a model asked about "the past three months" said it did
+    // not know today's date and picked July to September in December.
+    today: localDateISO(today),
+    records_cover: { from: `${oldest}-01`, to: localDateISO(today) },
     months_covered: Object.keys(monthly_totals).sort(),
     monthly_totals,
     category_totals,
     window_total,
+    window_count: inWindow.length,
+    category_counts,
+    place_counts,
     subscriptions_monthly_total,
     known_facts: live.map((f) => ({ about: f.title, says: f.body })),
     // Restored 2026-09-03. Dropped by accident when this replaced
@@ -1160,8 +1363,14 @@ export function buildVerifiedContext({ expenses = [], subscriptions = [], facts 
     subscriptions_monthly_total,
     window_total,
   ]);
+  // What else an answer may state: counts it was handed, and dates that are
+  // really in its records (or today, or where the records start).
+  const checks = {
+    counts: [...new Set([inWindow.length, ...Object.values(category_counts), ...Object.values(place_counts)])],
+    dates: [...new Set([context.today, context.records_cover.from, ...transactions.map((t) => t.date)])],
+  };
 
-  return { context, allowed };
+  return { context, allowed, checks };
 }
 
 // ---- Tier 2: verifying a model's prose against computed figures ------------
@@ -1193,6 +1402,33 @@ export function statedFigures(text) {
   return out;
 }
 
+const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
+
+/** The counts a piece of prose asserts: "8 times", "twelve purchases". */
+export function statedCounts(text) {
+  const out = [];
+  const s = String(text || "").toLowerCase();
+  for (const m of s.matchAll(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+(?:separate\s+|different\s+|individual\s+)?(?:times?|transactions?|purchases?|payments?|visits?|trips?|charges?|orders?|expenses?)\b/g)) {
+    out.push({ raw: m[0], value: /^\d+$/.test(m[1]) ? Number(m[1]) : NUMBER_WORDS[m[1]] });
+  }
+  return out;
+}
+
+/** The calendar days a piece of prose names, as YYYY-MM-DD or "Month D[, YYYY]". */
+export function statedDates(text) {
+  const out = [];
+  const s = String(text || "");
+  for (const m of s.matchAll(/\b(20\d{2})-(\d{2})-(\d{2})\b/g)) out.push({ raw: m[0], iso: m[0] });
+  const re = /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(20\d{2}))?/gi;
+  for (const m of s.matchAll(re)) {
+    const mm = String(MONTH_NAMES.indexOf(m[1].toLowerCase()) + 1).padStart(2, "0");
+    const dd = String(Number(m[2])).padStart(2, "0");
+    if (Number(dd) < 1 || Number(dd) > 31) continue;
+    out.push({ raw: m[0], iso: m[3] ? `${m[3]}-${mm}-${dd}` : null, monthDay: `${mm}-${dd}` });
+  }
+  return out;
+}
+
 /**
  * True when a stated value is a faithful restatement of a computed one.
  * Deliberately tolerant of ROUNDING, which is something the prompt actively
@@ -1216,16 +1452,30 @@ function matchesAllowed(value, allowed) {
  * was handed. A figure that matches none of them did not come from this
  * user's data, so the answer is rejected rather than displayed.
  *
- * Scoped to money and percentages on purpose. Those are what the measured
- * failure produced and what a reader acts on; years and counts appear
- * constantly in ordinary prose ("the last 6 months", "August 2026") and
- * policing them would reject correct answers without preventing a wrong
- * figure.
+ * Money and percentages always. Counts of purchases ("8 times") and
+ * calendar days are checked too when `checks` lists what is allowed: a
+ * model counted a list it was handed and said "8 times" where it held 21,
+ * and that passed. Bare numbers in ordinary prose ("the last 6 months",
+ * "August 2026") are still left alone; only a number attached to times,
+ * purchases, visits and the like is a count.
  *
  * @returns {{ok:true}|{ok:false, offending:string[]}}
  */
-export function verifyAnswerFigures(answer, allowed) {
+export function verifyAnswerFigures(answer, allowed, checks = {}) {
   const stated = statedFigures(answer);
   const offending = stated.filter((f) => !matchesAllowed(f.value, allowed)).map((f) => f.raw);
+  // Counts and days are checked when the caller says what is allowed. A
+  // count is exact or wrong, so no rounding is allowed for one.
+  if (checks.counts) {
+    const counts = new Set(checks.counts.map(Number));
+    for (const c of statedCounts(answer)) if (!counts.has(c.value)) offending.push(c.raw);
+  }
+  if (checks.dates) {
+    const days = new Set(checks.dates);
+    const monthDays = new Set(checks.dates.map((d) => String(d).slice(5)));
+    for (const d of statedDates(answer)) {
+      if (d.iso ? !days.has(d.iso) : !monthDays.has(d.monthDay)) offending.push(d.raw);
+    }
+  }
   return offending.length ? { ok: false, offending } : { ok: true };
 }

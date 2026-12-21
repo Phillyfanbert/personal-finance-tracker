@@ -20,7 +20,7 @@
 // current here to close that gap too, not because normal offline use depends
 // on it. If it drifts again, that narrow case regresses; ordinary offline use
 // after a successful first run does not.
-const CACHE = "expense-shell-v105";
+const CACHE = "expense-shell-v106";
 // app/secTickers.js is deliberately ABSENT. It is ~357 KB (108 KB gzipped) of
 // SEC's full ticker index, loaded on demand by loadSecTickers() only when
 // someone actually types in a symbol field. Precaching it would spend that on
@@ -46,8 +46,8 @@ const SHELL = [
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}));
-  // Deliberately no self.skipWaiting() here - index.html's "Update available,
-  // tap to refresh" toast is the only thing that should promote a waiting
+  // Deliberately no self.skipWaiting() here - index.html's "Update Available:
+  // Tap to Refresh" button is the only thing that should promote a waiting
   // worker (via the postMessage("skipWaiting") handler below). Calling it
   // unconditionally on every install - including the very first one, before
   // any tab is "old" - made every page load force a silent, unprompted

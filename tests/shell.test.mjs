@@ -23,3 +23,11 @@ test("the font comes from the app's own files, licence included", () => {
   assert.ok(read("sw.js").includes("./fonts/inter-latin.woff2"));
   assert.match(read("index.html"), /--font: Inter,/);
 });
+
+test("the update notice is its own button, worded as asked", () => {
+  const html = read("index.html");
+  assert.match(html, /<button[^>]*id="updateBtn"[^>]*>Update Available: Tap to Refresh<\/button>/);
+  // Sharing the toast let the next "Saved" replace it.
+  const body = html.slice(html.indexOf("function showUpdateButton()"));
+  assert.ok(body.includes('getElementById("updateBtn")') && !body.includes('"toast"'));
+});

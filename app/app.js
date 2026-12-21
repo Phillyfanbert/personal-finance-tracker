@@ -498,8 +498,8 @@ function flagField(ids, message) {
 // another modal (Profile's "download my data" is the live example), and the
 // background must stay inert until the LAST one closes.
 //
-// The modals are siblings of .wrap, so marking .wrap and the nav inert cannot
-// accidentally disable the dialog itself.
+// The modals are siblings of .wrap, so marking .wrap, the nav and the update
+// notice inert cannot accidentally disable the dialog itself.
 const MODAL_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const modalStack = [];
 
@@ -508,7 +508,7 @@ function modalFocusable(el) {
 }
 
 function setBackgroundInert(on) {
-  for (const sel of [".wrap", "#nav"]) {
+  for (const sel of [".wrap", "#nav", "#updateNote"]) {
     const node = document.querySelector(sel);
     if (!node) continue;
     if (on) node.setAttribute("inert", "");

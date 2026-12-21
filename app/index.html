@@ -12,7 +12,7 @@
        tests/security.test.mjs recomputes both and fails until this is updated.
        frame-ancestors cannot be set from a meta tag; worker.js sends
        X-Frame-Options: DENY for that. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdn.sheetjs.com 'sha256-EbOJowa0Wt2O0YyNcK7qe3MP6MuQw3gUtvYCRQPCiBI=' 'sha256-lGDD7hXNaCpcmsv9Ny7Dv6eUyEQ1qv0jb4GszAHVAPE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co https://*.trycloudflare.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdn.sheetjs.com 'sha256-EbOJowa0Wt2O0YyNcK7qe3MP6MuQw3gUtvYCRQPCiBI=' 'sha256-rQ/3+6THQFMm2C+2h20/Oa9VODtiTkjrbXyQG9Ihwic='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co https://*.trycloudflare.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0f172a" />
   <!-- The one script outside app.js, and only because a deferred ES module
@@ -326,6 +326,12 @@
       border-radius: 10px; opacity: 0; pointer-events: none; transition: opacity .2s;
       z-index: 80; max-width: 90%; display: flex; align-items: center; gap: 0; }
     .toast.show { opacity: 1; pointer-events: auto; }
+    /* Its own button, not the toast: the next "Saved" would replace it. Under
+       a modal (70), so it never covers a form someone is filling in. */
+    .update-btn { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); z-index: 45;
+      width: max-content; max-width: calc(100% - var(--sp-8)); min-height: 44px; padding: var(--sp-3) var(--sp-4);
+      border-radius: var(--r-control); font-weight: 700; box-shadow: 0 4px 16px var(--scrim); }
+    #updateNote:has(.update-btn:not(.hidden)) ~ .toast { bottom: 148px; }
     .exp { display: flex; justify-content: space-between; align-items: center;
       padding: 12px 0; border-bottom: 1px solid var(--border); gap: var(--sp-3); cursor: pointer; }
     .exp:last-child { border-bottom: none; }
@@ -563,7 +569,8 @@
       .nav button.active::after { top: 0; bottom: auto; }
       .status-shim { display: block; position: fixed; left: 0; right: 0; top: 0;
         height: env(safe-area-inset-top); background: var(--bg); z-index: 40; }
-      .toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
+      .toast, .update-btn { bottom: calc(72px + env(safe-area-inset-bottom)); }
+      #updateNote:has(.update-btn:not(.hidden)) ~ .toast { bottom: calc(132px + env(safe-area-inset-bottom)); }
     }
     /* Modal */
     .modal { position: fixed; inset: 0; background: var(--scrim); z-index: 70;
@@ -4085,6 +4092,7 @@
        it was silent to screen readers. It is also permanently in the DOM and
        only animates opacity, so nothing reached assistive tech at all. See
        toast() in app.js for the re-announcement handling. -->
+  <div id="updateNote" role="status"><button type="button" id="updateBtn" class="update-btn hidden">Update Available: Tap to Refresh</button></div>
   <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <!-- Supabase + Chart.js + PapaParse from CDN (no build step). PapaParse
@@ -4123,13 +4131,13 @@
             if (nw.state === "installed" && navigator.serviceWorker.controller) {
               // A new version is ready but not yet active - ask, don't force.
               waitingWorker = nw;
-              showUpdateToast();
+              showUpdateButton();
             }
           });
         });
       }).catch(() => {});
 
-      // Only reload once the user has actually tapped the toast below - a
+      // Only reload once the user has actually tapped the button below - a
       // controllerchange can also fire on the very first-ever page load
       // (going from no service worker to one), and reloading unconditionally
       // there (or on any background update) meant the page could silently
@@ -4144,19 +4152,15 @@
         window.location.reload();
       });
 
-      function showUpdateToast() {
-        const t = document.getElementById("toast");
-        t.textContent = "Update available - tap to refresh";
-        t.style.cursor = "pointer";
-        t.classList.add("show");
-        t.onclick = () => {
-          t.classList.remove("show");
-          t.onclick = null;
+      // Stays up until tapped or until the next reload.
+      function showUpdateButton() {
+        const b = document.getElementById("updateBtn");
+        b.classList.remove("hidden");
+        b.onclick = () => {
+          b.classList.add("hidden");
           updateApproved = true;
           if (waitingWorker) waitingWorker.postMessage("skipWaiting");
         };
-        // Don't auto-dismiss like the normal toast() in app.js - it should
-        // stay up until tapped or until the next reload.
       }
     }
   </script>

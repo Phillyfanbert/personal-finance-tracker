@@ -830,7 +830,7 @@ $("otpCode").addEventListener("keydown", (ev) => {
 // entirely in whichever window is open, which is what keeps an installed
 // home-screen icon signed in. The emailed code above does the same, and is
 // also the way in for setting or resetting this password.
-$("passwordSignInBtn").onclick = async () => {
+async function passwordSignIn() {
   const email = $("email").value.trim();
   const password = $("password").value;
   if (!email) { flagField("email"); return toast("Enter your email"); }
@@ -862,18 +862,18 @@ $("passwordSignInBtn").onclick = async () => {
     $("password").focus();
   }
   toast(wrong ? "Email or password did not match" : "Couldn't sign in", "error");
-};
-// Return (or Go on a phone keyboard) signs in from either box. The form is
-// never submitted for real: it is there so the phone offers to save and fill
-// the password.
-for (const id of ["email", "password"]) {
-  $(id).addEventListener("keydown", (ev) => {
-    if (ev.key !== "Enter" || ev.isComposing) return;
-    ev.preventDefault();
-    if (!$("passwordSignInBtn").disabled) $("passwordSignInBtn").click();
-  });
 }
-$("passwordForm").addEventListener("submit", (ev) => ev.preventDefault());
+// Signing in runs from the form's submit event, never a click handler: a phone
+// offers to save the password when its form is submitted, and a plain button
+// that signed in on click never submitted anything, so the offer never came.
+// The browser's own submit is cancelled (it would only reload the page).
+// Sign in is the form's submit button, so Return or Go in either box submits
+// it too, and does nothing while the button is disabled mid-sign-in.
+$("passwordForm").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if ($("passwordSignInBtn").disabled) return;
+  trackBusy(passwordSignIn(), null);
+});
 
 // Inside the home-screen app the emailed link cannot help: the phone opens it
 // in Safari, whose sign-in is kept apart from the app's. So the screen says
@@ -14887,13 +14887,20 @@ $("setPasswordBtn").onclick = async () => {
   // sees the label change before the first await).
   $("setPasswordBtn").disabled = true;
   $("setPasswordBtn").textContent = "Saving...";
-  const { error } = await sb.auth.updateUser({ password: pw });
+  // A throw (a lock timed out while another tab refreshed the session, say)
+  // is caught and shown like a refusal, so the button always comes back.
+  let error = null;
+  try {
+    ({ error } = await sb.auth.updateUser({ password: pw }));
+  } catch (e) {
+    error = e;
+  }
   $("setPasswordBtn").disabled = false;
   $("setPasswordBtn").textContent = "Set / change password";
   if (error) {
     flagField("pNewPassword");
-    $("passwordSetMsg").textContent = error.message;
-    toast("Couldn't set password");
+    $("passwordSetMsg").textContent = error.message || "Could not set the password. Try again.";
+    toast("Couldn't set password", "error");
     return;
   }
   $("pNewPassword").value = "";

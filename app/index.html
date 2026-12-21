@@ -1086,9 +1086,12 @@
       <div class="card">
         <p class="muted">Sign in with your password, or have a code emailed to you. You can set a password later from Profile.</p>
         <!-- A form so the phone offers to save the password and fill it in
-             next time, which matters most on the home-screen app. The fields
-             carry no name attribute, so even a submit that somehow got past
-             the handler could never put them in an address. -->
+             next time, which matters most on the home-screen app. Sign in is
+             a real submit button: a phone offers to save a password when its
+             form is submitted, so a plain button never gave it the chance.
+             The page's submit handler cancels the submit and signs in itself.
+             The fields carry no name attribute, so even a submit that somehow
+             got past the handler could never put them in an address. -->
         <form id="passwordForm" autocomplete="on" novalidate>
         <label for="email">Email</label>
         <input id="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="you@example.com" />
@@ -1096,7 +1099,7 @@
         <label for="password">Password</label>
         <input id="password" type="password" autocomplete="current-password" placeholder="Password" />
         <div style="height:10px"></div>
-        <button type="button" id="passwordSignInBtn">Sign in</button>
+        <button type="submit" id="passwordSignInBtn">Sign in</button>
         </form>
         <p id="passwordAuthMsg" class="muted" style="margin-top:12px" role="status"></p>
         <div class="muted" style="text-align:center;font-size:12px;margin:16px 0">or</div>
@@ -1113,6 +1116,7 @@
           <div style="height:10px"></div>
           <button type="button" id="otpVerifyBtn">Sign in with code</button>
           <p id="otpMsg" class="muted" style="margin-top:12px" role="status"></p>
+          <p id="otpNoCodeNote" class="muted" style="font-size:12px;margin:0">No code in the email, only a link? Open the link to sign in there, then set a password from Profile. That password signs you in anywhere, the home-screen app included.</p>
         </div>
         <!-- Shown only inside the home-screen app (renderInstalledSignIn). -->
         <p id="installedLinkNote" class="muted hidden" style="font-size:12px;margin:0">In this home-screen app, type the code from the email. The link in it opens in Safari, which is signed in separately, so it cannot sign you in here.</p>

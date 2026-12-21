@@ -4,7 +4,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { APP, slice, evaluate } from "./source.mjs";
+import { APP, read, slice, evaluate } from "./source.mjs";
+const HTML = read("app/index.html");
 
 // A stand-in for a <button>: just what the busy wrapper and trackBusy touch.
 function fakeButton(label) {
@@ -62,12 +63,36 @@ test("a button that leaves its label alone still gets the spinner and is disable
 });
 
 test("a wrong password says so in plain words, empties the password and lets you try again", () => {
-  const handler = slice(APP, '$("passwordSignInBtn").onclick = async () => {', "// Return (or Go on a phone keyboard)");
+  const handler = slice(APP, "async function passwordSignIn() {", "// Signing in runs from the form's submit event");
   assert.match(handler, /error\.code === "invalid_credentials"/);
   assert.match(handler, /That email and password do not match/);
   assert.match(handler, /\$\("password"\)\.value = "";/);
   assert.match(handler, /\$\("passwordSignInBtn"\)\.disabled = false;/);
-  assert.match(APP, /if \(ev\.key !== "Enter" \|\| ev\.isComposing\) return;/, "Return no longer signs in");
+});
+
+// A phone offers to save a password only when its form is submitted. Signing
+// in from a plain button's click never submitted the form, so no offer came.
+test("signing in with a password submits the form, so the phone can offer to save it", () => {
+  assert.match(HTML, /<button type="submit" id="passwordSignInBtn">/, "Sign in is the form's submit button");
+  const submit = slice(APP, '$("passwordForm").addEventListener("submit", (ev) => {', "});");
+  assert.match(submit, /ev\.preventDefault\(\);/, "the browser's own submit (a reload) is cancelled");
+  assert.match(submit, /if \(\$\("passwordSignInBtn"\)\.disabled\) return;/, "a second submit mid-sign-in does nothing");
+  assert.match(submit, /passwordSignIn\(\)/);
+  assert.doesNotMatch(APP, /\$\("passwordSignInBtn"\)\.onclick/, "a click handler would sign in without submitting");
+  assert.doesNotMatch(APP, /passwordSignInBtn"\)\.click\(\)/, "Return is the form's own implicit submit now");
+});
+
+test("setting a password always gives the button back, even when the call throws", () => {
+  const handler = slice(APP, '$("setPasswordBtn").onclick = async () => {', "\n};");
+  const at = (re) => handler.search(re);
+  assert.ok(at(/try \{/) > -1 && at(/try \{/) < at(/sb\.auth\.updateUser/), "updateUser runs inside try");
+  assert.ok(at(/\} catch \(e\) \{/) < at(/\$\("setPasswordBtn"\)\.disabled = false;/), "re-enabled after the catch");
+});
+
+test("the code box says what to do when the email has only a link", () => {
+  const row = slice(HTML, '<div id="otpRow"', "<!-- Shown only inside the home-screen app");
+  assert.match(row, /No code in the email, only a link\?/);
+  assert.match(row, /set a password from Profile/);
 });
 
 test("the home-screen app says a magic link cannot sign it in, and the browser shows the install tip", () => {

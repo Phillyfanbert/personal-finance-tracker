@@ -1,0 +1,131 @@
+// The blue dots beside the page names: what lights one, and what clears it.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { unseenKeys, rememberSeen, budgetKeys, goalKeys, SEEN_KEPT } from "../app/tabDots.js";
+import { budgetStatus, sinkingFundStatus } from "../app/budgets.js";
+import { APP, read, slice, evaluate } from "./source.mjs";
+
+test("a key is news until its card has been seen, and never again after", () => {
+  assert.deepEqual(unseenKeys(["2026-12-21"], []), ["2026-12-21"]);
+  const seen = rememberSeen(["2026-12-21"], []);
+  assert.deepEqual(unseenKeys(["2026-12-21"], seen), []);
+  assert.deepEqual(unseenKeys(["2026-12-22"], seen), ["2026-12-22"]);
+  assert.equal(rememberSeen(["2026-12-21"], seen), seen, "nothing new must not write");
+});
+
+test("what has been seen cannot grow for ever, and keeps the newest", () => {
+  let seen = [];
+  for (let i = 0; i < SEEN_KEPT + 20; i++) seen = rememberSeen([`k${i}`, "still here"], seen);
+  assert.equal(seen.length, SEEN_KEPT);
+  assert.ok(seen.includes("still here") && seen.includes(`k${SEEN_KEPT + 19}`) && !seen.includes("k0"));
+});
+
+test("a budget is pointed out once when close and once when over", () => {
+  const at = (spent, month = "2026-12") =>
+    budgetKeys(budgetStatus([{ category: "Food", monthly_limit: 100 }], [{ label: "Food", value: spent }]), month);
+  assert.deepEqual(at(50), []);
+  let seen = rememberSeen(at(92), []);
+  assert.deepEqual(unseenKeys(at(97), seen), [], "still only close");
+  assert.equal(unseenKeys(at(120), seen).length, 1);
+  seen = rememberSeen(at(120), []);
+  assert.deepEqual(unseenKeys(at(95), seen), [], "money back from over to close is not news");
+  assert.ok(unseenKeys(at(120, "2027-01"), seen).length, "a new month starts again");
+});
+
+test("a savings goal is pointed out only once its date has passed unfinished", () => {
+  const today = new Date(2026, 11, 22);
+  const goal = (target_date, saved = 10) => goalKeys(sinkingFundStatus([{ id: "g", name: "Tyres", target_amount: 100, saved, target_date }], today));
+  assert.deepEqual(goal("2026-12-22"), []);
+  assert.equal(goal("2026-12-21").length, 1);
+  assert.deepEqual(goal("2026-12-21", 100), []);
+  assert.deepEqual(goal(null), []);
+});
+
+// The real renderTabDots() from app.js, over a page made of plain objects.
+function page({ ready = true, blocked = false } = {}) {
+  const store = new Map();
+  const nodes = {};
+  const $ = (id) => (nodes[id] ??= { hidden: true, classList: { toggle(_c, on) { nodes[id].hidden = on; } } });
+  const state = { recap: "2026-12-21", note: null, period: "2026-11", budgets: [], goals: [], hidden: false };
+  const scope = {
+    $, setupReady: ready, userId: "u1", unseenKeys, rememberSeen, budgetKeys, monthKey: () => "2026-12",
+    document: { get hidden() { return state.hidden; } },
+    prefGet: (k) => (blocked ? null : store.get(k) ?? null), prefSet: (k, v) => { if (!blocked) store.set(k, v); },
+    get budgetWarnings() { return state.budgets; }, sinkingFunds: [], sinkingFundStatus: () => state.goals, goalKeys,
+    dailyRecaps: [], latestRecap: () => (state.recap ? { tradeDate: state.recap } : null),
+    shownPortfolioNote: () => (state.note ? { trade_date: state.note } : null),
+    monthlyReport: { get period() { return state.period; } },
+  };
+  const code = slice(APP, "const TAB_NEWS = [", "// The bottom margin leaves out the strip");
+  const { renderTabDots, cardsOnScreen } = evaluate(code, scope, ["renderTabDots", "cardsOnScreen"]);
+  return { state, store, cardsOnScreen, dots() { renderTabDots(); return Object.keys(nodes).filter((id) => !nodes[id].hidden).sort(); } };
+}
+
+test("each dot goes only when its own card has been on screen", () => {
+  const p = page();
+  assert.deepEqual(p.dots(), ["investMarketDot", "navInvestDot", "navReportsDot"]);
+  p.cardsOnScreen.add("dailyRecapCard");
+  assert.deepEqual(p.dots(), ["navReportsDot"]);
+  p.cardsOnScreen.clear();
+  p.state.note = "2026-12-21";
+  assert.deepEqual(p.dots(), ["investPortfolioDot", "navInvestDot", "navReportsDot"], "the other half of Investments is still unread");
+  p.cardsOnScreen.add("portfolioRecapCard");
+  p.cardsOnScreen.add("insightsCard");
+  assert.deepEqual(p.dots(), []);
+  p.cardsOnScreen.clear();
+  p.state.recap = "2026-12-22";
+  p.state.period = "2026-12";
+  assert.deepEqual(p.dots(), ["investMarketDot", "navInvestDot", "navReportsDot"], "new ones light it again");
+});
+
+test("nothing counts as seen while the app is in the background", () => {
+  const p = page();
+  p.state.recap = null;
+  p.cardsOnScreen.add("insightsCard");
+  p.state.hidden = true;
+  assert.deepEqual(p.dots(), ["navReportsDot"]);
+  p.state.hidden = false;
+  assert.deepEqual(p.dots(), []);
+});
+
+test("no dot before the data is in, and blocked storage still clears one", () => {
+  assert.deepEqual(page({ ready: false }).dots(), []);
+  const p = page({ blocked: true });
+  p.cardsOnScreen.add("dailyRecapCard");
+  p.cardsOnScreen.add("insightsCard");
+  p.dots();
+  p.cardsOnScreen.clear();
+  assert.deepEqual(p.dots(), []);
+});
+
+test("a failed load keeps the report on the card, and never says there are none", async () => {
+  const els = {};
+  const $ = (id) => (els[id] ??= { textContent: "", innerHTML: "", classList: { toggle() {} } });
+  let answer, errors = 0;
+  const query = { select: () => query, order: () => query, limit: async () => answer };
+  const { loadInsights } = evaluate(slice(APP, "let monthlyReport;", "/**\n * The two things app/wiki.js still derives"),
+    { $, sb: { from: () => query }, renderLoadError: () => { errors++; }, renderTabDots() {}, renderStandouts() {}, plainDashes: (s) => s,
+      monthLabel: (p) => p, allExpenses: [], sumBy: () => [], totalMonthly: () => 0, subscriptions: [], fmt: String, esc: String }, ["loadInsights"]);
+  answer = { data: null, error: { message: "down" } };
+  await loadInsights();
+  assert.equal(errors, 1);
+  assert.equal($("insightsBody").textContent, "");
+  answer = { data: [{ period: "2026-11", report: "Made up." }], error: null };
+  await loadInsights();
+  answer = { data: null, error: { message: "down" } };
+  await loadInsights();
+  assert.equal(errors, 1);
+  assert.equal($("insightsBody").textContent, "Made up.");
+});
+
+test("every page name has its dot, in blue, with words for a screen reader", () => {
+  const html = read("app/index.html");
+  for (const id of ["navLogTodo", "navPlanDot", "navInvestDot", "navReportsDot", "investMarketDot", "investPortfolioDot"])
+    assert.match(html, new RegExp(`<span id="${id}" class="nav-dot hidden"><span class="sr-only">, [^<]+</span></span></button>`), id);
+  assert.match(html, /\.nav-dot \{[^}]*background: var\(--notice\)/);
+  for (const card of APP.matchAll(/card: "(\w+)", dots:/g)) assert.ok(html.includes(`id="${card[1]}"`), card[1]);
+});
+
+test("no page has a back arrow", () => {
+  assert.doesNotMatch(read("app/index.html") + APP, /backFrom|Back to Log/);
+});

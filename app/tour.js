@@ -35,7 +35,7 @@ export const TOUR_STEPS = {
     {
       target: "nav",
       title: "The four pages",
-      body: "Log is the one you are on: your day-to-day money, including bills. Plan is for deciding what happens next: a spending limit, the order to clear what you owe, and where your balance is heading. Reports turns what you have entered into charts. Investments shows how the stock market is doing, and any money you have invested. Whichever page you leave off on is the one you come back to.",
+      body: "Log is the one you are on: your day-to-day money, including bills. Plan is for deciding what happens next: a spending limit, the order to clear what you owe, and where your balance is heading. Reports turns what you have entered into charts. Investments shows how the stock market is doing, and any money you have invested. Whichever page you leave off on is the one you come back to. A blue dot beside a name means something on that page is new or needs a look.",
       placement: "bottom",
     },
     {
@@ -228,7 +228,7 @@ export const TOUR_STEPS = {
       // someone could finish this walkthrough and never learn Log exists.
       target: "navLog",
       title: "Where the everyday part is",
-      body: "Log is where you write down what you spend, your bills, what you have and what you owe. A dot beside the word means something there is set up but not working yet. Go there when you are ready, it has its own short walkthrough.",
+      body: "Log is where you write down what you spend, your bills, what you have and what you owe. A blue dot beside it means something there is set up but not working yet. Beside the other pages, a blue dot means something new to look at. Go there when you are ready, it has its own short walkthrough.",
       placement: "bottom",
     },
     {

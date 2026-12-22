@@ -182,6 +182,12 @@ for (const [inks, fill] of [[["--on-solid"], "--btn-fill"], [["--text", "--muted
 {
   const r = ratio(T["--ink-on-series"], T["--notice"]);
   ok(r >= 4.5, `the update notice's text is ${r}:1, needs 4.5`);
+  // The dot beside a tab's name is drawn in it, on the bar and on the
+  // Market / My portfolio buttons.
+  for (const s of ["--panel", "--panel-2", "--bg"]) {
+    const d = ratio(T["--notice"], T[s]);
+    ok(d >= 3, `the tab dot is ${d}:1 on ${s}, needs 3.0`);
+  }
 }
 // --accent sits ON the washes as text: the selected nav tab and the Help
 // button both do it, and an alpha tint cannot be eyeballed from its value.

@@ -44,6 +44,7 @@ import { tripReport, tripStatus, suggestedTrip, tripsCovering, TRIP_DATE_MIN, TR
 import { computeNetWorth, netWorthCaveats } from "./networth.js";
 import { BANK_NAMES } from "./bankNames.js";
 import { TOUR_STEPS, visibleSteps, clampStep } from "./tour.js";
+import { unseenKeys, rememberSeen, budgetKeys, goalKeys } from "./tabDots.js";
 import { localDateISO } from "./dates.js";
 import {
   billAutoLogBlocker, incomeAutoLogBlocker, FIXABLE_BLOCKERS, billCatchUp, incomeCatchUp,
@@ -941,9 +942,6 @@ $("navLog").onclick = () => { goToView("log"); maybeStartTour("log"); };
 $("navPlan").onclick = () => { goToView("plan"); maybeStartTour("plan"); };
 $("navReports").onclick = () => { goToView("reports"); maybeStartTour("reports"); };
 $("navInvest").onclick = () => { goToView("invest"); maybeStartTour("invest"); };
-$("backFromPlan").onclick = () => showView("log");
-$("backFromReports").onclick = () => showView("log");
-$("backFromInvest").onclick = () => showView("log");
 function showView(v) {
   prefSet("lastView", v);
   // Drives the page's signature colour, which the cards AND the nav read from
@@ -1059,6 +1057,8 @@ async function initInner() {
   await buildPortfolioRecapIfNeeded();
   // After loadAssets(), since this reads assets.price_symbol.
   await syncHoldingsIntoWatchlist();
+  // Not only when Reports is opened: the dot beside it has to know.
+  await loadInsights();
   // The two findings loaders above already pulled a headline batch, so the
   // slower headline cadence starts from here rather than firing again on
   // the very first tick.
@@ -1068,6 +1068,7 @@ async function initInner() {
   // at someone whose accounts simply had not arrived yet.
   setupReady = true;
   renderSetupStrip();
+  renderTabDots();
   renderCheckinLine();
   startLiveRefresh();
   // Not awaited: the live overlay is a best-effort enhancement on top of
@@ -1521,6 +1522,7 @@ async function loadDailyRecaps() {
   dailyRecaps = data || [];
   await loadRecapHeadlines(latestRecap(dailyRecaps)?.tradeDate);
   renderDailyRecap();
+  renderTabDots();
   // The movers card's date line compares against the newest recap, and the two
   // load in parallel, so whichever lands second has to redraw it.
   renderMarketMovers();
@@ -1778,16 +1780,30 @@ function startLiveRefresh() {
 // every return, through the auth library's own announcements.
 const REFRESH_AFTER_AWAY_MS = 30 * 60 * 1000;
 let refreshChecking = false;
+// The day's recap is written after the close, when nothing else on an open page
+// asks for anything, so its dot would have waited for the next day. Each recap
+// is acted on once, so one that will not load cannot reload the page all night.
+let recapPickedUp = null;
+async function newRecapOut() {
+  if (document.hidden || marketStatus().open) return false;
+  const { data, error } = await sb.from("daily_recaps")
+    .select("trade_date").order("trade_date", { ascending: false }).limit(1);
+  const newest = data?.[0]?.trade_date;
+  if (error || !newest || newest === recapPickedUp || newest <= (dailyRecaps[0]?.trade_date ?? "")) return false;
+  recapPickedUp = newest;
+  return true;
+}
 // Runs the full load again when it is due, and resolves true if it did.
-// Due means a new calendar day (dates roll over and bills come due), or,
-// when `returning`, half an hour since the last one. The timer above passes
-// false, so a tab in use is not reloaded every half hour under a form.
+// Due means a new calendar day (dates roll over and bills come due), a new
+// daily recap, or, when `returning`, half an hour since the last one. The
+// timer above passes false, so a tab in use is not reloaded every half hour
+// under a form.
 async function refreshIfDue(returning) {
   if (!loadedForUser || initRunning || refreshChecking) return false;
   const newDay = localDateISO() !== lastFullLoadDay;
-  if (!newDay && !(returning && Date.now() - lastFullLoadAt >= REFRESH_AFTER_AWAY_MS)) return false;
   refreshChecking = true;
   try {
+    if (!newDay && !(returning && Date.now() - lastFullLoadAt >= REFRESH_AFTER_AWAY_MS) && !(await newRecapOut())) return false;
     // One small read first. A phone often comes to the front before its
     // connection does, and several loaders replace their list with nothing
     // when a request fails, so a load started then blanked the page and was
@@ -1810,6 +1826,7 @@ async function refreshIfDue(returning) {
 }
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden) return;
+  renderTabDots(); // a card already on screen has only now been seen
   // init() refreshes prices at its end, so only one of the two is needed.
   if (!(await refreshIfDue(true))) refreshLivePrices();
 });
@@ -7811,6 +7828,7 @@ function renderBudgetWarnings() {
   $("budgetWarningList").innerHTML = budgetWarnings.map((s) =>
     `<div>${esc(s.category)}: ${s.over ? "over budget" : `${s.pct}% of budget`} (${fmt(s.spent)} / ${fmt(s.limit)})</div>`
   ).join("");
+  renderTabDots();
 }
 
 // Appended to a "Saved" toast right after logging/editing an expense, so
@@ -8092,6 +8110,7 @@ function renderSinkingFunds() {
   document.querySelectorAll("[data-add-fund]").forEach((el) => {
     el.onclick = () => contributeToFund(sinkingFunds.find((f) => f.id === el.dataset.addFund));
   });
+  renderTabDots();
 }
 
 // Raising `saved` is the whole operation: no asset is debited and no
@@ -8998,21 +9017,23 @@ const recapDateLabel = (iso) => {
 // portfolioRecapFigures() and stored; nothing is recalculated at render time,
 // so the card states exactly what was written for that day rather than
 // today's prices under a past date.
+//
+// Only the written paragraph is shown. The note's headline restated the
+// tiles above it, its per-holding lines restated the Holdings card below,
+// and its caveats each restated a health line or the Sales card, so on a
+// day with no paragraph there is nothing here the page does not already say.
+function shownPortfolioNote() {
+  const row = portfolioRecaps[0];
+  return row?.figures?.positions?.length && row.summary ? row : null;
+}
 function renderPortfolioRecap() {
   const card = $("portfolioRecapCard");
   if (!card) return;
-  const row = portfolioRecaps[0];
-  const f = row?.figures;
-  // Only the written paragraph is shown. The note's headline restated the
-  // tiles above it, its per-holding lines restated the Holdings card below,
-  // and its caveats each restated a health line or the Sales card, so on a
-  // day with no paragraph there is nothing here the page does not already say.
-  if (!f || !f.positions?.length || !row.summary) {
-    card.classList.add("hidden");
-    return;
-  }
-  card.classList.remove("hidden");
-  $("portfolioRecapDate").textContent = `Market close, ${recapDateLabel(f.tradeDate || row.trade_date)}`;
+  const row = shownPortfolioNote();
+  card.classList.toggle("hidden", !row);
+  renderTabDots();
+  if (!row) return;
+  $("portfolioRecapDate").textContent = `Market close, ${recapDateLabel(row.figures.tradeDate || row.trade_date)}`;
   // Labelled as written rather than measured, the same distinction the daily
   // recap's byline draws, and named as the LOCAL model so the privacy
   // position is visible rather than something the user has to take on trust.
@@ -11464,9 +11485,18 @@ function renderCashFlowForecast() {
 
 // Latest monthly report, generated server-side by tools/monthly-report.js.
 // RLS-scoped: only the signed-in user's own rows are ever returned.
+let monthlyReport; // the one on the card: null when there is none yet, undefined until a load has worked
 async function loadInsights() {
-  const { data } = await sb.from("spending_insights").select("*").order("created_at", { ascending: false }).limit(1);
+  const { data, error } = await sb.from("spending_insights").select("*").order("created_at", { ascending: false }).limit(1);
+  if (error) {
+    // A report already on the card stays. With none, "No monthly reports yet"
+    // would be stating something this could not find out.
+    if (monthlyReport === undefined) renderLoadError("insightsBody", error, loadInsights);
+    return;
+  }
   const row = (data || [])[0];
+  monthlyReport = row || null;
+  renderTabDots();
 
   // plainDashes at RENDER as well as at generation: a row written before the
   // no-em-dash rule covered model output still displays clean, with no data
@@ -13948,6 +13978,51 @@ function renderSetupStrip() {
       </div>
     </li>`).join("");
 }
+
+// ---- THE DOTS BESIDE PLAN, INVESTMENTS AND REPORTS ------------------------
+// Each line is one thing worth a dot: what is on the page now (keys), the card
+// that shows it, and the tabs that lead there. The dot goes once that card has
+// been on screen, not when the page is opened, because a new recap can be a
+// long way down, or on the half of Investments that is not showing. What has
+// been seen is kept on this device, for each person who signs in on it.
+const TAB_NEWS = [
+  { name: "budgets", card: "budgetsCard", dots: ["navPlanDot"], keys: () => budgetKeys(budgetWarnings, monthKey()) },
+  { name: "goals", card: "sinkingFundsCard", dots: ["navPlanDot"], keys: () => goalKeys(sinkingFundStatus(sinkingFunds)) },
+  { name: "recap", card: "dailyRecapCard", dots: ["navInvestDot", "investMarketDot"], keys: () => [latestRecap(dailyRecaps)?.tradeDate] },
+  { name: "note", card: "portfolioRecapCard", dots: ["navInvestDot", "investPortfolioDot"], keys: () => [shownPortfolioNote()?.trade_date] },
+  { name: "report", card: "insightsCard", dots: ["navReportsDot"], keys: () => [monthlyReport?.period] },
+];
+const cardsOnScreen = new Set();
+const seenThisVisit = new Map(); // stands in when the browser blocks storage
+
+function renderTabDots() {
+  if (!setupReady) return; // half-loaded data would light or clear a dot by mistake
+  const lit = new Set();
+  for (const news of TAB_NEWS) {
+    const keys = news.keys().filter(Boolean);
+    if (!keys.length) continue;
+    const pref = `tabSeen:${news.name}:${userId}`;
+    let seen = null;
+    try { seen = JSON.parse(prefGet(pref)); } catch { /* unreadable, so nothing is known to be seen */ }
+    if (!Array.isArray(seen)) seen = seenThisVisit.get(pref) || [];
+    if (cardsOnScreen.has(news.card) && !document.hidden) {
+      const now = rememberSeen(keys, seen);
+      if (now !== seen) { prefSet(pref, JSON.stringify(now)); seenThisVisit.set(pref, now); }
+      seen = now;
+    }
+    if (unseenKeys(keys, seen).length) news.dots.forEach((id) => lit.add(id));
+  }
+  for (const id of new Set(TAB_NEWS.flatMap((n) => n.dots))) $(id).classList.toggle("hidden", !lit.has(id));
+}
+
+// The bottom margin leaves out the strip a phone's tab bar covers, and a little
+// more, so a card counts once its heading can be read. A hidden page or half
+// never counts, because nothing in it is drawn.
+const cardWatcher = new IntersectionObserver((entries) => {
+  for (const e of entries) cardsOnScreen[e.isIntersecting ? "add" : "delete"](e.target.id);
+  renderTabDots();
+}, { rootMargin: "0px 0px -120px 0px" });
+for (const news of TAB_NEWS) cardWatcher.observe($(news.card));
 
 // One delegated listener: the rows are rebuilt on every render, so a handler
 // bound to a row would be gone the next time anything loaded.

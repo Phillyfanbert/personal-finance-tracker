@@ -78,7 +78,8 @@
       --btn-fill: linear-gradient(180deg, #fbeab8 0, #f3d689 2px, #d9ac48 100%);
       --card-fill: linear-gradient(180deg, #211e1a, #1a1815);
       --card-shadow: inset 0 1px 0 rgba(236, 201, 111, .10), 0 10px 26px rgba(0, 0, 0, .35);
-      /* The update notice stays blue so it stands out from every gold button. */
+      /* "Something is new": the update notice and the dots beside the tabs. Blue
+         so neither is taken for a gold button. */
       --notice: #0ea5e9;
       /* Tone tints for a headline bubble. Over --panel they read as a real
          surface, and --text on them stays well past 4.5:1. The TONE ink
@@ -435,9 +436,9 @@
        equal quarters of a 375px screen left "Investments" touching both of
        its dividers. Each tab is now as wide as its word plus padding, with
        the spare room shared out on top, and the dividers go, as they do in
-       iPhone tab bars: measured, the words keep at least 25px of clear space
-       between them at 375px and 16px at 320px, which separates the tabs on its
-       own, and every tab stays at least 72 x 45px. 700px is where the page titles stop wrapping, the same line
+       iPhone tab bars: measured, the words keep 39px of clear space between
+       them at 375px and 25px at 320px, which separates the tabs on its own and
+       leaves room for a dot, and every tab stays at least 54 x 47px. 700px is where the page titles stop wrapping, the same line
        between a phone layout and a wide one.
        The status shim paints the strip behind the clock in the installed app.
        The status bar there is transparent (black-translucent), and with the
@@ -451,7 +452,9 @@
       body { padding: calc(8px + env(safe-area-inset-top)) 0 calc(64px + env(safe-area-inset-bottom)); }
       .nav { top: auto; bottom: 0; padding-top: 0; padding-bottom: env(safe-area-inset-bottom);
         border-bottom: none; border-top: 1px solid var(--border); }
-      .nav button { flex: 1 1 auto; padding: 14px var(--sp-2); font-size: 16px; white-space: nowrap; }
+      /* width:auto undoes the full width every button gets, which left the
+         four in near-equal quarters and "Investments" with no room for a dot. */
+      .nav button { flex: 1 1 auto; width: auto; padding: 14px var(--sp-2); font-size: 16px; white-space: nowrap; }
       .nav button + button { border-left: none; }
       .nav button.active::after { top: 0; bottom: auto; }
       .status-shim { display: block; position: fixed; left: 0; right: 0; top: 0;
@@ -822,10 +825,12 @@
     .setup-text strong { display: block; }
     .setup-text span { color: var(--muted); }
     .setup-actions { display: flex; gap: var(--sp-2); flex: 0 0 auto; }
-    /* The marker on the Log tab. A shape beside the word, with its meaning in
-       visually hidden text inside it, so it is never a dot alone. */
+    /* The marker beside a tab's name, with its meaning in visually hidden text
+       inside it, so it is never a dot alone. Blue, because gold here means
+       "you can tap this". It takes no room of its own (the right margin gives
+       back its width), so a dot coming or going never moves the words. */
     .nav-dot { display: inline-block; width: 8px; height: 8px; border-radius: 999px;
-      background: var(--accent); margin-left: 8px; vertical-align: middle; }
+      background: var(--notice); margin: 0 -12px 0 4px; vertical-align: middle; }
     /* A note under a form field that says what saving will do. Plain muted
        text when it is only information; a bar and full-strength ink when it
        is about to move money, so the two do not read the same. */
@@ -992,15 +997,14 @@
        wide screen, at the bottom on a phone). It used to sit second-to-last in
        <body>, so Tab reached it only after every view and all nine modals. -->
   <nav id="nav" class="nav hidden">
-    <!-- The dot says something on the Log page is set up but not running yet
-         (renderSetupStrip in app.js). It is here, on the tab, because a new
-         account now opens on Investments and would otherwise never learn
-         there was anything waiting on another page. Never a dot alone: the
-         visually hidden text is what a screen reader hears. -->
+    <!-- A blue dot means something on that page is waiting. Log's stays while
+         something there is unfinished (renderSetupStrip in app.js); the others
+         go once the new thing has been on screen (renderTabDots). Never a dot
+         alone: the visually hidden text is what a screen reader hears. -->
     <button id="navLog" class="active">Log<span id="navLogTodo" class="nav-dot hidden"><span class="sr-only">, there are things to finish setting up</span></span></button>
-    <button id="navPlan">Plan</button>
-    <button id="navInvest">Investments</button>
-    <button id="navReports">Reports</button>
+    <button id="navPlan">Plan<span id="navPlanDot" class="nav-dot hidden"><span class="sr-only">, a budget or a savings goal needs a look</span></span></button>
+    <button id="navInvest">Investments<span id="navInvestDot" class="nav-dot hidden"><span class="sr-only">, there is a new report to read</span></span></button>
+    <button id="navReports">Reports<span id="navReportsDot" class="nav-dot hidden"><span class="sr-only">, there is a new monthly report</span></span></button>
   </nav>
 
   <div class="wrap">
@@ -1836,7 +1840,6 @@
     <div id="reportsView" class="hidden">
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
-          <button class="secondary btn-sm" id="backFromReports" aria-label="Back to Log" title="Back to Log">←</button>
           <img class="brand-mark" src="icons/brand-mark.png" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Reports</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpReportsBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
@@ -2064,7 +2067,6 @@
     <div id="planView" class="hidden">
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
-          <button class="secondary btn-sm" id="backFromPlan" aria-label="Back to Log" title="Back to Log">&#8592;</button>
           <img class="brand-mark" src="icons/brand-mark.png" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Plan</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpPlanBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
@@ -2207,7 +2209,6 @@
     <div id="investView" class="hidden">
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
-          <button class="secondary btn-sm" id="backFromInvest" aria-label="Back to Log" title="Back to Log">←</button>
           <img class="brand-mark" src="icons/brand-mark.png" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Investments</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpInvestBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
@@ -2228,8 +2229,8 @@
         <!-- No id here on purpose: wireSubTabs assigns "<panel>-tab" so the
              panel's aria-labelledby can point at it, exactly as it does for
              the three pill groups, which likewise carry none in markup. -->
-        <button type="button" class="secondary" data-subtab="investTabMarket" style="padding:16px 0;font-size:16px">Market</button>
-        <button type="button" class="secondary" data-subtab="investTabPortfolio" style="padding:16px 0;font-size:16px">My portfolio</button>
+        <button type="button" class="secondary" data-subtab="investTabMarket" style="padding:16px 0;font-size:16px">Market<span id="investMarketDot" class="nav-dot hidden"><span class="sr-only">, there is a new recap of the day</span></span></button>
+        <button type="button" class="secondary" data-subtab="investTabPortfolio" style="padding:16px 0;font-size:16px">My portfolio<span id="investPortfolioDot" class="nav-dot hidden"><span class="sr-only">, there is a new note about your investments</span></span></button>
       </div>
 
       <div id="investTabMarket">
@@ -3409,7 +3410,7 @@
         <div class="help-topic" id="helpTopic-finish-setting-up">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-finish-setting-up-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Finish setting up</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-finish-setting-up-body">
-          <p>Shown only when something is set up but cannot run yet: a bill with no account to pay from, pay with nowhere to go, or balances nobody has compared with the bank in a month. A dot beside Log at the top says the same from any page.</p>
+          <p>Shown only when something is set up but cannot run yet: a bill with no account to pay from, pay with nowhere to go, or balances nobody has compared with the bank in a month. A blue dot beside Log says the same from any page, and stays until nothing is left.</p>
           <p>Each line has a button that takes you to the fix. <strong>Not now</strong> puts a line away on this device only.</p>
           <p>If a bill or pay date is already in the past, the form tells you how many it will write down to catch up, and offers the next date instead. Use that if your balance already includes them, or the same money is counted twice.</p>
           
@@ -3550,6 +3551,7 @@
           <div class="help-topic-body hidden" id="helpTopic-using-this-app-without-a-mouse-body">
           <p>Everything works without a mouse. Tab moves, Enter or Space activates, and whatever you are on has a visible outline.</p>
           <p>Anything that opens over the page closes with its Close button, the Escape key, or a tap outside it.</p>
+          <p>A blue dot beside a page's name means something there is waiting for you. On Plan it is a budget nearly or fully used, or a savings goal past its date. On Investments it is a new daily recap or note, and the same dot shows which half it is in. On Reports it is a new monthly report. Those dots go once you have seen the thing, on this device. The one beside Log stays until it is dealt with.</p>
           
           </div>
         </div>

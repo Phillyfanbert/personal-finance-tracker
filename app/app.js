@@ -8855,15 +8855,13 @@ function renderInvestments() {
       ? "var(--err)" : "var(--ok)";
     const gapLabel = a.gapDollars >= 0 ? `${fmt(a.gapDollars)} under target` : `${fmt(Math.abs(a.gapDollars))} over target`;
     return `
-      <div style="margin-bottom:12px">
-        <div class="row" style="justify-content:space-between;font-size:14px">
-          <span>${esc(a.bucket)}</span>
-          <span>
-            ${a.currentPct}% / ${a.targetPercent}% target (${gapLabel})
-            <button type="button" class="x" data-del-invest-target="${esc(a.bucket)}" style="margin-left:8px" aria-label="Remove the ${esc(a.bucket)} target">✕</button>
-          </span>
+      <div style="margin-bottom:16px">
+        <div class="budget-row-head">
+          <span style="flex:1 1 auto">${esc(a.bucket)}</span>
+          <span style="text-align:right">${a.currentPct}% / ${a.targetPercent}% target (${gapLabel})</span>
+          <button type="button" class="x" data-del-invest-target="${esc(a.bucket)}" aria-label="Remove the ${esc(a.bucket)} target">✕</button>
         </div>
-        <div style="background:var(--panel-2);border-radius:6px;height:6px;margin-top:4px;overflow:hidden">
+        <div style="background:var(--panel-2);border-radius:6px;height:6px;overflow:hidden">
           <div style="background:${barColor};width:${pctClamped}%;height:100%"></div>
         </div>
       </div>`;

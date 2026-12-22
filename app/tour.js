@@ -21,7 +21,7 @@
 
 // `diagram` on the first step of each page names the help modal's existing
 // per-page SVG. app.js clones that node into the tour card rather than this
-// file restating the layout: it is already written, already theme-aware, and
+// file restating the layout: it is already written, already in the app's colours, and
 // already kept current, so a diagram here could only ever drift from it.
 export const TOUR_STEPS = {
   log: [

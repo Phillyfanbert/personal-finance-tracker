@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" content="#100f0d" />
   <meta name="robots" content="noindex" />
   <title>Page not found - Personal Finance Tracker</title>
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
@@ -11,17 +11,11 @@
        A 404 is often the one page served when something is already wrong, so
        it should not depend on anything that could itself be the thing that
        broke. Colours are copied from index.html's tokens rather than shared,
-       for the same reason.
-
-       That extends to the theme: this page is always dark and deliberately
-       does NOT read the remembered light/dark choice. Doing so would make a
-       page whose whole job is to work when things are broken depend on
-       localStorage, which is exactly the dependency the rest of this comment
-       exists to avoid. -->
+       for the same reason. -->
   <style>
     @font-face { font-family: Inter; font-weight: 100 900; font-display: swap;
                  src: url(/fonts/inter-latin.woff2) format("woff2"); }
-    :root { --bg:#0f172a; --panel:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent-2:#38bdf8; }
+    :root { --bg:#100f0d; --panel:#1c1a17; --text:#f5f1e8; --muted:#b0a797; --accent-2:#e2b857; }
     * { box-sizing: border-box; }
     body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
            background:var(--bg); color:var(--text); padding:24px;
@@ -29,7 +23,7 @@
     main { max-width:420px; text-align:center; }
     h1 { font-size:20px; margin:0 0 10px; }
     p { color:var(--muted); font-size:14px; line-height:1.6; margin:0 0 20px; }
-    a { display:inline-block; background:var(--accent-2); color:#002233; text-decoration:none;
+    a { display:inline-block; background:var(--accent-2); color:#231800; text-decoration:none;
         font-weight:600; font-size:15px; padding:12px 20px; border-radius:10px; min-height:44px;
         line-height:20px; }
     a:focus-visible { outline:3px solid var(--text); outline-offset:2px; }

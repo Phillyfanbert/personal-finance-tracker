@@ -47,7 +47,7 @@ ICONS = ROOT / "app/icons"
 GLYPH_FONT = os.environ.get("COIN_GLYPH_FONT", "/System/Library/Fonts/Supplemental/Georgia Bold.ttf")
 LEGEND_FONT = os.environ.get("COIN_LEGEND_FONT", "/System/Library/Fonts/Supplemental/Copperplate.ttc")
 LEGEND_FONT_INDEX = int(os.environ.get("COIN_LEGEND_FONT_INDEX", "2"))  # Copperplate Bold
-GROUND = (15, 23, 42)  # --bg, dark theme: the launcher ground is always dark
+GROUND = (16, 15, 13)  # --bg
 
 N = 1024          # a coin is modelled on an N x N grid
 RADIUS = 488      # its outer edge, in grid pixels, leaving room to antialias

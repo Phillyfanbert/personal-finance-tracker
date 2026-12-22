@@ -131,7 +131,7 @@ export function incomeVsExpense(incomeActivity, expenses, months) {
 // resolved, and the only question is where it resolves. It resolves here,
 // read from the same :root tokens the rest of the app uses, rather than from a
 // second copy of the palette kept in this file - a second copy is exactly what
-// made this module blind to the theme, and what let the chart palette drift
+// let this module miss a colour change, and what let the chart palette drift
 // until it held two ambers 5.1 apart under normal vision.
 //
 // This module already reaches the DOM for `new Chart(canvas, ...)` and for
@@ -144,9 +144,7 @@ export function incomeVsExpense(incomeActivity, expenses, months) {
 // the tokens themselves) after a change whose whole point was to stop the
 // circles and the charts keeping separate lists.
 export const SERIES_COUNT = 8;
-// Read per render rather than cached. A cache would need invalidating from the
-// theme toggle, which is one more thing to keep in step for a read of about
-// ten custom properties.
+// Read per render rather than cached: it is about ten custom properties.
 function themeColors() {
   const cs = getComputedStyle(document.documentElement);
   // getPropertyValue keeps the token's leading whitespace, and an unknown
@@ -168,9 +166,8 @@ function themeColors() {
 
 let _charts = {};
 
-// Stores the BUILDER, not just the instance, so a theme change can rebuild
-// every live chart without any render function knowing that a theme exists.
-// Re-invoking build() re-runs themeColors(), which is the whole trick.
+// Stores the BUILDER, not just the instance, so repaintCharts() can
+// rebuild every live chart without any render function knowing about it.
 function mount(canvas, build) {
   // Build BEFORE destroying. themeColors() throws on purpose for a missing
   // token, and with destroy() first that throw left the canvas blank, the
@@ -186,11 +183,10 @@ function mount(canvas, build) {
 }
 
 /**
- * Repaint every live chart against the current theme tokens.
+ * Rebuild every live chart.
  *
- * Needed because a chart only re-reads its colours when its own data path runs
- * again, so without this a theme toggle leaves every canvas on screen painted
- * in the old palette until the user navigates away and back.
+ * For a chart drawn before the font arrived, which would otherwise keep the
+ * fallback until its own data path next ran.
  */
 export function repaintCharts() {
   for (const id of Object.keys(_charts)) {
@@ -203,8 +199,8 @@ export function repaintCharts() {
       mount(canvas, build);
     } catch (err) {
       // One chart must not strand the others. An uncaught throw here exited
-      // the loop, so the charts already repainted showed the new theme and the
-      // rest kept the old one, with nothing on screen saying why. mount()
+      // the loop, so the charts already repainted looked different from the
+      // rest, with nothing on screen saying why. mount()
       // builds before it destroys, so this chart simply keeps its old paint.
       console.error(`Could not repaint chart ${id}`, err);
     }
@@ -413,7 +409,7 @@ export function renderTrendBar(canvas, months, totals, secondDataset = null, axe
   mount(canvas, () => {
     const t = themeColors();
     // Built inside the builder, not outside it: a repaint re-invokes this, and
-    // datasets assembled once at call time would keep the old theme's colours.
+    // datasets assembled once at call time would keep the old colours.
     //
     // The two series are separated by LIGHTNESS, not hue. This is the only
     // chart in the app where colour has to be decoded back to a meaning (every

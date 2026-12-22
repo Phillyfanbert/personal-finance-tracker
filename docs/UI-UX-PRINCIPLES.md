@@ -169,38 +169,22 @@ in generalities ("Are you sure?").
 **6.1 Text contrast (WCAG 1.4.3, AA).** Normal text at least **4.5:1** against its
 background. Large text (18.66px bold, or 24px) at least **3:1**.
 
-This app's **dark** palette, measured (`node tools/check-palette.mjs` prints both):
+This app's palette, measured (`node tools/check-palette.mjs` prints it):
 
 | Pair | Ratio | Verdict |
 |---|---|---|
-| `--text` `#e2e8f0` on `--panel` `#1e293b` | 11.87:1 | pass |
-| `--text` on `--bg` `#0f172a` | 14.48:1 | pass |
-| `--muted` `#94a3b8` on `--panel` (the app's most common pair) | 5.71:1 | pass |
-| `--muted` on `--panel-2` `#273449` | 4.89:1 | pass |
-| `--accent` `#38bdf8` on `--panel` | 6.83:1 | pass |
-| `--err` `#f87171` on `--panel` | 5.29:1 | pass |
-| `--ok` `#34d399` on `--panel` | 7.61:1 | pass |
-| `--warn` `#fbbf24` on `--panel` | 8.76:1 | pass |
-| `#002233` on `--accent-2` `#0ea5e9` (primary button) | 5.94:1 | pass |
+| `--text` `#f5f1e8` on `--panel` `#1c1a17` | 15.40:1 | pass |
+| `--text` on `--bg` `#100f0d` | 17.00:1 | pass |
+| `--muted` `#b0a797` on `--panel` (the app's most common pair) | 7.29:1 | pass |
+| `--muted` on `--panel-2` `#292621` | 6.33:1 | pass |
+| `--accent` `#ecc96f` on `--panel` | 10.87:1 | pass |
+| `--err` `#ff7a8a` on `--panel` | 6.95:1 | pass |
+| `--ok` `#5fd6a0` on `--panel` | 9.60:1 | pass |
+| `--warn` `#ff9838` on `--panel` | 8.10:1 | pass |
+| `#231800` on the dark end of `--btn-fill` (primary button) | 8.27:1 | pass |
 
-And the **light** palette, derived rather than inverted, so every text token clears
-4.5:1 against all three surfaces rather than only `--panel`:
-
-| Pair | on `--panel` `#ffffff` | on `--panel-2` `#eef2f7` | on `--bg` `#f4f7fa` |
-|---|---|---|---|
-| `--text` `#0f172a` | 17.85:1 | 15.88:1 | 16.60:1 |
-| `--muted` `#5b6778` | 5.74:1 | 5.11:1 | 5.34:1 |
-| `--accent` `#0369a1` | 5.93:1 | 5.28:1 | 5.52:1 |
-| `--accent-2` `#075985` | 7.56:1 | 6.73:1 | 7.03:1 |
-| `--ok` `#0f766e` | 5.47:1 | 4.87:1 | 5.09:1 |
-| `--err` `#7f1d1d` | 10.02:1 | 8.91:1 | 9.32:1 |
-| `--warn` `#92610a` | 5.33:1 | 4.75:1 | 4.96:1 |
-| `--border-strong` `#7c8798` (needs 3:1) | 3.64:1 | 3.23:1 | 3.38:1 |
-| `--on-solid` `#ffffff` on `--accent-2` | 7.56:1 | | |
-| `--on-solid` on `--err` | 10.02:1 | | |
-
-Both palettes are sound. **Do not "improve" these colours without re-measuring**,
-in both themes - they were chosen to clear AA and they do. `node
+The palette is sound. **Do not "improve" these colours without re-measuring** -
+they were chosen to clear AA and they do. `node
 tools/check-palette.mjs` is the measurement; it parses the stylesheet rather than
 holding its own copy, so it cannot quietly agree with a palette that has drifted.
 
@@ -212,19 +196,13 @@ White text on a coloured chip is the trap here. Measured against this app's eigh
 identity colours, `#fff` fails every one while `#002233` passes every one (5.37:1
 to 12.01:1). **On a mid-tone fill, use dark ink.**
 
-Two inks, and the difference matters: `--ink-on-series` rides the identity fills,
-which stay light in both themes, so it never flips. `--on-solid` rides `--accent-2`
-and `--err`, which go deep in the light theme where `#002233` measures under 2.2:1,
-so it flips to white. They were the same `#002233` literal one line apart in the
-stylesheet and only one of them may follow the theme.
-
 **6.3 Never use colour as the only carrier of meaning (WCAG 1.4.1, A).** A red
-number, an amber bar, a green dot - each needs a second channel: a sign, a word, an
+number, an orange bar, a green dot - each needs a second channel: a sign, a word, an
 icon, or a shape.
 
 A useful test: **read the screen aloud with all colour removed.** If a fact
 disappears, it was colour-only. A gain of `+5.2%` survives because the sign carries
-it. "Prices as of 4 minutes ago" turning amber to mean *stale* does not survive, and
+it. "Prices as of 4 minutes ago" turning orange to mean *stale* does not survive, and
 needs the word.
 
 **6.4** Selected state is never colour alone. Add weight, a border, an underline, or
@@ -233,19 +211,12 @@ a checkmark - and the matching ARIA state (§8.4).
 **6.5** Do not remove focus outlines. If the default ring is ugly, replace it with a
 better one; never `outline: none` with nothing after it.
 
-**6.6 Two themes, one token set. [house rule]** Dark is `:root`. Light is a single
-`:root[data-theme="light"]` delta, which wins on specificity (0,2,0 against 0,1,0)
-with no `!important` and no ordering rule to remember. Dark stays the base so every
-failure path - blocked storage, a stale value, `404.html` - lands on the default.
-
-**A CSS rule may not contain a colour literal, `rgba()` included.** If a value
-differs by theme it is a token; if it does not, it is still a token. The corollary
-is the one that gets used in practice: **a new colour means two values, not one.**
-`tools/check-palette.mjs` fails on any literal outside the two `:root` blocks, and
-on a colour token set in one theme but not the other.
-
-Three tokens are shared by design and the checker knows it: `--ink-on-series` and
-`--series-1..8`, so an account keeps its colour when the theme flips.
+**6.6 One look, dark. [house rule]** Light mode was removed on 2026-12-21 at the
+owner's request: it doubled every colour decision for little use. There is one
+`:root` block and no switch. **A CSS rule may not contain a colour literal,
+`rgba()` included**: every colour is a token, and `tools/check-palette.mjs` fails
+on any literal outside `:root`. It also fails if the browser bar, launch screen or
+404 page falls out of step with `--bg`.
 
 **6.7 Identity palettes are measured under simulated colour vision deficiency.
 [house rule]** One shared `--series-1..8` for the account circles and the chart
@@ -257,18 +228,13 @@ reddish purple, published schemes that can be cited rather than a machine-optimi
 set nobody can re-derive.
 
 The palette is deliberately **not** iso-luminant, because lightness is the one
-channel colour vision deficiency preserves. That has a consequence worth writing
-down, because it looks like an oversight otherwise: **the identity fills cannot also
-carry their own 3:1 boundary, and this is arithmetic rather than taste.** A fill that
-takes dark ink at 4.5:1 needs luminance at least 0.2372; 3:1 against a white panel
-caps it at 0.3000; eight hues inside a 26% luminance band would be iso-luminant. So
-the ink rule wins and the boundary becomes a real ring on `.acct-circle`, 3.64:1 in
-either theme. **Do not "simplify" that ring away.**
+channel colour vision deficiency preserves.
 
 `--err` and `--warn` additionally hold a separation floor of dE00 15 under
-deuteranopia, because they sit beside each other on a budget bar constantly. Dark
-measures 17, light 15.4. The obvious light pair (`#dc2626` against `#b45309`)
-measures 5.5 and is indistinguishable, which is only visible if you measure.
+deuteranopia, because they sit beside each other on a budget bar constantly. This
+measures 15.1. `--warn` is also held 15 from the gold accent, so a warning never
+looks like something to tap. An obvious-looking pair (`#dc2626` against `#b45309`) measures 5.5
+and is indistinguishable, which is only visible if you measure.
 
 ---
 
@@ -396,19 +362,30 @@ the year carries the year in its title.
 
 Values outside these are bugs.
 
-**Type.** Base is 16px. Body text is never below 14px. 12px and 11px are for
-captions and metadata only - never for prose the user is expected to read.
+**Type.** Base is 16px. Body text is never below 14px. 12px is for captions and
+metadata only - never for prose the user is expected to read. **Pages and
+pop-ups use the same sizes**: a grey explanation is 14px in both.
 
 | Token | Size | Use |
 |---|---|---|
 | `--fs-xs` | 12px | Captions, metadata, timestamps |
 | `--fs-sm` | 14px | Secondary text, labels |
-| `--fs-base` | 16px | Body, inputs, buttons |
-| `--fs-lg` | 18px | Card titles |
-| `--fs-xl` | 22px | Stat figures |
+| `--fs-base` | 16px | Body, inputs, buttons, card and pop-up titles |
+| `--fs-lg` | 18px | The Quick Add box, tour headings |
+| `--fs-xl` | 22px | Page titles, stat figures |
 | `--fs-2xl` | 30px | The single headline figure on a view |
 
-**Spacing.** A 4px base scale: 4, 8, 12, 16, 24, 32. Nothing else.
+**Spacing.** A 4px base scale: 4, 8, 12, 16, 24, 32. Nothing else, except a 1 or
+2px nudge between a line and its own caption.
+
+| Gap | Where |
+|---|---|
+| 8px | After a title, between paragraphs, between a box and its button |
+| 12px | Above a field's label |
+| 16px | Between cards |
+| 24px | Above a heading inside a card or pop-up (`.sect`) |
+
+`tests/scale.test.mjs` fails on a text size, margin or gap off these scales.
 
 **Targets.** 44px minimum height for any control. 8px minimum gap between adjacent
 targets.
@@ -498,7 +475,7 @@ For any new or changed screen:
 - [ ] Toasts and async results announced to assistive tech
 - [ ] Destructive actions confirmed or undoable
 - [ ] Type, spacing and colour all from tokens
-- [ ] Checked in both themes (`node tools/check-palette.mjs` passes)
+- [ ] `node tools/check-palette.mjs` passes
 - [ ] Words a first-timer understands; explanations behind the "i"
 - [ ] Help entry and tour step updated in the same change
 - [ ] No em dashes, no decorative emoji, no internal identifiers on screen

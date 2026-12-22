@@ -134,63 +134,6 @@ function prefSet(key, value) {
   try { localStorage.setItem(key, value); } catch { /* storage blocked; preference is session-only */ }
 }
 
-// ---- Appearance -------------------------------------------------------------
-// Must match the literal in index.html's inline head script, which cannot
-// import this. tools/check-palette.mjs fails if the two ever drift.
-const THEME_KEY = "theme";
-const THEMES = ["dark", "light"];
-
-// Dark is :root's own value, so it is expressed as the ABSENCE of the
-// attribute. That is what makes every failure path - blocked storage, a stale
-// value, a browser that never ran the head script - land on the default
-// instead of on a half-applied theme.
-// Atomic: either the theme is fully applied or fully not. wireTogglePills'
-// rollback repaints the PILLS and nothing else, so a throw partway through
-// here used to leave the page in the new theme with the control showing the
-// old one and nothing persisted - and because the throw is synchronous, the
-// handler's promise-path catch never ran, so there was no toast either.
-function applyTheme(key) {
-  const previous = document.documentElement.dataset.theme;
-  const paint = (theme) => {
-    if (theme) document.documentElement.dataset.theme = theme;
-    else delete document.documentElement.dataset.theme;
-    syncThemeColorMeta();
-  };
-  try {
-    paint(key === "light" ? "light" : "");
-    // A canvas keeps whatever colours it was painted with, so without this
-    // every chart on screen stays in the old theme until its own data path
-    // runs again.
-    repaintCharts();
-  } catch (err) {
-    paint(previous);
-    throw err;
-  }
-}
-
-// Keeps the browser chrome in step with the page. Read from the token rather
-// than written as a second literal, so there is still exactly one place a
-// background colour is defined.
-function syncThemeColorMeta() {
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (!meta) return;
-  const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
-  if (bg) meta.content = bg;
-}
-
-wireTogglePills({
-  attr: "data-appearance",
-  storageKey: THEME_KEY,
-  options: THEMES,
-  fallback: "dark",
-  apply: applyTheme,
-});
-// wireTogglePills paints the remembered pill but deliberately does not apply
-// it, and here the head script already did that before first paint. So only
-// the meta tag needs catching up; calling applyTheme would repaint a chart
-// registry that is still empty at module-evaluation time.
-syncThemeColorMeta();
-
 // A chart drawn before the font arrives keeps the fallback until it is redrawn.
 if (!document.fonts.check("12px Inter")) document.fonts.load("12px Inter").then(repaintCharts, () => {});
 
@@ -2954,7 +2897,7 @@ function renderAccountsList() {
         ${a.type === "cash" ? "" : `<button type="button" class="link-action muted" data-archive-acct="${a.id}" aria-label="Archive ${esc(acctLabel(a))}">Archive</button>`}
       </div>`;
       }).join("")
-    : `<p class="muted" style="font-size:13px">No accounts yet. Use + Add to put in the first one.</p>`;
+    : `<p class="muted">No accounts yet. Use + Add to put in the first one.</p>`;
   // Archive - reversible, unlike deleteAccount above. The DB row (archived_
   // at timestamp only) is all that changes here; the linked asset/liability
   // itself is left completely untouched (22_account_archive.sql) so
@@ -3241,7 +3184,7 @@ function renderArchivedAccounts() {
           <div class="meta">${esc(a.name)}${balance != null ? ` · ${a.linked_liability_id ? "Owed " : ""}${fmt(balance)}` : ""}</div>
         </div>
         <span class="amt">
-          <button class="secondary" data-unarchive-acct="${a.id}" style="width:auto;padding:4px 10px;font-size:12px;margin-right:6px">Unarchive</button>
+          <button class="secondary" data-unarchive-acct="${a.id}" style="width:auto;padding:4px 10px;font-size:12px;margin-right:8px">Unarchive</button>
           <button class="secondary" data-delete-archived-acct="${a.id}" style="width:auto;padding:4px 10px;font-size:12px;color:var(--err);border-color:var(--err)">Delete</button>
         </span>
       </div>`;
@@ -3785,7 +3728,7 @@ async function loadAssets() {
 
   $("assetsList").innerHTML = listedAssets.length
     ? otherRows.map(rowFor).join("") + investmentRow
-    : `<p class="muted" style="font-size:13px">Nothing added yet. Use + Add for anything you own that is worth money.</p>`;
+    : `<p class="muted">Nothing added yet. Use + Add for anything you own that is worth money.</p>`;
   const investRow = $("assetsInvestmentRow");
   if (investRow) investRow.onclick = () => { goToView("invest"); };
   document.querySelectorAll("[data-edit-asset]").forEach((el) => {
@@ -4827,8 +4770,8 @@ async function loadDebts() {
         ${cycleLine(d)}
         <button type="button" class="link-action muted" data-edit-debt="${d.id}" aria-label="Edit details of ${esc(d.name)}">Edit details</button>
       </div>
-      <span class="amt">
-        ${linkedDebtIds.has(d.id) ? "" : `<button class="secondary" data-add-debt="${d.id}" style="width:auto;padding:4px 10px;font-size:12px;margin-right:6px">+</button>`}
+      <span class="amt amt-acts">
+        ${linkedDebtIds.has(d.id) ? "" : `<button class="secondary" data-add-debt="${d.id}" style="width:auto;padding:4px 10px;font-size:12px;margin-right:8px">+</button>`}
         <button class="secondary" data-pay-debt="${d.id}" style="width:auto;padding:4px 10px;font-size:12px;margin-right:8px">Pay</button>
         ${fmt(d.balance)}${linkedDebtIds.has(d.id) ? "" : `<button type="button" class="x" data-del-debt="${d.id}" style="margin-left:8px" aria-label="Delete ${esc(d.name)}">✕</button>`}
       </span>
@@ -4843,10 +4786,10 @@ async function loadDebts() {
   const otherDebts = visibleDebts.filter((d) => !linkedDebtIds.has(d.id));
   $("creditDebtsList").innerHTML = creditDebts.length
     ? creditDebts.map(rowHtml).join("")
-    : `<p class="muted" style="font-size:13px">No credit accounts yet.</p>`;
+    : `<p class="muted">No credit accounts yet.</p>`;
   $("debtsList").innerHTML = otherDebts.length
     ? otherDebts.map(rowHtml).join("")
-    : `<p class="muted" style="font-size:13px">Nothing else owed.</p>`;
+    : `<p class="muted">Nothing else owed.</p>`;
   document.querySelectorAll("[data-del-debt]").forEach((el) => {
     el.onclick = async (ev) => {
       ev.stopPropagation();
@@ -5781,13 +5724,13 @@ $("csvStep2Next").onclick = () => {
         <div style="display:flex;align-items:center;gap:8px;min-width:0">
           <input type="checkbox" class="csv-row-select" data-csv-idx="${i}" ${r.duplicate ? "" : "checked"} style="width:auto;flex-shrink:0" />
           <div style="min-width:0">
-            <div>${esc(r.normalized.description || "(no description)")}${r.duplicate ? ` <span class="muted" style="font-size:11px">you may already have this</span>` : ""}</div>
+            <div>${esc(r.normalized.description || "(no description)")}${r.duplicate ? ` <span class="muted" style="font-size:12px">you may already have this</span>` : ""}</div>
             <div class="meta">${r.normalized.occurred_at}${r.normalized.kind === "income" ? " · money in" : ""}${r.normalized.kind === "expense" ? (r.resolvedCategory ? " · " + esc(r.resolvedCategory) : ` · <span style="color:var(--warn)">no category</span>`) : ""}</div>
           </div>
         </div>
         <span class="amt" style="color:${r.normalized.kind === "income" ? "var(--ok)" : "var(--text)"}">${r.normalized.kind === "income" ? "+" : ""}${fmt(r.normalized.amount)}</span>
       </div>`).join("")
-    : `<p class="muted" style="font-size:13px">No valid rows found in this file.</p>`;
+    : `<p class="muted">No valid rows found in this file.</p>`;
 
   $("csvStep2").classList.add("hidden");
   $("csvStep3").classList.remove("hidden");
@@ -7237,7 +7180,7 @@ async function renderTripReport() {
     budgetEl.innerHTML = `<div class="budget-row">
         <div class="budget-row-head"><span class="budget-row-name">Budget ${fmt(r.budget)}</span><span class="budget-row-figs">${fmt(r.total)} used, ${state}</span></div>
         <div class="budget-bar"><div style="background:${color};width:${Math.min(100, Math.max(0, r.budgetUsedPct))}%;height:100%"></div></div>
-      </div>${perDayLeft ? `<p class="muted" style="font-size:12px;margin:2px 0 0">${perDayLeft}</p>` : ""}`;
+      </div>${perDayLeft ? `<p class="muted" style="margin:4px 0 0">${perDayLeft}</p>` : ""}`;
     budgetEl.classList.remove("hidden");
   } else {
     budgetEl.innerHTML = "";
@@ -7268,7 +7211,7 @@ async function renderTripReport() {
       ? r.biggest.map((b) => `<div class="exp" style="cursor:default">
           <div style="min-width:0"><div>${esc(b.description || b.merchant || "(no description)")}</div><div class="meta">${b.occurred_at} · ${esc(b.category || "Uncategorized")}${originalAmountLabel(b) ? " · " + esc(originalAmountLabel(b)) : ""}</div></div>
           <span class="amt">${fmt(b.amount)}</span></div>`).join("")
-      : `<p class="muted" style="font-size:13px">Nothing here cost anything once money back is taken off.</p>`;
+      : `<p class="muted">Nothing here cost anything once money back is taken off.</p>`;
     // No "Trip:" on each row: every row in this sheet is on this trip.
     renderExpenseList("tripExpList", rows, "Nothing tagged yet.", { hideTrip: true });
   }
@@ -7895,7 +7838,7 @@ function renderBudgets(byCat = sumBy(allExpenses, "category", monthKey())) {
   const statuses = budgetStatus(budgets, byCat);
   $("budgetsList").innerHTML = statuses.length
     ? statuses.map((s) => budgetRowHtml(s, { removable: true })).join("")
-    : `<p class="muted" style="font-size:13px">No budgets set yet. Set one below to cap what you spend on a category each month.</p>`;
+    : `<p class="muted">No budgets set yet. Set one below to cap what you spend on a category each month.</p>`;
   // Tapping a budget's name loads it into the form below, limit and tag
   // included, ready to change. Changing one used to mean finding its category
   // again in the dropdown, which nothing on the card said.
@@ -8014,10 +7957,8 @@ function renderBudgetSplit(statuses) {
   // fourth. The category rows have no summary graphic, which is exactly why
   // their bar survived the same compaction that took their percentage.
   //
-  // It also removes a real collision. --warn (#fbbf24) and --series-2
-  // (#EEDD88) are both yellow, so a needs bucket at 92% drew a "getting
-  // close" bar immediately above the swatch identifying Wants - one colour
-  // saying two unrelated things twenty pixels apart.
+  // It also keeps a warning-coloured bar from sitting right above the yellow
+  // swatch identifying Wants.
   const row = (p) => {
     const b = split[p.key];
     // Words, never colour alone (WCAG 1.4.1) - read this row aloud in
@@ -8051,10 +7992,10 @@ function renderBudgetSplit(statuses) {
     : "";
 
   el.innerHTML = `
-    <div class="muted" style="font-size:var(--fs-xs);margin-bottom:4px">How your ${fmt(split.taggedTotal)} of tagged budget splits, and how it is going</div>
+    <div class="muted" style="font-size:var(--fs-xs);margin-bottom:8px">How your ${fmt(split.taggedTotal)} of tagged budget splits, and how it is going</div>
     <div class="budget-split-bar">${bar}</div>
     ${parts.map(row).join("")}
-    <p class="muted" style="font-size:var(--fs-xs);margin:8px 0 0">This is a share of what you have budgeted, not of your income.${untaggedNote}</p>`;
+    <p class="muted" style="margin:8px 0 0">This is a share of what you have budgeted, not of your income.${untaggedNote}</p>`;
 }
 
 // Takes the already-computed statuses rather than recomputing budgetStatus()
@@ -8126,15 +8067,15 @@ function renderSinkingFunds() {
         // Actions sit on their own line under the bar rather than crowding the
         // figures: two text controls plus an amount wrap badly on a phone.
         return `
-      <div style="margin-bottom:14px">
-        <div class="row" style="justify-content:space-between;font-size:13px;gap:8px">
+      <div style="margin-bottom:16px">
+        <div class="row" style="justify-content:space-between;font-size:14px;gap:8px">
           <span>${esc(s.name)}</span>
           <span>${fmt(s.saved)} / ${fmt(s.target)} (${s.pct}%)</span>
         </div>
         <div style="background:var(--panel-2);border-radius:6px;height:6px;margin-top:4px;overflow:hidden">
           <div style="background:${barColor};width:${pctClamped}%;height:100%"></div>
         </div>
-        <div class="row" style="justify-content:space-between;align-items:center;gap:10px;margin-top:2px">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:12px;margin-top:2px">
           <span class="muted text-xs ${s.overdue ? "danger" : ""}">${esc(when)}</span>
           <span style="white-space:nowrap">
             <button type="button" class="link-action" data-add-fund="${esc(s.id)}" aria-label="Set money aside for ${esc(s.name)}">Add money</button>
@@ -8143,7 +8084,7 @@ function renderSinkingFunds() {
         </div>
       </div>`;
       }).join("")
-    : `<p class="muted" style="font-size:13px">Nothing being saved for yet.</p>`;
+    : `<p class="muted">Nothing being saved for yet.</p>`;
 
   document.querySelectorAll("[data-edit-fund]").forEach((el) => {
     el.onclick = () => openFundForm(sinkingFunds.find((f) => f.id === el.dataset.editFund) || null);
@@ -8595,7 +8536,7 @@ async function persistHoldingOrder() {
 
 // A Stocks-app-style sparkline, drawn as inline SVG rather than a Chart.js
 // instance. Every holding gets one, and a chart object per row would mean N
-// live instances to build, repaint on a theme change and tear down on every
+// live instances to build and tear down on every
 // render - for a shape with no axes, no labels and no interaction. The data is
 // already on the client (daily_prices, loaded for the price-history card), so
 // this costs no request either.
@@ -8769,7 +8710,7 @@ function renderInvestments() {
       ? ""
       : `<button type="button" class="link-action muted" data-log-contribution="${p.id}" aria-label="Log a contribution to ${esc(p.name)}">Log contribution</button>`;
     return `
-      <div style="margin-bottom:14px">
+      <div style="margin-bottom:16px">
         <div class="exp" style="cursor:default">
           <div>
             <div><strong>${esc(p.name)}</strong></div>
@@ -8780,9 +8721,9 @@ function renderInvestments() {
         </div>
         ${children.length
           ? `<div class="holding-list" data-holdings-of="${esc(p.id)}">${children.map(holdingRow).join("")}</div>`
-          : `<p class="muted" style="font-size:12px;padding-left:12px;margin:6px 0 0">No specific holdings recorded, use "+ Add stock" to enter tickers.</p>`}
+          : `<p class="muted" style="padding-left:12px;margin:8px 0 0">No specific holdings recorded, use "+ Add stock" to enter tickers.</p>`}
       </div>`;
-  }).join("") : `<p class="muted" style="font-size:13px">No investments added yet, add one from Things you have on the Log page (Brokerage, IRA, 401(k), crypto, and so on).</p>`;
+  }).join("") : `<p class="muted">No investments added yet, add one from Things you have on the Log page (Brokerage, IRA, 401(k), crypto, and so on).</p>`;
   // One reorder list PER ACCOUNT, not one for the page: a holding belongs to
   // its account, and moving AAPL out of the IRA and into the brokerage by
   // dragging would be a transfer between two real accounts rather than a
@@ -8879,15 +8820,15 @@ function renderInvestments() {
         ? `nothing left for ${limitYear}`
         : `${fmt(left)} can still go in this year`;
     return `
-      <div style="margin-bottom:10px">
-        <div class="row" style="justify-content:space-between;font-size:13px">
+      <div style="margin-bottom:12px">
+        <div class="row" style="justify-content:space-between;font-size:14px">
           <span>${esc(u.label)}</span>
           <span style="${u.overLimit ? "color:var(--err)" : ""}">${fmt(u.contributed)} of ${fmt(u.limit)}</span>
         </div>
         <div style="background:var(--panel-2);border-radius:6px;height:6px;margin-top:4px;overflow:hidden">
           <div style="background:${u.overLimit ? "var(--err)" : "var(--ok)"};width:${pctClamped}%;height:100%"></div>
         </div>
-        <div class="muted text-xs" style="margin-top:3px;${u.overLimit ? "color:var(--err)" : ""}">${esc(note)}</div>
+        <div class="muted text-xs" style="margin-top:4px;${u.overLimit ? "color:var(--err)" : ""}">${esc(note)}</div>
       </div>`;
   }).join("");
 
@@ -8914,8 +8855,8 @@ function renderInvestments() {
       ? "var(--err)" : "var(--ok)";
     const gapLabel = a.gapDollars >= 0 ? `${fmt(a.gapDollars)} under target` : `${fmt(Math.abs(a.gapDollars))} over target`;
     return `
-      <div style="margin-bottom:10px">
-        <div class="row" style="justify-content:space-between;font-size:13px">
+      <div style="margin-bottom:12px">
+        <div class="row" style="justify-content:space-between;font-size:14px">
           <span>${esc(a.bucket)}</span>
           <span>
             ${a.currentPct}% / ${a.targetPercent}% target (${gapLabel})
@@ -8926,7 +8867,7 @@ function renderInvestments() {
           <div style="background:${barColor};width:${pctClamped}%;height:100%"></div>
         </div>
       </div>`;
-  }).join("") : `<p class="muted" style="font-size:13px">No targets set yet. Set one below to compare where your money is against where you want it.</p>`;
+  }).join("") : `<p class="muted">No targets set yet. Set one below to compare where your money is against where you want it.</p>`;
 
   // Each target is validated 0-100 on its own, but nothing checked the
   // TOTAL, so a mix adding to 150% was accepted and the card then printed
@@ -9024,7 +8965,7 @@ function renderInvestmentHealth(totals, allocation, limitUsage, holdings) {
     .filter((l) => !HEALTH_LINES_SHOWN_ELSEWHERE.has(l.kind));
   $("investHealthList").classList.toggle("hidden", !health.length);
   $("investHealthList").innerHTML = health.map((l) => `
-    <div style="display:flex;align-items:center;gap:8px;font-size:13px;padding:4px 0">
+    <div style="display:flex;align-items:center;gap:8px;font-size:14px;padding:4px 0">
       <span aria-hidden="true" style="width:8px;height:8px;flex:none;background:${HEALTH_TONE_COLOR[l.tone]};${HEALTH_TONE_SHAPE[l.tone]}"></span>
       <span>${healthLineText(l)}</span>
     </div>`).join("");
@@ -9078,7 +9019,7 @@ function renderPortfolioRecap() {
   // recap's byline draws, and named as the LOCAL model so the privacy
   // position is visible rather than something the user has to take on trust.
   $("portfolioRecapSummary").innerHTML =
-    `<span class="muted" style="font-size:11px;display:block;margin-bottom:4px">Written by an AI model on a computer belonging to the person who runs this app, from figures this app worked out</span>` +
+    `<span class="muted" style="font-size:12px;display:block;margin-bottom:4px">Written by an AI model on a computer belonging to the person who runs this app, from figures this app worked out</span>` +
     esc(plainDashes(row.summary)).replace(/\n+/g, "<br><br>");
 }
 
@@ -9471,7 +9412,7 @@ function renderMarketMovers() {
   // and which are written. esc()'d, being model output.
   const summaryEl = $("marketMoversSummary");
   summaryEl.innerHTML = marketMoverSummary
-    ? `<span class="muted" style="font-size:11px">AI-written summary of the moves below</span><br>${esc(plainDashes(marketMoverSummary))}`
+    ? `<span class="muted" style="font-size:12px">AI-written summary of the moves below</span><br>${esc(plainDashes(marketMoverSummary))}`
     : "";
   summaryEl.classList.toggle("hidden", !marketMoverSummary);
 
@@ -9738,7 +9679,7 @@ function renderFundamentals() {
     if (f.market_cap != null) glossary.push("Market cap is what the whole company is worth on the stock market.");
     if (f.pe_ratio != null) glossary.push("P/E compares the share price to the company's yearly profit, a higher number means you pay more for each dollar it earns.");
     if (f.dividend_yield != null) glossary.push("Dividend yield is how much cash it pays out to shareholders each year, as a percent of the share price.");
-    bits.push(`<div class="muted" style="font-size:11px;margin-top:4px">${glossary.map(esc).join(" ")}</div>`);
+    bits.push(`<div class="muted" style="font-size:12px;margin-top:4px">${glossary.map(esc).join(" ")}</div>`);
   }
   el.innerHTML = bits.join("");
 }
@@ -9825,7 +9766,7 @@ function renderWatchlistEditor() {
         ${owned ? "" : `<button type="button" class="x" data-del-watch="${w.id}" aria-label="Stop tracking ${esc(w.symbol)}">✕</button>`}
       </div>`;
       }).join("")
-    : `<p class="muted" style="font-size:13px">No symbols tracked. The market overview and daily recap will be empty until you add some.</p>`;
+    : `<p class="muted">No symbols tracked. The market overview and daily recap will be empty until you add some.</p>`;
 
   // The hint only means something with a list under it to reorder.
   const hint = $("watchlistReorderHint");
@@ -10484,9 +10425,9 @@ function renderDailyRecap() {
   $("dailyRecapContext").classList.toggle("hidden", !ctx.length);
   if (ctx.length) {
     $("dailyRecapContextList").innerHTML = ctx.map((h) => `
-      <div style="margin-bottom:6px">
+      <div style="margin-bottom:8px">
         ${extLink(h.url, esc(h.title), "font-size:13px")}
-        ${h.source ? `<span class="muted" style="font-size:11px">, ${esc(h.source)}</span>` : ""}
+        ${h.source ? `<span class="muted" style="font-size:12px">, ${esc(h.source)}</span>` : ""}
       </div>`).join("");
   }
 
@@ -10507,7 +10448,7 @@ function renderDailyRecap() {
   // attached, so the fallback was the same facts twice - the worse copy.
   const summaryEl = $("dailyRecapSummary");
   summaryEl.innerHTML = recap.summary
-    ? `<span class="muted" style="font-size:11px">AI-written from the day's real prices and headlines</span><br>${esc(plainDashes(recap.summary)).replace(/\n+/g, "<br><br>")}`
+    ? `<span class="muted" style="font-size:12px">AI-written from the day's real prices and headlines</span><br>${esc(plainDashes(recap.summary)).replace(/\n+/g, "<br><br>")}`
     : "";
   summaryEl.classList.toggle("hidden", !summaryEl.innerHTML);
 
@@ -10536,7 +10477,7 @@ function renderDailyRecap() {
   // silent rather than claiming something it never checked.
   const canSayNone = sameDay && recapHeadlines.loaded && recapHeadlines.bySymbol.size > 0;
   $("dailyRecapMovers").innerHTML = movers.length
-    ? `<div class="muted" style="font-size:12px;font-weight:700;margin:14px 0 8px">The biggest moves, and what was reported</div>` +
+    ? `<div class="muted" style="font-size:12px;font-weight:700;margin:16px 0 8px">The biggest moves, and what was reported</div>` +
       movers.map((m) => {
         const name = trackedCompanyName(m.symbol);
         const h = m.headline;
@@ -10544,7 +10485,7 @@ function renderDailyRecap() {
         <div style="margin:0 0 12px">
           <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
             <span class="sym-link" style="font-weight:700" role="button" tabindex="0" data-price-symbol="${esc(m.symbol)}" title="View price history for ${esc(m.symbol)}">${esc(m.symbol)}</span>
-            <span style="font-weight:700;font-size:13px;color:${gainColor(m.change_pct)}">${signedPct(m.change_pct)}</span>
+            <span style="font-weight:700;font-size:14px;color:${gainColor(m.change_pct)}">${signedPct(m.change_pct)}</span>
             ${name ? `<span class="muted" style="font-size:12px">${esc(name)}</span>` : ""}
           </div>
           ${h ? extLink(h.url, esc(h.title), "color:var(--accent);font-size:13px;line-height:1.45") : canSayNone ? `<div class="muted" style="font-size:12px">Nothing was published about this one that day.</div>` : ""}
@@ -11535,6 +11476,7 @@ async function loadInsights() {
   $("insightsBody").textContent = row ? plainDashes(row.report) : "No monthly reports yet.";
   $("insightsBody").classList.toggle("muted", !row);
   $("insightsByline").textContent = row ? "AI-written from the figures above" : "";
+  $("insightsBody").classList.toggle("text-sm", !row);
   $("insightsPeriod").textContent = row && row.period ? monthLabel(row.period) : "";
 
   // Counted here rather than read out of the report text. The paragraph is
@@ -11578,7 +11520,7 @@ function renderStandouts() {
     .filter((f) => f.key.startsWith("month_outlier:") || f.key.startsWith("price_change:"));
   if (!facts.length) { el.innerHTML = ""; return; }
   el.innerHTML = `
-    <div class="muted" style="font-size:11px;margin-bottom:4px">What stood out, counted from your records</div>
+    <div class="muted" style="font-size:12px;margin-bottom:4px">What stood out, counted from your records</div>
     ${facts.map((f) => `<div class="meta" style="white-space:normal;margin-bottom:4px">${esc(f.body)}</div>`).join("")}`;
 }
 
@@ -12123,7 +12065,7 @@ async function renderBudgetVsActual(period, periodExpenses, loadError, current =
 
   card.classList.remove("hidden");
   if (!rows.length) {
-    body.innerHTML = `<p class="muted" style="font-size:13px">No budget was recorded for ${esc(period.label)}. A month is recorded the first time the app is opened during it, so months before you started budgeting have nothing to compare.</p>`;
+    body.innerHTML = `<p class="muted">No budget was recorded for ${esc(period.label)}. A month is recorded the first time the app is opened during it, so months before you started budgeting have nothing to compare.</p>`;
     return;
   }
 
@@ -12151,7 +12093,7 @@ async function renderBudgetVsActual(period, periodExpenses, loadError, current =
     ? `Across the categories you budgeted, you spent ${fmt(totalSpent)} of ${fmt(totalLimit)}, over by ${fmt(overBy)}.`
     : `Across the categories you budgeted, you spent ${fmt(totalSpent)} of ${fmt(totalLimit)}, leaving ${fmt(-overBy)}.`;
   const splitLine = split
-    ? `<p class="muted" style="font-size:var(--fs-xs);margin:8px 0 0">The plan was ${split.need.pct}% needs, ${split.want.pct}% wants, ${split.savings.pct}% savings, of ${fmt(split.taggedTotal)} tagged.</p>`
+    ? `<p class="muted" style="margin:8px 0 0">The plan was ${split.need.pct}% needs, ${split.want.pct}% wants, ${split.savings.pct}% savings, of ${fmt(split.taggedTotal)} tagged.</p>`
     : "";
 
   // A year is almost never twelve recorded months, and saying which months
@@ -12167,10 +12109,10 @@ async function renderBudgetVsActual(period, periodExpenses, loadError, current =
     : "";
 
   body.innerHTML = `
-    <p style="font-size:13px;margin:0 0 12px">${headline}</p>
+    <p style="font-size:14px;margin:0 0 12px">${headline}</p>
     ${statuses.map((x) => budgetRowHtml(x)).join("")}
     ${splitLine}
-    <p class="muted" style="font-size:var(--fs-xs);margin:8px 0 0">Measured against the limits recorded for ${esc(period.label)}, not against your limits today.${coverage}${unbudgeted}</p>`;
+    <p class="muted" style="margin:8px 0 0">Measured against the limits recorded for ${esc(period.label)}, not against your limits today.${coverage}${unbudgeted}</p>`;
 }
 
 // Overlapping renders settle by sequence, the same idiom wireTogglePills uses
@@ -12445,8 +12387,8 @@ $("exportPdfBtn").onclick = async () => {
   const catHtml = byCat.map((c) => `<tr><td>${esc(c.label)}</td><td style="text-align:right">${fmt(c.value)}</td></tr>`).join("");
   // The only colour literals left in this file, and they stay. This is a
   // separate document written for PAPER: it never sees the app's stylesheet,
-  // so it has no tokens to read, and it is black-on-white whatever theme the
-  // app itself is using.
+  // so it has no tokens to read, and it is black-on-white however the
+  // app itself looks.
   win.document.write(`<!doctype html><html><head><title>${period.label} report</title>
 <meta charset="utf-8">
 <style>
@@ -13104,7 +13046,7 @@ function renderDeals() {
     const hint = subscriptions.some((s) => s.is_active)
       ? "No cheaper plan in the checked list for what you have now."
       : "Add subscriptions to see cheaper plans you qualify for.";
-    $("dealsList").innerHTML = `<p class="muted" style="font-size:13px">${hint}</p>`;
+    $("dealsList").innerHTML = `<p class="muted">${hint}</p>`;
     return;
   }
   $("dealsList").innerHTML = parts.join("");
@@ -13160,7 +13102,7 @@ function renderDealFindings() {
     const warningShown = !$("dealFindingsWarning").classList.contains("hidden");
     section.classList.toggle("hidden", !warningShown);
     $("dealFindingsList").innerHTML = warningShown
-      ? `<p class="muted" style="font-size:13px">No cheaper option found online in that run.</p>`
+      ? `<p class="muted">No cheaper option found online in that run.</p>`
       : "";
     return;
   }
@@ -13175,8 +13117,8 @@ function renderDealFindings() {
     // longer act must not stay on screen - that is the silent-no-op shape
     // this repo keeps recording - so the row states where it stands instead.
     const actions = f.status === "candidate"
-      ? `<span class="muted" style="font-size:11px">not checked yet</span>`
-      : `<span class="muted" style="font-size:11px">${f.status === "verified" ? "✓ verified" : esc(f.status)}</span>`;
+      ? `<span class="muted" style="font-size:12px">not checked yet</span>`
+      : `<span class="muted" style="font-size:12px">${f.status === "verified" ? "✓ verified" : esc(f.status)}</span>`;
     // A trial changes what the price means, so it is stated on its own line
     // next to the figure it qualifies rather than left buried in the
     // snippet - "then" makes clear the number is the post-trial rate.
@@ -13184,13 +13126,13 @@ function renderDealFindings() {
       ? `<div style="font-size:12px;color:var(--warn);margin-top:2px">${esc(d.trial.label)}, then ${fmt(d.monthly)}/mo</div>`
       : "";
     return `
-      <div class="exp" style="cursor:default;flex-wrap:wrap;gap:6px">
+      <div class="exp" style="cursor:default;flex-wrap:wrap;gap:8px">
         <div>
           <div>${esc(d.subscriptionName)}${f.plan_type ? " · " + esc(f.plan_type) : ""}</div>
           <div class="meta">${fmt(d.monthly)}/mo vs ${fmt(d.currentMonthly)} now · saves ${fmt(d.yearlySavings)}/yr ${link}</div>
           ${trial}
-          ${f.eligibility ? `<div class="muted" style="font-size:11px">${esc(f.eligibility)}</div>` : ""}
-          ${f.raw_snippet ? `<div class="muted" style="font-size:11px;margin-top:2px">From the page: "${esc(cleanSnippet(f.raw_snippet))}"</div>` : ""}
+          ${f.eligibility ? `<div class="muted" style="font-size:12px">${esc(f.eligibility)}</div>` : ""}
+          ${f.raw_snippet ? `<div class="muted" style="font-size:12px;margin-top:2px">From the page: "${esc(cleanSnippet(f.raw_snippet))}"</div>` : ""}
         </div>
         <span class="amt">${actions}</span>
       </div>`;
@@ -14057,7 +13999,7 @@ function drawCheckinRows() {
   const group = (title, list) => (list.length ? `<h3>${title}</h3>${list.map((r) => checkinRowHtml(r, today)).join("")}` : "");
   $("checkinList").innerHTML = rows.length
     ? group("What you have", rows.filter((r) => r.kind === "asset")) + group("What you owe", rows.filter((r) => r.kind === "debt"))
-    : `<p class="muted text-sm">There is nothing to check yet. Add an account first, and it will be listed here.</p>`;
+    : `<p class="muted">There is nothing to check yet. Add an account first, and it will be listed here.</p>`;
   $("checkinSave").classList.toggle("hidden", !rows.length);
   // Saying what is missing, and why, so its absence does not read as the app
   // having lost an account.
@@ -14678,7 +14620,7 @@ function renderFeedbackTickets() {
   const el = $("feedbackList");
   if (!el) return;
   if (!feedbackTickets.length) {
-    el.innerHTML = `<p class="muted text-sm">Nothing sent yet. Anything you send shows up here with how far it has got.</p>`;
+    el.innerHTML = `<p class="muted">Nothing sent yet. Anything you send shows up here with how far it has got.</p>`;
     return;
   }
   el.innerHTML = feedbackTickets.map((t) => {
@@ -14690,7 +14632,7 @@ function renderFeedbackTickets() {
     // business reaching this app's screen.
     return `
       <div class="exp" style="cursor:default;flex-direction:column;align-items:stretch;gap:4px">
-        <div style="display:flex;justify-content:space-between;gap:10px">
+        <div style="display:flex;justify-content:space-between;gap:12px">
           <strong class="text-sm">${esc(FEEDBACK_KIND_LABEL[t.kind] || t.kind)}</strong>
           <span class="text-xs ticket-status ${tone}">${esc(status)}</span>
         </div>
@@ -14711,7 +14653,7 @@ function updateFeedbackCharsLeft() {
 function openFeedback() {
   openModal("feedbackModal");
   updateFeedbackCharsLeft();
-  $("feedbackList").innerHTML = `<p class="muted text-sm">Loading...</p>`;
+  $("feedbackList").innerHTML = `<p class="muted">Loading...</p>`;
   loadFeedbackTickets();
 }
 

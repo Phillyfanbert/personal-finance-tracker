@@ -12,27 +12,9 @@
        tests/security.test.mjs recomputes both and fails until this is updated.
        frame-ancestors cannot be set from a meta tag; worker.js sends
        X-Frame-Options: DENY for that. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdn.sheetjs.com 'sha256-EbOJowa0Wt2O0YyNcK7qe3MP6MuQw3gUtvYCRQPCiBI=' 'sha256-rQ/3+6THQFMm2C+2h20/Oa9VODtiTkjrbXyQG9Ihwic='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co https://*.trycloudflare.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdn.sheetjs.com 'sha256-rQ/3+6THQFMm2C+2h20/Oa9VODtiTkjrbXyQG9Ihwic='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co https://*.trycloudflare.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f172a" />
-  <!-- The one script outside app.js, and only because a deferred ES module
-       cannot beat first paint: applying the remembered theme from app.js paints
-       one dark frame first, on every single load. It owns no behaviour, which is
-       why it does not really breach the single-entry-point rule - it is a
-       document-level declaration, the same category of thing as the meta tag
-       above it. try/catch for the same reason prefGet has one: localStorage
-       THROWS when site data is blocked, and an exception here would leave the
-       document with no theme at all. Only "light" is ever written, because dark
-       is :root's own value, so every failure path lands on the default with no
-       branch. The key must stay in step with THEME_KEY in app.js;
-       tools/check-palette.mjs fails if the two drift. -->
-  <script>
-    try {
-      if (localStorage.getItem("theme") === "light") {
-        document.documentElement.dataset.theme = "light";
-      }
-    } catch (e) { /* storage blocked; dark is the default anyway */ }
-  </script>
+  <meta name="theme-color" content="#100f0d" />
   <!-- Describes the app to a browser or a link preview. Deliberately says
        nothing about the people using it: the app is behind sign-in, so a
        description is read by whoever finds the URL, not by a user. -->
@@ -71,61 +53,48 @@
       --font: Inter, -apple-system, system-ui, sans-serif;
       color-scheme: dark;
       accent-color: var(--accent);
-      --bg: #0f172a; --panel: #1e293b; --panel-2: #273449;
-      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --accent-2: #0ea5e9;
-      --ok: #34d399; --err: #f87171; --warn: #fbbf24; --border: #334155;
-      /* --border is decorative (1.41:1 on --panel). A boundary the user must
-         FIND in order to know where to type is a UI component under WCAG
-         1.4.11 and needs 3:1, so inputs use this instead. #708098 is the
-         lightest value that clears it against both panel tones: 3.64:1 on
-         --panel, 3.12:1 on --panel-2. Measured, not estimated. */
-      --border-strong: #708098;
-      /* Ink on a filled control. --ink-on-series rides the identity fills
-         below, which stay light in every theme, so it never flips. --on-solid
-         rides --accent-2 and --err, which go deep in a light theme where dark
-         ink measures under 2.2:1 - the two were the same #002233 literal one
-         line apart in this file and only one of them may follow the theme. */
+      --bg: #100f0d; --panel: #1c1a17; --panel-2: #292621;
+      --text: #f5f1e8; --muted: #b0a797; --accent: #ecc96f; --accent-2: #e2b857;
+      /* --warn is orange, not amber: beside a gold accent, amber was a second
+         gold. Picked by measuring against the accent, --ok and --err. */
+      --ok: #5fd6a0; --err: #ff7a8a; --warn: #ff9838; --border: #38332b;
+      /* --border is decorative. A boundary the user must FIND in order to know
+         where to type is a UI component under WCAG 1.4.11 and needs 3:1, so
+         inputs use this instead. */
+      --border-strong: #8a806f;
+      /* Ink on a filled control: the identity fills below, and the solid
+         buttons. All of them are light enough to need dark ink. */
       --ink-on-series: #002233;
-      --on-solid: #002233;
-      /* Tints of --accent. Held as whole colours rather than color-mix()
-         because the ALPHA has to change between themes too, not just the base,
-         so a computed mix would be confidently wrong. --accent sits ON these
-         as text (the selected nav tab, the Help button), so the alpha is
-         bounded: .22 shipped for months at 4.37:1 and only surfaced when the
-         checker started compositing them. */
-      --accent-wash: rgba(56, 189, 248, .14);
-      --accent-wash-2: rgba(56, 189, 248, .20);
-      --accent-glow: rgba(56, 189, 248, .6);
-      /* Tone tints for a headline bubble - the same shape as --accent-wash
-         above and held as whole colours for the same reason: the ALPHA has to
-         differ per theme, so a computed mix would be confidently wrong.
-         Measured over --panel, the wash reads as a real surface at 1.33:1
-         (ok) and 1.22:1 (err), and --text sits on them at 8.90:1 and 9.72:1.
-         The TONE ink deliberately does NOT sit on these: --err on its own
-         wash is 4.33:1, which is why the sentence keeps --text and the colour
-         moves to the wash and the bar. */
-      --ok-wash: rgba(52, 211, 153, .14);
-      --err-wash: rgba(248, 113, 113, .14);
-      /* Scrims stay dark in every theme. A light-mode white veil would put a
-         white sheet on white and destroy the "the page behind is inactive"
-         signal a modal exists to give. */
+      --on-solid: #231800;
+      /* Tints of --accent. --accent sits ON these as text (the Help button),
+         so the alpha is bounded: .22 shipped for months at 4.37:1 and only
+         surfaced when the checker started compositing them. */
+      --accent-wash: rgba(236, 201, 111, .12);
+      --accent-wash-2: rgba(236, 201, 111, .18);
+      --accent-glow: rgba(236, 201, 111, .45);
+      --page-glow: rgba(236, 201, 111, .16);
+      /* Struck metal: a thin bright edge, then light falling to shade. Ink is
+         measured against both ends. */
+      --btn-fill: linear-gradient(180deg, #fbeab8 0, #f3d689 2px, #d9ac48 100%);
+      --card-fill: linear-gradient(180deg, #211e1a, #1a1815);
+      --card-shadow: inset 0 1px 0 rgba(236, 201, 111, .10), 0 10px 26px rgba(0, 0, 0, .35);
+      /* The update notice stays blue so it stands out from every gold button. */
+      --notice: #0ea5e9;
+      /* Tone tints for a headline bubble. Over --panel they read as a real
+         surface, and --text on them stays well past 4.5:1. The TONE ink
+         deliberately does NOT sit on these, where it reads worst,
+         so the sentence keeps --text and the colour is in the wash and bar. */
+      --ok-wash: rgba(95, 214, 160, .13);
+      --err-wash: rgba(255, 122, 138, .13);
       --scrim: rgba(0,0,0,.6);
       --scrim-strong: rgba(0,0,0,.72);
-      /* A second ring between the tour's accent border and its dimmed
-         surround. Transparent here costs nothing and keeps dark pixel-identical
-         to before it existed; see .tour-spot for why light needs it. */
-      --spot-halo: transparent;
       --shadow-card: 0 12px 32px rgba(0,0,0,.5);
-      /* filter: brightness() on a hover fill. Brightening reads as "lit" on a
-         dark fill and as "washed out" on a light one, so the direction itself
-         is a theme value. */
+      /* filter: brightness() on a hover fill. */
       --lift: 1.08;
       /* One identity palette for both the account circles and the chart
          series. They were two overlapping lists maintained separately, which
          is how they drifted; a colour means the same thing in both places now.
-         Every entry is light enough to carry --ink-on-series, so the same
-         eight work in either theme and an account keeps its colour when the
-         theme flips. Paul Tol's qualitative "light" scheme for seven, plus
+         Every entry is light enough to carry --ink-on-series. Paul Tol's qualitative "light" scheme for seven, plus
          Okabe-Ito's reddish purple; both are published colour-vision-safe
          schemes, which matters more than a machine-optimised set nobody can
          cite. Ordered most-separated first, since most people have two to four
@@ -133,19 +102,12 @@
          vision deficiency by tools/check-palette.mjs - do not edit by eye. */
       --series-1: #77AADD; --series-2: #EEDD88; --series-3: #FFAABB; --series-4: #99DDFF;
       --series-5: #CC79A7; --series-6: #BBCC33; --series-7: #EE8866; --series-8: #44BB99;
-      /* The same eight hues as LINES rather than fills. --series-* is tuned to
-         be a fill under --ink-on-series, so it stays light in both themes and
-         measures 1.37-3.06:1 against a white card - a rule drawn in it simply
-         does not appear in light mode. These carry the colour instead, and so
-         they are the one palette that genuinely differs per theme: light here,
-         deep in light mode, same hue either way. Derived by walking each hue's
-         lightness until it cleared 4.5:1 on white, not picked by eye. */
+      /* The same hues as LINES on a card, where they need 3:1 against --panel
+         rather than room for ink on top. */
       --rule-1: #77AADD; --rule-2: #EEDD88; --rule-3: #FFAABB; --rule-4: #99DDFF;
       --rule-5: #CC79A7; --rule-6: #BBCC33; --rule-7: #EE8866; --rule-8: #44BB99;
-      /* The translucent area under a line chart. Per theme, because 15% of a
-         light accent on a dark panel and 15% of a dark accent on white are not
-         interchangeable. */
-      --chart-line-fill: rgba(14,165,233,0.15);
+      /* The translucent area under a line chart. */
+      --chart-line-fill: rgba(226, 184, 87, .15);
       --fs-xs: 12px; --fs-sm: 14px; --fs-base: 16px;
       --fs-lg: 18px; --fs-xl: 22px; --fs-2xl: 30px;
       --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-6: 24px; --sp-8: 32px;
@@ -156,81 +118,6 @@
       --target-min: 44px;
     }
 
-    /* The light theme is a DELTA, and dark stays the base block on purpose:
-       blocked storage, a stale value, or app/404.html all land on today's look
-       with no branch to get wrong. :root[data-theme="light"] is (0,2,0) against
-       :root's (0,1,0), so it wins on specificity with no !important and no
-       ordering rule to remember, and every existing var(--x) reference follows
-       for free - including the 16 inline colour styles and the 104 SVG diagram
-       attributes, which is what made a theme a small block rather than a
-       rewrite.
-
-       These values are DERIVED, not inverted. Each one solves for its own job:
-       every text token clears 4.5:1 against all three surfaces rather than only
-       --panel, because "which token is ever painted on which surface" is not a
-       property worth auditing by hand. Run tools/check-palette.mjs after any
-       edit here; it measures both themes and prints the table.
-
-       Two that are not obvious. --accent-2 goes DEEP rather than staying
-       mid-tone: a fill that takes dark ink at 4.5:1 and also clears 3:1 against
-       a near-white page has to sit inside a 5% luminance window, which is a
-       coincidence rather than a palette, so it goes dark and takes white ink.
-       And --err and --warn are both darker than the obvious choices, because red
-       and amber collapse together under deuteranopia and LIGHTNESS is the only
-       channel left to tell them apart. Measured: the natural light pair
-       #dc2626 against #b45309 lands at dE00 5.5, and even #991b1b against
-       #a84e08 only reaches 10. This pair reaches 15.4 under deuteranopia and
-       20.8 under protanopia, against dark's own 17. */
-    :root[data-theme="light"] {
-      color-scheme: light;
-      --bg: #f4f7fa; --panel: #ffffff; --panel-2: #eef2f7;
-      --text: #0f172a; --muted: #5b6778; --accent: #0369a1; --accent-2: #075985;
-      --ok: #0f766e; --err: #7f1d1d; --warn: #92610a; --border: #dbe2ea;
-      --border-strong: #7c8798;
-      /* White, because --accent-2 and --err are both deep here and #002233
-         measures under 2.2:1 on either. --ink-on-series is deliberately NOT
-         overridden: the identity fills stay light in both themes. */
-      --on-solid: #ffffff;
-      /* Opaque rather than an alpha tint: the alpha itself would have to change
-         with the base, so a single rgba cannot serve both themes. Both keep
-         --accent readable on top at 5.04:1 and 4.64:1. */
-      --accent-wash: #e3eef6;
-      --accent-wash-2: #d6e6f0;
-      /* Opaque for the same reason --accent-wash is. Deeper than the obvious
-         pale tints, which reached only 1.17:1 against white and read as
-         nothing at all; these clear 1.24:1 and 1.28:1 while holding --text at
-         14.4:1 and 14.0:1. */
-      --ok-wash: #d8ebe6;
-      --err-wash: #f6dede;
-      /* The one palette that genuinely differs per theme. The identity fills
-         above stay light in both, which is right for a fill under dark ink and
-         useless for a LINE: measured, --series-2 is 1.37:1 against a white card,
-         so a rule drawn in it is invisible. Each of these is its --series-*
-         hue walked down in lightness until it cleared 4.5:1 on white, so the
-         colour is the same one either way and only its depth changes. rule-3
-         is the one hand-picked value: darkening that pink by hue lands on
-         #ED002F, a pure red that would read as an error rather than a colour. */
-      --rule-1: #3079C2; --rule-2: #887513; --rule-3: #C0476E; --rule-4: #007DBC;
-      --rule-5: #BC508C; --rule-6: #727C1F; --rule-7: #D34617; --rule-8: #30846C;
-      /* A glow is a dark-mode device. Transparent keeps the rule one line. */
-      --accent-glow: transparent;
-      /* Still dark, just less so. A white veil would put a white sheet on white
-         and destroy the "the page behind is inactive" signal a modal exists to
-         give. */
-      --scrim: rgba(15,23,42,.45);
-      --scrim-strong: rgba(15,23,42,.60);
-      /* The tour ring cannot be ported by substitution: a deep --accent against
-         the dimmed surround measures 1.21:1 and no colour fixes that, because
-         the ring has to hold against the undimmed content INSIDE the hole and
-         the scrim OUTSIDE it at once. A white halo between the two bounds it on
-         both sides: 5.93:1 against the ring, 4.9:1 against the surround. */
-      --spot-halo: #ffffff;
-      --shadow-card: 0 8px 24px rgba(15,23,42,.16);
-      /* Brightening a mid-tone fill reads as "lit" on dark and "washed out" on
-         light, so the direction is itself a theme value. */
-      --lift: 0.92;
-      --chart-line-fill: rgba(7,89,133,0.15);
-    }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
       margin: 0; font-family: var(--font);
@@ -238,9 +125,23 @@
       padding: calc(72px + env(safe-area-inset-top)) 0 env(safe-area-inset-bottom);
     }
     .wrap { max-width: 560px; margin: 0 auto; padding: 16px; }
-    h1 { font-size: 20px; margin: 8px 0 16px; }
+    h1 { font-size: 22px; margin: 8px 0 16px; }
     .muted { color: var(--muted); }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: var(--sp-4);
+    /* Two sizes of grey text, on pages and pop-ups alike: anything you READ is
+       14px, and a caption (a date, a count) is 12px. Set here so no paragraph
+       picks its own. tests/scale.test.mjs refuses a size or gap off the scale. */
+    /* Without this a paragraph takes the browser's own margin, one line height,
+       which is off the scale and changes with its text size. */
+    p { margin: var(--sp-2) 0; }
+    /* An empty line still holds its margins open. A live region is left alone:
+       one that was display:none may not be announced when it fills. */
+    p:empty:not([role]):not([aria-live]), .totals:empty { display: none; }
+    p.muted { font-size: var(--fs-sm); }
+    p.caption { font-size: var(--fs-xs); }
+    /* A heading inside a card or pop-up: well clear of what came before it,
+       close to what it names. */
+    .sect { display: block; font-size: var(--fs-sm); font-weight: 700; margin: var(--sp-6) 0 var(--sp-1); }
+    .card { background: var(--card-fill); box-shadow: var(--card-shadow); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: var(--sp-4);
       position: relative; overflow: hidden; }
     /* A page's signature colour, as a rule across the top of each of its cards.
        Purely decorative: every card already says what it is in its heading, so
@@ -249,11 +150,7 @@
        reads as four coloured sections instead of one grey one. */
     .card::before { content: ""; position: absolute; left: 0; right: 0; top: 0;
       height: 3px; background: var(--page-rule, transparent); }
-    /* Four hues that stay distinct from EACH OTHER and from --accent in both
-       themes. Gold and lime are deliberately not used for a page: to clear
-       4.5:1 as heading text they have to darken to an olive-brown in light
-       mode, which reads as murky rather than as a colour. They still appear on
-       the totals tiles, where a 3px rule only needs 3:1 and can stay bright. */
+    /* Four hues that stay distinct from EACH OTHER and from --accent. */
     body[data-view="log"] { --page-rule: var(--rule-8); }
     body[data-view="plan"] { --page-rule: var(--rule-7); }
     body[data-view="reports"] { --page-rule: var(--rule-5); }
@@ -264,8 +161,7 @@
       border: 1px solid var(--border-strong); background: var(--panel-2); color: var(--text);
     }
     /* The app never styled ::placeholder, so all 50 of them inherited the
-       browser default (#757575) and failed 1.4.3 in BOTH themes: 4.10:1 on
-       the light control background and 2.72:1 on the dark one. --muted is the
+       browser default (#757575) and failed 1.4.3 at 2.72:1. --muted is the
        app's own secondary-text tone and is already measured against
        --panel-2, which is exactly the surface a placeholder sits on.
        UI-UX-PRINCIPLES already warns a placeholder "usually fails contrast";
@@ -288,10 +184,13 @@
        state rather than only flashing after a failed Save. */
     input.field-required, select.field-required, textarea.field-required { border-color: var(--err); }
     label { display: block; font-size: var(--fs-sm); color: var(--muted); margin: var(--sp-3) 0 4px; }
-    button { background: var(--accent-2); border: none; color: var(--on-solid); font-weight: 700; cursor: pointer; }
+    button { background: var(--btn-fill); border: none; color: var(--on-solid); font-weight: 700; cursor: pointer; }
     button.secondary { background: transparent; border: 1px solid var(--border-strong); color: var(--text); font-weight: 500; }
     .row { display: flex; gap: var(--sp-3); }
     .row > * { flex: 1; }
+    /* A date box has a minimum width of its own, which pushed the second of a
+       pair off a 320px screen. */
+    .row > div:has(> input, > select) { min-width: 0; }
     .hidden { display: none !important; }
     .quickadd input { font-size: 18px; padding: 16px; }
     /* The question box. An ordinary card in size: what sets it apart is the
@@ -330,7 +229,7 @@
        a modal (70), so it never covers a form someone is filling in. */
     .update-btn { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); z-index: 45;
       width: max-content; max-width: calc(100% - var(--sp-8)); min-height: 44px; padding: var(--sp-3) var(--sp-4);
-      border-radius: var(--r-control); font-weight: 700; box-shadow: 0 4px 16px var(--scrim); }
+      border-radius: var(--r-control); font-weight: 700; background: var(--notice); color: var(--ink-on-series); box-shadow: 0 4px 16px var(--scrim); }
     #updateNote:has(.update-btn:not(.hidden)) ~ .toast { bottom: 148px; }
     .exp { display: flex; justify-content: space-between; align-items: center;
       padding: 12px 0; border-bottom: 1px solid var(--border); gap: var(--sp-3); cursor: pointer; }
@@ -338,11 +237,12 @@
     /* Caps a long expense list instead of letting it push everything below
        it down the page - Recent History (Log) and the Reports month log. */
     .scroll-list { max-height: 360px; overflow-y: auto; }
-    .exp .meta { font-size: 13px; color: var(--muted); }
+    .exp .meta { font-size: var(--fs-xs); color: var(--muted); }
     /* Every digit the same width, so a column of amounts lines up. Not on
        the whole page: it stretches a date in running text. */
     .amt { font-variant-numeric: tabular-nums; }
     .exp .amt { font-weight: 700; white-space: nowrap; }
+    @media (max-width: 359px) { .exp .amt-acts { white-space: normal; text-align: right; } }
     .pill { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: 12px; padding: var(--sp-1) var(--sp-3); border-radius: 999px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); margin: 2px 0; }
     /* Bare `.x`, not just the two descendant rules below it. Six delete
        glyphs rendered by app.js sit inside neither a .pill nor an
@@ -357,19 +257,14 @@
     /* Accounts: bigger circular badges so every payment method is visible at a glance */
     .acct-circles { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
     .acct-circle-item { position: relative; display: flex; flex-direction: column; align-items: center; width: 76px; text-align: center; }
-    /* The fill cannot carry its own boundary. A fill that takes dark ink at
-       4.5:1 needs luminance >= 0.2372, and 3:1 against a white panel caps it at
-       0.3000; eight hues inside a 26% band would be iso-luminant, and lightness
-       is the one channel colour blindness preserves. So the ink rule wins and
-       the boundary becomes a real ring, 3.64:1 on the page in either theme.
-       Defensible under 1.4.11 on its own terms: the account's name, type and
-       balance are written in words directly beneath every circle, so the disc
-       is identity decoration rather than a graphic that has to be decoded. */
+    /* The ring gives the disc a definite edge. The account's name, type and
+       balance are written directly beneath every circle, so the colour is
+       identity decoration rather than something to decode. */
     .acct-circle { width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
       font-weight: 800; font-size: var(--fs-xl); color: var(--ink-on-series);
       box-shadow: inset 0 0 0 1px var(--border-strong); }
     .acct-circle-item .name { font-size: 12px; margin-top: var(--sp-2); color: var(--text); word-break: break-word; }
-    .acct-circle-item .type { font-size: 11px; color: var(--muted); }
+    .acct-circle-item .type { font-size: 12px; color: var(--muted); }
     .acct-circle-item .balance { font-size: 12px; font-weight: 700; color: var(--text); margin-top: 2px; }
     /* The visible badge stays 20px so it does not swamp the 64px circle it
        sits on; the padded box around it is what reaches --target-min. */
@@ -392,16 +287,9 @@
        target with 8px of clear space between neighbours, and at a tighter
        pitch a tap under one cross would start to reach the next category's.
        Do not shrink it without re-measuring both numbers. */
-    /* The stacked plan bar carries its own boundary, for the same reason
-       .acct-circle does. Its segments come from the identity palette, which is
-       tuned to separate the eight hues from EACH OTHER rather than from a
-       near-white surface: --series-2 measures 1.22:1 against --panel in light,
-       so that band's top and bottom edges disappear and it reads as a gap
-       between its neighbours rather than as a segment. The track behind it is
-       --panel-2, itself only 1.05:1 on a white card, so the track cannot
-       supply the edge either. A real ring can: --border-strong is 3.64:1 on
-       the page in both themes. */
-    .budget-split-bar { display: flex; height: 8px; overflow: hidden;
+    /* The ring is the bar's boundary: its segments are tuned to separate from
+       EACH OTHER, and the track behind them is too close to the card. */
+    .budget-split-bar { display: flex; height: 8px; margin-bottom: var(--sp-2); overflow: hidden;
       background: var(--panel-2); border-radius: 6px;
       box-shadow: inset 0 0 0 1px var(--border-strong); }
     /* The trip report sheet sits outside <main>, so the main h3 reset does
@@ -419,7 +307,7 @@
       background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
       color: inherit; font: inherit; cursor: pointer; }
     .trip-row:last-child { border-bottom: none; }
-    .trip-row .meta { font-size: 13px; color: var(--muted); }
+    .trip-row .meta { font-size: var(--fs-xs); color: var(--muted); }
     .trip-row .amt { font-weight: 700; white-space: nowrap; }
     .trip-row:hover .trip-name, .trip-row:focus-visible .trip-name { text-decoration: underline; }
     .budget-row { position: relative; margin-bottom: 8px; }
@@ -463,22 +351,22 @@
       margin-top: 4px; overflow: hidden; }
     .budget-row .budget-bar { position: absolute; left: 0; right: 0; bottom: 0; margin-top: 0; }
     .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; column-gap: var(--sp-3); }
+    .card .topbar, .sheet .topbar { margin-bottom: var(--sp-2); }
     /* Wraps rather than squeezing. Three tiles in a fixed row overflowed a
        375px screen once a tile carried a longer label, clipping the number
        itself off the right edge - the whole point of the tile. flex-basis
        plus wrap lets the third drop to its own line instead. */
     /* A soft wash behind the top of the page, so the app has some depth rather
-       than one flat field of --bg. Drawn from the accent wash token, which is
-       already defined per theme (it is near-transparent blue in dark and a
-       pale tint in light), so this adds no colour literal.
+       than one flat field of --bg. Drawn from the accent wash token, so this
+       adds no colour literal.
 
        z-index -1 is load-bearing: a negative-index pseudo paints above the
        body background but below every piece of content, so nothing needs a
        stacking context of its own and no text is covered. pointer-events:none
        keeps it out of hit testing. */
     body::before { content: ""; position: fixed; left: 0; right: 0; top: 0;
-      height: 340px; z-index: -1; pointer-events: none;
-      background: radial-gradient(130% 100% at 50% 0%, var(--accent-wash), transparent 68%); }
+      height: 460px; z-index: -1; pointer-events: none;
+      background: radial-gradient(120% 100% at 50% 0%, var(--page-glow), transparent 66%); }
 
     /* The app mark: three coins caught mid-fall, bronze, silver, then gold
        landing at the bottom, each stamped with a dollar sign (2026-12-20,
@@ -492,9 +380,8 @@
        from the same model of each coin as the tab and home-screen icons, so
        none of them can drift. The coins are lit height maps (a milled rim,
        beads, a curved legend, a raised dollar sign), which is artwork rather
-       than something CSS can draw, and its metal colours are fixed rather
-       than themed: gold is gold in both themes. Each coin has a dark edge and
-       a bright face, so it keeps its outline on either topbar. One PNG at 4x
+       than something CSS can draw, and its metal colours are fixed. Each coin has a dark edge and
+       a bright face, so it keeps its outline on the topbar. One PNG at 4x
        the sign-in size serves both sizes; it is in the service worker's
        SHELL, so it costs one cached request. */
     .brand-mark { display: block; flex: 0 0 auto; width: 41px; height: 24px; }
@@ -531,8 +418,8 @@
     .nav button + button { border-left: 1.5px solid var(--border-strong); }
     /* The active tab wears the page's own colour, so the nav says which page
        you are on in the same hue the page itself uses.
-       The blue wash and glow are gone rather than recoloured. A per-page wash
-       would need four more colours in each theme, and measured against
+       There is no wash or glow behind it. A per-page wash
+       would need four more colours, and measured against
        --panel-2 these hues fall to 4.0-4.1:1, under the 4.5 a label needs -
        so the background stays the nav's own and a 3px bar carries the state
        instead. Never colour alone: aria-current="page" is set in showView, the
@@ -564,7 +451,7 @@
       body { padding: calc(8px + env(safe-area-inset-top)) 0 calc(64px + env(safe-area-inset-bottom)); }
       .nav { top: auto; bottom: 0; padding-top: 0; padding-bottom: env(safe-area-inset-bottom);
         border-bottom: none; border-top: 1px solid var(--border); }
-      .nav button { flex: 1 1 auto; padding: 14px var(--sp-2); font-size: 15px; white-space: nowrap; }
+      .nav button { flex: 1 1 auto; padding: 14px var(--sp-2); font-size: 16px; white-space: nowrap; }
       .nav button + button { border-left: none; }
       .nav button.active::after { top: 0; bottom: auto; }
       .status-shim { display: block; position: fixed; left: 0; right: 0; top: 0;
@@ -595,7 +482,7 @@
        stay visually "live" without the user being able to click through to
        a half-explained control mid-tour (.tour itself catches those). */
     .tour-spot { position: absolute; border-radius: 12px; pointer-events: none;
-      border: 2px solid var(--accent); box-shadow: 0 0 0 2px var(--spot-halo), 0 0 0 9999px var(--scrim-strong);
+      border: 2px solid var(--accent); box-shadow: 0 0 0 9999px var(--scrim-strong);
       transition: top .25s, left .25s, width .25s, height .25s; }
     .tour-card { position: absolute; width: min(420px, calc(100vw - 24px));
       background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
@@ -610,7 +497,7 @@
     .tour-card h3 { margin: 0 0 8px; font-size: 18px; }
     /* --text, not --muted: this is the tour's actual content, and muted grey
        on a dark panel was hard work to read at length. */
-    .tour-card p { margin: 0; font-size: 15px; line-height: 1.55; color: var(--text); }
+    .tour-card p { margin: 0; font-size: 16px; line-height: 1.55; color: var(--text); }
     .tour-diagram { margin: 12px 0 0; }
     .tour-diagram svg { width: 100%; height: auto; max-height: 38vh; }
     /* The diagram is authored at a 680-unit viewBox for the help sheet, which
@@ -621,7 +508,7 @@
     .tour-diagram svg text { font-size: 24px; }
     .tour-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
     .tour-actions button { width: auto; padding: var(--sp-2) 16px; min-height: var(--target-min); font-size: var(--fs-sm); }
-    .tour-step-count { font-size: 13px; color: var(--muted); margin-right: auto; }
+    .tour-step-count { font-size: 14px; color: var(--muted); margin-right: auto; }
 
     /* Help ("?") button, one per view topbar - small and circular so it
        reads as a secondary/reference action, not competing with the
@@ -679,7 +566,8 @@
       background: var(--accent); color: var(--bg); font-size: 12px; font-weight: 800; }
     /* Shared by every card that pairs a title with an "i" explainer, so a new
        card is markup-only - see wireInfoIcons() in app.js. */
-    .card-head { display: flex; align-items: center; gap: var(--sp-2); }
+    .card-head { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+    .topbar .card-head { margin-bottom: 0; }
     /* ONE headline fact, held in a tinted block. Both the market recap's
        breadth line and the portfolio note's own headline use this, so the two
        cannot drift apart - they are the same kind of sentence on two cards.
@@ -689,13 +577,13 @@
 
        The TONE lives in the wash and the left bar, never in the sentence's own
        ink. Coloured bold text on a matching tint is the least readable pairing
-       available: measured, --err on its own wash is 4.33:1 in dark while
+       available: measured, --err on its own wash is 4.33:1 while
        --text on that same wash reaches 9.72:1. The words still say "up" and
        "down", so the colour stays redundant exactly as 1.4.1 asks - moving it
        off the text changes nothing about what the sentence states.
 
        --panel-2 is the FLAT fill and cannot carry the block on its own (1.17:1
-       on the card in dark, 1.12:1 in light, both effectively invisible), which
+       on the card, effectively invisible), which
        is why the left bar is part of the design rather than decoration. */
     .stat-bubble {
       background: var(--panel-2);
@@ -744,20 +632,14 @@
        <strong> they replaced did: browsers give h2/h3 a large size and big
        margins by default, and this is a visual no-op by design. */
     main h2, main h3 { font-size: var(--fs-base); font-weight: 700; margin: 0; display: inline; }
-    /* A card's title in its page's colour. This is where the colour actually
-       reads - a 3px rule alone still left the app looking grey. Every one of
-       the eight rule colours clears 4.5:1 on --panel in BOTH themes, which is
-       the bar for 16px bold text, so this is a real colour rather than a tint
-       that has to be hunted for. Nothing is said in colour alone: the heading
-       is the same words either way, and interactive things stay --accent
-       everywhere so "blue means you can tap it" survives the page hues.
+    /* Card titles are the text colour. They wore the page's colour until the
+       gold look (2026-12-21), where four bright hues beside gold buttons read as
+       clutter; the rule across the card and the nav still carry it.
 
        Any h2 inside a card, at any depth: a card title sits directly in the
        card, inside a .card-head next to its "i" icon, OR inside a .topbar next
-       to a button, and scoping to the first two left 15 of 26 titles plain
-       black - which reads as a bug rather than a design. h3 stays plain on
-       purpose, so a subsection inside a card is still visibly one level down. */
-    main .card h2 { color: var(--page-rule, var(--text)); }
+       to a button. */
+    main .card h2 { color: var(--text); }
     .card-head h2, .card-head h3, .topbar h2, .topbar h3 { display: block; }
     /* Ticker autocomplete, shared by every symbol field (Tracked companies,
        the holdings form, the standalone asset form) via attachTickerSuggest().
@@ -776,7 +658,7 @@
        them doesn't read as a wall of links. */
     .sym-link { cursor: pointer; }
     .sym-link:hover, .sym-link:focus { text-decoration: underline; }
-    .explainer { font-size: 12px; margin: 4px 0 8px; }
+    .explainer { font-size: var(--fs-sm); margin: 4px 0 8px; }
     /* The ELEMENT is the 44px tap target; the small circle people see is
        drawn as a pseudo-element inside it. The obvious way round (17px
        element, padded-out hit box) does not work here: `* { box-sizing:
@@ -791,7 +673,7 @@
       display: inline-flex; align-items: center; justify-content: center;
       width: var(--target-min); height: var(--target-min);
       margin: calc((var(--target-min) - 17px) / -2);
-      background: none; border: none; color: var(--muted); font-size: 11px;
+      background: none; border: none; color: var(--muted); font-size: 12px;
       font-style: italic; font-family: Georgia, serif; cursor: pointer; flex: none; }
     .info-icon::before { content: ""; position: absolute; top: 50%; left: 50%; z-index: -1;
       width: 17px; height: 17px; transform: translate(-50%, -50%); border-radius: 50%;
@@ -830,7 +712,7 @@
       background: var(--panel-2); border: 1px solid var(--border-strong);
       width: 100%; text-align: left; font: inherit; color: var(--text); }
     .help-topic-head:hover, .help-topic-head:focus-visible { border-color: var(--accent); }
-    .help-chevron { display: inline-block; font-size: 11px; color: var(--muted);
+    .help-chevron { display: inline-block; font-size: 12px; color: var(--muted);
       transition: transform .15s; flex: none; }
     .help-topic-head[aria-expanded="true"] .help-chevron { transform: rotate(90deg); }
     .help-topic-body { padding: var(--sp-3) var(--sp-3) 0; }
@@ -851,7 +733,7 @@
        prose. It sat at 13px muted while the guided tour's prose was
        deliberately raised to 15px --text for exactly this reason. Body text
        the user is expected to READ does not go below --fs-sm. */
-    .help-topic p { font-size: 15px; color: var(--text); margin: 0 0 8px; line-height: 1.55; }
+    .help-topic p { font-size: 16px; color: var(--text); margin: 0 0 8px; line-height: 1.55; }
     .help-topic p:last-child { margin-bottom: 0; }
     .help-diagram { background: var(--panel-2); border: 1px solid var(--border);
       border-radius: 10px; padding: var(--sp-3); margin: 4px 0 var(--sp-4); }
@@ -862,7 +744,7 @@
       font: inherit; font-size: var(--fs-sm); font-weight: 700;
       margin-right: var(--sp-3); padding: 0 var(--sp-3); min-height: var(--target-min);
       border: none; border-radius: var(--r-control);
-      background: var(--accent-2); color: var(--on-solid); cursor: pointer;
+      background: var(--btn-fill); color: var(--on-solid); cursor: pointer;
     }
     input[type="file"]::file-selector-button:hover { filter: brightness(var(--lift)); }
 
@@ -943,11 +825,11 @@
     /* The marker on the Log tab. A shape beside the word, with its meaning in
        visually hidden text inside it, so it is never a dot alone. */
     .nav-dot { display: inline-block; width: 8px; height: 8px; border-radius: 999px;
-      background: var(--accent); margin-left: 6px; vertical-align: middle; }
+      background: var(--accent); margin-left: 8px; vertical-align: middle; }
     /* A note under a form field that says what saving will do. Plain muted
        text when it is only information; a bar and full-strength ink when it
        is about to move money, so the two do not read the same. */
-    .form-note { font-size: var(--fs-xs); color: var(--muted); margin-top: 6px; }
+    .form-note { font-size: var(--fs-sm); color: var(--muted); margin-top: 8px; }
     .form-note.warn { font-size: var(--fs-sm); color: var(--text);
       border-left: 3px solid var(--warn); padding-left: var(--sp-2); }
     /* Balance check-in. One row per balance: what it is and what the app
@@ -1160,10 +1042,10 @@
           <div style="height:10px"></div>
           <button type="button" id="otpVerifyBtn">Sign in with code</button>
           <p id="otpMsg" class="muted" style="margin-top:12px" role="status"></p>
-          <p id="otpNoCodeNote" class="muted" style="font-size:12px;margin:0">No code in the email, only a link? Open the link to sign in there, then set a password from Profile. That password signs you in anywhere, the home-screen app included.</p>
+          <p id="otpNoCodeNote" class="muted" style="margin:0">No code in the email, only a link? Open the link to sign in there, then set a password from Profile. That password signs you in anywhere, the home-screen app included.</p>
         </div>
         <!-- Shown only inside the home-screen app (renderInstalledSignIn). -->
-        <p id="installedLinkNote" class="muted hidden" style="font-size:12px;margin:0">In this home-screen app, type the code from the email. The link in it opens in Safari, which is signed in separately, so it cannot sign you in here.</p>
+        <p id="installedLinkNote" class="muted hidden" style="margin:0">In this home-screen app, type the code from the email. The link in it opens in Safari, which is signed in separately, so it cannot sign you in here.</p>
       </div>
       <!-- iOS gives a home-screen icon its own storage, separate from
            Safari - a magic link always opens in Safari, so a session from
@@ -1171,7 +1053,7 @@
            signed out no matter how many links you click). Signing in with
            a password happens in whichever window is already open, so it's
            the only path that actually keeps the installed icon signed in. -->
-      <p class="muted" style="font-size:12px" id="installNote">First time on iPhone? After signing in, tap Share, then “Add to Home Screen”. Add it once: each icon you add is signed in separately, so remove any extra ones by pressing and holding them. Sign in on the icon with your password or an emailed code, not the link.</p>
+      <p class="muted" id="installNote">First time on iPhone? After signing in, tap Share, then “Add to Home Screen”. Add it once: each icon you add is signed in separately, so remove any extra ones by pressing and holding them. Sign in on the icon with your password or an emailed code, not the link.</p>
     </div>
 
     <!-- Modals sit outside this landmark deliberately: they are overlays
@@ -1185,7 +1067,7 @@
            space in a single row. -->
       <div class="topbar" style="flex-wrap:wrap;gap:8px">
         <div class="topbar-lead">
-          <img class="brand-mark" src="icons/brand-mark.png" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0;font-size:17px">Log</h1>
+          <img class="brand-mark" src="icons/brand-mark.png" width="41" height="24" alt="" aria-hidden="true" /><h1 style="margin:0">Log</h1>
           <div class="topbar-actions">
             <button class="help-btn" id="helpLogBtn" title="Help and guided tour" aria-label="Help and guided tour"><span class="help-glyph" aria-hidden="true">?</span>Help</button>
             <button class="help-btn export-btn" id="exportLogBtn" title="Export everything on the Log page as a spreadsheet" aria-label="Export everything on the Log page as a spreadsheet"><span class="help-glyph" aria-hidden="true">&#8595;</span>Export</button>
@@ -1209,7 +1091,7 @@
              rule that consults income, no income recorded genuinely is
              zero. The sub-line below keeps a real zero and an empty state
              tellable apart. -->
-        <div class="card"><div class="muted" style="font-size:12px">Income / yr</div><div class="big" id="incomeAnnual">$0</div><div class="muted" id="incomeAnnualNote" style="font-size:11px;margin-top:2px">none recorded yet</div></div>
+        <div class="card"><div class="muted" style="font-size:12px">Income / yr</div><div class="big" id="incomeAnnual">$0</div><div class="muted" id="incomeAnnualNote" style="font-size:12px;margin-top:2px">none recorded yet</div></div>
       </div>
 
       <!-- Proactive, not something you have to open Reports to see - a
@@ -1218,7 +1100,7 @@
            fired right when a save actually crosses it. -->
       <div id="budgetWarningNotice" class="card hidden" style="border-color:var(--err)">
         <h2 style="color:var(--err)">Budget warning</h2>
-        <div id="budgetWarningList" style="margin-top:6px;font-size:13px"></div>
+        <div id="budgetWarningList" style="margin-top:8px;font-size:14px"></div>
       </div>
 
       <!-- Shown only while a trip is under way (today within its dates, or
@@ -1260,10 +1142,10 @@
         <h2>Quick Add</h2>
         <label for="quick" class="hidden">Quick add</label>
         <input id="quick" maxlength="1000" placeholder="$14 lunch chipotle debit" autocomplete="off" style="margin-top:8px" />
-        <p class="muted" style="font-size:12px;margin:8px 0 0">Type it however you would say it, like "14 lunch chipotle debit". The app fills in the rest for you to check before saving.</p>
+        <p class="muted" style="margin:8px 0 0">Type it however you would say it, like "14 lunch chipotle debit". The app fills in the rest for you to check before saving.</p>
 
         <div id="confirm" class="hidden" style="margin-top:12px">
-          <div id="parseStatus" class="muted" style="font-size:12px;min-height:16px;margin-bottom:6px"></div>
+          <div id="parseStatus" class="muted" style="font-size:12px;min-height:16px;margin-bottom:8px"></div>
           <div class="row">
             <div><label for="fAmount">Amount</label><input id="fAmount" type="number" step="0.01" inputmode="decimal" /></div>
             <div><label for="fAccount">Account</label><select id="fAccount"></select></div>
@@ -1284,7 +1166,7 @@
                amount above is still the one every total uses. -->
           <label for="fTrip">Trip (optional)</label>
           <select id="fTrip"></select>
-          <p class="muted hidden" id="fTripHint" style="font-size:var(--fs-xs);margin:4px 0 0"></p>
+          <p class="muted hidden" id="fTripHint" style="margin:4px 0 0"></p>
           <div class="row hidden" id="fOrigRow">
             <div><label for="fOrigAmount">Paid in local money (optional)</label><input id="fOrigAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
             <div><label for="fOrigCurrency">Currency code</label><input id="fOrigCurrency" maxlength="3" list="currencyList" placeholder="EUR" autocomplete="off" autocapitalize="characters" spellcheck="false" /></div>
@@ -1295,7 +1177,7 @@
             <button class="secondary" id="cancelBtn">Cancel</button>
           </div>
         </div>
-        <div style="display:flex;gap:8px;margin-top:10px">
+        <div style="display:flex;gap:8px;margin-top:12px">
           <button class="secondary btn-xs" id="openCsvImportBtn">Import CSV</button>
           <button class="secondary btn-xs" id="moneyInFromQuickBtn">Money received</button>
         </div>
@@ -1321,7 +1203,7 @@
           <label style="margin:0 0 4px" for="txnSearch">Search</label>
           <input class="filter-control" id="txnSearch" placeholder="Search merchant or description..."  autocomplete="off" />
         </div>
-        <div class="row" style="flex-wrap:wrap;gap:6px 10px;margin-top:8px;align-items:flex-end">
+        <div class="row" style="flex-wrap:wrap;gap:8px 12px;margin-top:8px;align-items:flex-end">
           <div style="flex:1;min-width:110px">
             <label style="margin:0 0 4px" for="txnTypeFilter">Type</label>
             <select class="filter-control" id="txnTypeFilter">
@@ -1357,7 +1239,7 @@
             <input class="filter-control" id="txnMaxAmount" type="number" step="0.01" inputmode="decimal" placeholder="Any"  />
           </div>
         </div>
-        <p class="muted" style="font-size:12px;margin:8px 0 0">Tap anything to change it, or tick a few to change them together. Payments and balance changes are listed too, but those cannot be ticked.</p>
+        <p class="muted" style="margin:8px 0 0">Tap anything to change it, or tick a few to change them together. Payments and balance changes are listed too, but those cannot be ticked.</p>
         <!-- Selection persists across filter changes (so refining a search
              doesn't lose a partially-built selection) - only cleared by
              Clear, a successful Apply, or a fresh loadExpenses(). -->
@@ -1382,8 +1264,8 @@
       </div>
 
       <div id="logSubBills" class="hidden">
-        <div class="topbar" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
-          <h2 style="font-size:15px">Subscriptions and bills</h2>
+        <div class="topbar" style="flex-wrap:wrap;gap:8px">
+          <h2>Subscriptions and bills</h2>
           <button class="secondary btn-sm" id="addSubBtn" aria-label="Add a subscription or bill">+ Add</button>
         </div>
 
@@ -1398,10 +1280,10 @@
            empty-state message; this is a discovery nudge, not a summary
            that should always occupy space. -->
       <div class="card hidden" id="recurringCard">
-        <div class="topbar" style="margin-bottom:6px">
+        <div class="topbar">
           <h2>Recurring expenses found</h2>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 8px">These look like a bill based on your expense history, tap one to start tracking it here.</p>
+        <p class="muted" style="margin:0 0 8px">These look like a bill based on your expense history, tap one to start tracking it here.</p>
         <div id="recurringList"></div>
       </div>
 
@@ -1417,19 +1299,19 @@
            the yearly total in the header - that figure only ever sums
            amounts the app can stand behind. -->
       <div class="card" id="dealsCard">
-        <div class="topbar" style="margin-bottom:6px">
+        <div class="topbar">
           <h2>Savings found</h2>
           <span class="muted" style="font-size:12px" id="dealsTotal"></span>
         </div>
         <div id="dealsList"></div>
 
         <!-- Hidden unless DEAL_FINDINGS_ENABLED is set in config.js. -->
-        <div id="dealFindingsSection" class="hidden" style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
-          <div class="topbar" style="margin-bottom:4px">
-            <h3 style="font-size:13px">Found online, not verified</h3>
+        <div id="dealFindingsSection" class="hidden" style="margin-top:16px;border-top:1px solid var(--border);padding-top:12px">
+          <div class="topbar">
+            <h3 style="font-size:14px">Found online, not verified</h3>
             <span class="muted" style="font-size:12px">tap a link to check the source</span>
           </div>
-          <p class="muted" id="dealFindingsFreshness" style="font-size:11px;margin:0 0 6px"></p>
+          <p class="muted caption" id="dealFindingsFreshness" style="margin:0 0 8px"></p>
           <p id="dealFindingsWarning" class="hidden" style="font-size:12px;margin:0 0 8px"></p>
           <div id="dealFindingsList"></div>
         </div>
@@ -1442,7 +1324,7 @@
 
       <div class="card">
         <h2>All subscriptions/bills</h2>
-        <p class="muted" style="font-size:12px;margin:4px 0 0">Tap one to edit.</p>
+        <p class="muted" style="margin:4px 0 0">Tap one to edit.</p>
         <div id="subList" style="margin-top:8px"><p class="muted">Loading…</p></div>
         <button class="secondary btn-xs" id="addSubBtnBottom" aria-label="Add a subscription or bill" style="margin-top:var(--sp-3)">+ Add</button>
       </div>
@@ -1456,7 +1338,7 @@
            (app.js) already scrolls to wherever this sits in the DOM, so
            moving it here needed no JS change. -->
       <div class="card hidden" id="subForm">
-        <div class="topbar" style="margin-bottom:6px"><h2 id="subFormTitle">New subscription/bill</h2></div>
+        <div class="topbar"><h2 id="subFormTitle">New subscription/bill</h2></div>
         <label for="sName">Service name</label>
         <input id="sName" maxlength="200" placeholder="Spotify" />
         <!-- Free text with suggestions, not a fixed dropdown - same pattern
@@ -1485,7 +1367,7 @@
         <button class="secondary btn-sm hidden" id="subUseNextDateBtn" type="button" style="margin-top:var(--sp-2)"></button>
         <label for="sPaysDebt">Pays down a debt (optional)</label>
         <select id="sPaysDebt"></select>
-        <p class="muted" style="font-size:var(--fs-sm);margin:4px 0 0">For a loan or mortgage payment. It lowers what you owe instead of counting as spending, and needs a checking or savings account to pay from.</p>
+        <p class="muted" style="margin:4px 0 0">For a loan or mortgage payment. It lowers what you owe instead of counting as spending, and needs a checking or savings account to pay from.</p>
         <label><input type="checkbox" id="sActive" style="width:auto;margin-right:8px" checked />Active</label>
         <!-- Just the flag - no "what could I cut" view reads it yet (the project notes). -->
         <label><input type="checkbox" id="sEssential" style="width:auto;margin-right:8px" />Essential (something you need, not just nice to have)</label>
@@ -1517,7 +1399,7 @@
         <div class="big" id="netWorthTotal" style="font-size:30px">$0</div>
         <!-- Says how far to trust the figure, in words, and stays empty when
              there is nothing to say. Never an adjustment to the number. -->
-        <div id="netWorthNote" class="hidden" style="margin-top:6px;font-size:var(--fs-sm);color:var(--muted)"></div>
+        <div id="netWorthNote" class="hidden" style="margin-top:8px;font-size:var(--fs-sm);color:var(--muted)"></div>
         <!-- The figure above is only as right as the balances typed into it.
              This is the routine for keeping them right: once a month, compare
              each one with the bank and correct the ones that drifted. -->
@@ -1531,16 +1413,16 @@
            worth - see Assets below for that. Kept visually + conceptually
            separate from Assets/Liabilities per that distinction. -->
       <div class="card" id="accountsCard">
-        <div class="topbar" style="margin-bottom:4px">
+        <div class="topbar">
           <h2>Accounts</h2>
           <div>
             <button class="secondary btn-xs" id="transferBtn" style="margin-right:var(--sp-2)">Transfer</button>
             <button class="secondary btn-xs" id="addAcctBtn" aria-label="Add an account">+ Add</button>
           </div>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 10px">How you pay for things. These are not counted in net worth, what you own is in Things you have, below.</p>
+        <p class="muted" style="margin:0 0 12px">How you pay for things. These are not counted in net worth, what you own is in Things you have, below.</p>
         <div id="acctList" class="acct-circles">
-          <p class="muted" style="font-size:13px">No accounts yet. Use + Add to put in the first one.</p>
+          <p class="muted">No accounts yet. Use + Add to put in the first one.</p>
         </div>
         <!-- Archived accounts are removed from the circles above entirely
              rather than dimmed in place. A closed account keeps its history
@@ -1548,7 +1430,7 @@
              actually in use. This link is the only way back to them and is
              hidden outright when there are none (renderAccountsList). -->
         <div id="archivedAcctToggle" class="muted hidden" style="font-size:12px;cursor:pointer;text-decoration:underline;margin-top:8px"></div>
-        <div id="acctForm" class="hidden" style="margin-top:10px">
+        <div id="acctForm" class="hidden" style="margin-top:12px">
           <!-- No separate "account name" field - it was always just the
                type in practice (Checking, Savings, Credit), so the name is
                derived from Account type below instead of typed twice.
@@ -1560,12 +1442,12 @@
                summary line that updates with every change). -->
           <label for="acctType">Account type</label>
           <select id="acctType" style="margin-bottom:4px"></select>
-          <p class="muted" style="font-size:13px;margin:4px 0 10px"><strong id="acctTypeSummary">Adding: Checking</strong></p>
+          <p class="muted" style="margin:4px 0 12px"><strong id="acctTypeSummary">Adding: Checking</strong></p>
           <!-- Age/income requirement for the selected type. Stated as a
                fact about the account, never as a judgment about the user -
                it shows whether or not a birth year is on file, since the
                requirement is true regardless of who is reading it. -->
-          <p class="muted" id="acctTypeRequirement" style="font-size:12px;margin:-6px 0 10px"></p>
+          <p class="muted" id="acctTypeRequirement" style="margin:4px 0 12px"></p>
           <label id="acctBankLabel" for="acctBank">Bank</label>
           <!-- <datalist>, not a custom dropdown - it's a native, built-in
                search-as-you-type combobox (typing filters the list to
@@ -1593,13 +1475,13 @@
             <label for="acctCard">Card (optional)</label>
             <input id="acctCard" maxlength="200" placeholder="Start typing a card..." list="cardSuggestions" autocomplete="off" />
             <datalist id="cardSuggestions"></datalist>
-            <p class="muted" style="font-size:11px;margin:2px 0 0">Which card this is, so two cards from the same bank are tellable apart. Leave blank if you would rather not say.</p>
+            <p class="muted" style="margin:4px 0 0">Which card this is, so two cards from the same bank are tellable apart. Leave blank if you would rather not say.</p>
           </div>
           <div id="acctAssetLink">
-            <p class="muted" style="font-size:12px;margin:8px 0 0">A new $0 balance is created automatically for this account, edit it below once saved.</p>
+            <p class="muted" style="margin:8px 0 0">A new $0 balance is created automatically for this account, edit it below once saved.</p>
           </div>
           <div id="acctLiabilityLink" class="hidden">
-            <p class="muted" style="font-size:12px;margin:8px 0 0">Money spent on this account adds to what you owe rather than reducing what you have. A new $0 debt is created automatically to track it.</p>
+            <p class="muted" style="margin:8px 0 0">Money spent on this account adds to what you owe rather than reducing what you have. A new $0 debt is created automatically to track it.</p>
           </div>
           <div style="height:8px"></div>
           <button id="saveAcctBtn">Save account</button>
@@ -1615,7 +1497,7 @@
              let a "transfer" to/from a card produce a success toast and a
              logged row with NO balance actually changing. "Pay down a
              card" stays on the existing Liabilities card Pay flow. -->
-        <div id="transferForm" class="hidden" style="margin-top:10px;padding:12px;background:var(--panel-2);border-radius:10px">
+        <div id="transferForm" class="hidden" style="margin-top:12px;padding:12px;background:var(--panel-2);border-radius:10px">
           <div class="row">
             <div><label for="transferFrom">From</label><select id="transferFrom"></select></div>
             <div><label for="transferTo">To</label><select id="transferTo"></select></div>
@@ -1637,8 +1519,8 @@
              (app.js ensureCashAccount). A balance floors at $0 unless the
              account has an overdraft allowance set below, in which case it
              floors at minus that allowance - see 62_asset_overdraft_limit.sql. -->
-        <div id="assetAdjustForm" class="hidden" style="margin-top:10px">
-          <div class="muted" style="font-size:12px;margin-bottom:6px"><span id="adjustAssetLabel">Value</span>: <strong id="adjustCurrentValue">$0</strong></div>
+        <div id="assetAdjustForm" class="hidden" style="margin-top:12px">
+          <div class="muted" style="font-size:12px;margin-bottom:8px"><span id="adjustAssetLabel">Value</span>: <strong id="adjustCurrentValue">$0</strong></div>
 
           <div id="adjustBankMode">
             <input id="adjustNewBalance" aria-label="New balance" type="number" step="0.01" inputmode="decimal" placeholder="New balance" />
@@ -1649,10 +1531,10 @@
           <!-- Overdraft opt-in. Shown only for deposit types that really have
                one (OVERDRAFT_ELIGIBLE_ASSET_TYPES); hidden entirely for cash,
                CDs, cards and investment accounts, which cannot be overdrawn. -->
-          <div id="adjustOverdraftSection" class="hidden" style="margin-top:14px">
+          <div id="adjustOverdraftSection" class="hidden" style="margin-top:16px">
             <label for="adjustOverdraftLimit">Overdraft allowance (optional)</label>
             <input id="adjustOverdraftLimit" type="number" step="0.01" min="0" inputmode="decimal" placeholder="e.g. 500" />
-            <p class="muted text-xs" style="margin:4px 0 0">How far below zero your bank lets this account go. Leave it blank if it has no overdraft, and the balance simply cannot go below zero. Setting it does not create any money: it only lets the balance show as negative, the way your real statement does when you are overdrawn. No fee is ever added for you.</p>
+            <p class="muted" style="margin:4px 0 0">How far below zero your bank lets this account go. Leave it blank if it has no overdraft, and the balance simply cannot go below zero. Setting it does not create any money: it only lets the balance show as negative, the way your real statement does when you are overdrawn. No fee is ever added for you.</p>
             <div style="height:8px"></div>
             <button class="secondary" id="adjustOverdraftSaveBtn">Save overdraft allowance</button>
           </div>
@@ -1662,16 +1544,16 @@
                for investment and retirement accounts on purpose: their value
                is a market return, not a stated rate, and syncParentAssetValue
                already owns those balances. -->
-          <div id="adjustInterestSection" class="hidden" style="margin-top:14px">
+          <div id="adjustInterestSection" class="hidden" style="margin-top:16px">
             <label for="adjustInterestRate">Interest rate (optional)</label>
             <input id="adjustInterestRate" type="number" step="0.01" min="0" max="100" inputmode="decimal" placeholder="e.g. 4.25" />
-            <p class="muted text-xs" style="margin:4px 0 0">The yearly rate your bank pays on this account. Once it is set, the app adds one month of interest each month and records it as money in, so this balance keeps up with the real one instead of slowly falling behind. It is an estimate: your bank works from your average balance across the month, so the exact figure on your statement will differ slightly. Leave it blank if this account pays no interest. Nothing is ever added for months before you set the rate.</p>
-            <p class="muted text-xs hidden" id="adjustInterestNote" style="margin:6px 0 0"></p>
+            <p class="muted" style="margin:4px 0 0">The yearly rate your bank pays on this account. Once it is set, the app adds one month of interest each month and records it as money in, so this balance keeps up with the real one instead of slowly falling behind. It is an estimate: your bank works from your average balance across the month, so the exact figure on your statement will differ slightly. Leave it blank if this account pays no interest. Nothing is ever added for months before you set the rate.</p>
+            <p class="muted hidden" id="adjustInterestNote" style="margin:8px 0 0"></p>
             <div style="height:8px"></div>
             <button class="secondary" id="adjustInterestSaveBtn">Save interest rate</button>
           </div>
 
-          <div class="muted" style="font-size:12px;margin:12px 0 6px">Or adjust by an amount</div>
+          <div class="muted" style="font-size:12px;margin:12px 0 8px">Or adjust by an amount</div>
           <div id="adjustDeltaMode">
             <input id="adjustAmount" aria-label="Amount to adjust by" type="number" step="0.01" inputmode="decimal" placeholder="Amount" />
             <div class="row" style="margin-top:8px">
@@ -1693,20 +1575,20 @@
       <!-- Assets = what you own, counted in net worth. Separate from Accounts
            above (payment methods) even if a bank account appears in both. -->
       <div class="card" id="assetsCard">
-        <div class="topbar" style="margin-bottom:4px">
+        <div class="topbar">
           <h2>Things you have</h2>
           <span class="muted" style="font-size:12px" id="assetsTotal">$0</span>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 10px">What you own, balances, investments, property. Counted in net worth.</p>
-        <div id="assetsList" class="muted" style="font-size:13px">Nothing added yet. Use + Add for anything you own that is worth money.</div>
+        <p class="muted" style="margin:0 0 12px">What you own, balances, investments, property. Counted in net worth.</p>
+        <div id="assetsList" class="muted" style="font-size:14px">Nothing added yet. Use + Add for anything you own that is worth money.</div>
         <!-- Only shown when a CD's maturity_date is within 30 days - see
              upcomingMaturities() (app.js). -->
-        <div id="assetMaturityNotice" class="hidden muted" style="font-size:12px;margin-top:6px"></div>
+        <div id="assetMaturityNotice" class="hidden muted" style="font-size:12px;margin-top:8px"></div>
         <!-- Only shown for a manually-valued asset not touched in 6+
              months - see staleAssets() (app.js). -->
-        <div id="assetStaleNotice" class="hidden muted" style="font-size:12px;margin-top:6px"></div>
+        <div id="assetStaleNotice" class="hidden muted" style="font-size:12px;margin-top:8px"></div>
         <button class="secondary btn-xs" id="addAssetBtn" aria-label="Add something you have" style="margin-top:var(--sp-3)">+ Add</button>
-        <div id="assetForm" class="hidden" style="margin-top:10px">
+        <div id="assetForm" class="hidden" style="margin-top:12px">
           <div class="row">
             <input id="assetName" maxlength="200" aria-label="Asset name" placeholder="Vanguard Brokerage" />
             <!-- The base 4 are standalone-only, no account-type equivalent.
@@ -1730,14 +1612,14 @@
                makes net worth use the live depreciation estimate instead of
                the Value field above - see effectiveAssetValue, depreciation.js. -->
           <div id="assetDepreciationSection" class="hidden" style="margin-top:8px">
-            <p class="muted" style="font-size:12px;margin:0 0 8px">Estimate this vehicle's current value from its purchase price instead of typing an updated value by hand. Leave blank to keep using Value above.</p>
+            <p class="muted" style="margin:0 0 8px">Estimate this vehicle's current value from its purchase price instead of typing an updated value by hand. Leave blank to keep using Value above.</p>
             <div class="row">
               <div><label for="assetPurchasePrice">Purchase price</label><input id="assetPurchasePrice" type="number" step="0.01" inputmode="decimal" /></div>
               <div><label for="assetPurchaseDate">Purchase date</label><input id="assetPurchaseDate" type="date" /></div>
             </div>
             <label for="assetDepRate">How much value it loses a year (%)</label>
             <input id="assetDepRate" type="number" step="0.1" min="0" max="100" placeholder="15" />
-            <div class="muted" id="assetDepPreview" style="font-size:12px;margin-top:6px"></div>
+            <div class="muted" id="assetDepPreview" style="font-size:12px;margin-top:8px"></div>
           </div>
 
           <!-- Optional for any asset type - only used by the live asset
@@ -1784,24 +1666,24 @@
         <div class="topbar" style="margin-bottom:8px;align-items:flex-start">
           <h2>Things you owe</h2>
           <div style="text-align:right">
-            <div class="muted" style="font-size:11px">Total owed</div>
-            <div style="font-size:20px;font-weight:800" id="liabilitiesTotal">$0</div>
-            <div class="muted" style="font-size:11px;margin-top:4px">Charged this month</div>
-            <div style="font-size:13px;font-weight:700" id="liabilitiesMonthly">$0</div>
+            <div class="muted" style="font-size:12px">Total owed</div>
+            <div style="font-size:22px;font-weight:800" id="liabilitiesTotal">$0</div>
+            <div class="muted" style="font-size:12px;margin-top:4px">Charged this month</div>
+            <div style="font-size:14px;font-weight:700" id="liabilitiesMonthly">$0</div>
           </div>
         </div>
 
         <!-- A credit account's own liability (linked_liability_id) - balance
              driven only by real credit expenses, Pay only, no delete/add. -->
         <div class="muted" style="font-size:12px;margin:4px 0 4px">Cards and credit</div>
-        <div id="creditDebtsList" class="muted" style="font-size:13px">No credit accounts yet.</div>
+        <div id="creditDebtsList" class="muted" style="font-size:14px">No credit accounts yet.</div>
 
         <!-- A standalone Loan/Mortgage/Other with no linked account - the
              only kind you can add directly below. -->
-        <div class="muted" style="font-size:12px;margin:14px 0 4px">Loans and everything else</div>
-        <div id="debtsList" class="muted" style="font-size:13px">Nothing else owed.</div>
+        <div class="muted" style="font-size:12px;margin:16px 0 4px">Loans and everything else</div>
+        <div id="debtsList" class="muted" style="font-size:14px">Nothing else owed.</div>
         <button class="secondary btn-xs" id="addDebtBtn" aria-label="Add something you owe" style="margin-top:var(--sp-3)">+ Add</button>
-        <div id="debtForm" class="hidden" style="margin-top:10px">
+        <div id="debtForm" class="hidden" style="margin-top:12px">
           <div class="row">
             <input id="debtName" maxlength="200" aria-label="Name of what you owe" placeholder="Chase Sapphire" />
             <!-- 'loan'/'mortgage'/'other' are the original generic values;
@@ -1836,13 +1718,13 @@
              payment/due_date, so this was previously the only kind with no
              way to ever set them). Never touches balance - that stays
              strictly driven by real expenses/payments, see app.js. -->
-        <div id="debtDetailsForm" class="hidden" style="margin-top:10px">
-          <div class="topbar" style="margin-bottom:6px"><h2>Details of what you owe</h2></div>
+        <div id="debtDetailsForm" class="hidden" style="margin-top:12px">
+          <div class="topbar"><h2>Details of what you owe</h2></div>
           <div class="row">
             <div><label for="debtDetailsRate">Interest rate % (optional)</label><input id="debtDetailsRate" type="number" step="0.01" inputmode="decimal" /></div>
             <div><label for="debtDetailsMinPay">Smallest payment allowed (optional)</label><input id="debtDetailsMinPay" type="number" step="0.01" inputmode="decimal" /></div>
           </div>
-          <p id="debtDetailsRateNote" class="muted hidden" style="font-size:var(--fs-sm)">Once a rate is set, a month of interest is added to what you owe each month, automatically. It is an estimate, so your lender's statement is the exact figure.</p>
+          <p id="debtDetailsRateNote" class="muted hidden">Once a rate is set, a month of interest is added to what you owe each month, automatically. It is an estimate, so your lender's statement is the exact figure.</p>
           <label for="debtDetailsDue">Due date (optional)</label>
           <input id="debtDetailsDue" type="date" />
           <!-- Only for a real revolving limit (CREDIT_LIMIT_LIABILITY_TYPES,
@@ -1854,7 +1736,7 @@
           <div id="debtDetailsLimitSection" class="hidden">
             <label for="debtDetailsLimit" id="debtDetailsLimitLabel">Credit limit (optional)</label>
             <input id="debtDetailsLimit" type="number" step="0.01" inputmode="decimal" placeholder="e.g. 5000" />
-            <p class="muted text-xs" style="margin:4px 0 0">Setting this does two things: it shows how much of the limit you have used, and it starts refusing any new charge that would push the balance past it, the way a real card declines. Correcting the balance by hand, interest, and imported history are never blocked, since a real balance can genuinely go over. Leave it blank if you do not know the limit.</p>
+            <p class="muted" style="margin:4px 0 0">Setting this does two things: it shows how much of the limit you have used, and it starts refusing any new charge that would push the balance past it, the way a real card declines. Correcting the balance by hand, interest, and imported history are never blocked, since a real balance can genuinely go over. Leave it blank if you do not know the limit.</p>
           </div>
           <!-- Credit-account-only (openDebtDetailsForm, app.js). Interest on
                a card is decided by the grace period, not by lateness: pay
@@ -1872,13 +1754,13 @@
               <div><label for="debtDetailsStatementBalance">Statement balance</label><input id="debtDetailsStatementBalance" type="number" step="0.01" inputmode="decimal" placeholder="From your latest statement" /></div>
               <div><label for="debtDetailsStatementDate">Statement date</label><input id="debtDetailsStatementDate" type="date" /></div>
             </div>
-            <p class="muted" id="debtDetailsCycleInfo" style="font-size:12px;margin-top:6px"></p>
+            <p class="muted" id="debtDetailsCycleInfo" style="margin-top:8px"></p>
           </div>
           <!-- HELOC-only (openDebtDetailsForm, app.js). -->
           <div id="debtDetailsDrawSection" class="hidden" style="margin-top:8px">
             <label for="debtDetailsDrawEnd">Last day you can borrow more (optional)</label>
             <input id="debtDetailsDrawEnd" type="date" />
-            <p class="muted" id="debtDetailsPhaseInfo" style="font-size:12px;margin-top:6px"></p>
+            <p class="muted" id="debtDetailsPhaseInfo" style="margin-top:8px"></p>
           </div>
           <div style="height:8px"></div>
           <div class="row">
@@ -1898,19 +1780,19 @@
            movement already lives. See app/income.js for the
            cadence-stepping logic. -->
       <div class="card" id="incomeSourcesCard">
-        <div class="topbar" style="margin-bottom:6px">
+        <div class="topbar">
           <h2>Income sources</h2>
           <div style="display:flex;gap:8px">
             <button class="secondary btn-xs" id="moneyInFromIncomeBtn">Money received</button>
             <button class="secondary btn-xs" id="addIncomeBtn">+ Add</button>
           </div>
         </div>
-        <p class="muted" style="font-size:12px;margin:4px 0 0">Money that arrives regularly, like a paycheck, logged automatically once each one comes due, the same way a bill charge is. Tap one to edit. Got paid once off the books? Use Money received.</p>
+        <p class="muted" style="margin:4px 0 0">Money that arrives regularly, like a paycheck, logged automatically once each one comes due, the same way a bill charge is. Tap one to edit. Got paid once off the books? Use Money received.</p>
         <div id="incomeList" style="margin-top:8px"><p class="muted">Loading…</p></div>
       </div>
 
       <div class="card hidden" id="incomeForm">
-        <div class="topbar" style="margin-bottom:6px"><h2 id="incomeFormTitle">New income source</h2></div>
+        <div class="topbar"><h2 id="incomeFormTitle">New income source</h2></div>
         <label for="incSource">Source (required)</label>
         <input id="incSource" maxlength="200" placeholder="Employer paycheck" />
         <div class="row">
@@ -1969,7 +1851,7 @@
            everything below it. Each trip opens its own report (tripModal).
            With no trips yet it is one line and a button. -->
       <div class="card" id="tripsCard">
-        <div class="topbar" style="margin-bottom:0">
+        <div class="topbar">
           <div class="card-head">
             <h2>Trips</h2>
             <span class="info-icon" tabindex="0" role="button" data-info="tripsExplainer" title="Tag spending to a trip, like New York 2026, and see what the whole trip cost: per day, by category, day by day and what was booked ahead. Tagging only adds a label. Your monthly totals and budgets still count the spending as usual.">i</span>
@@ -1977,7 +1859,7 @@
           <button class="secondary btn-sm" id="newTripBtn">New trip</button>
         </div>
         <p class="muted explainer hidden" id="tripsExplainer">Tag spending to a trip, like New York 2026, and see what the whole trip cost: per day, by category, day by day and what was booked ahead. Tagging only adds a label. Your monthly totals and budgets still count the spending as usual.</p>
-        <p class="muted" id="tripsEmpty" style="font-size:13px;margin:8px 0 0">No trips yet. Make one here, or pick New trip in the Trip box when you add an expense.</p>
+        <p class="muted" id="tripsEmpty" style="margin:8px 0 0">No trips yet. Make one here, or pick New trip in the Trip box when you add an expense.</p>
         <div id="tripList" style="margin-top:4px"></div>
       </div>
 
@@ -2008,12 +1890,12 @@
              Subscriptions page says $5.99/month, with nothing explaining
              the gap. "Of that" ties it to the tile beside it. -->
         <div class="card"><div class="muted" style="font-size:12px" id="rptTotalLabel">Spent this month</div><div class="big" id="rptTotal">$0</div></div>
-        <div class="card"><div class="muted" style="font-size:12px">Of that, subscriptions</div><div class="big" id="rptSubs">$0</div><div class="muted" id="rptSubsNote" style="font-size:11px;margin-top:2px"></div></div>
+        <div class="card"><div class="muted" style="font-size:12px">Of that, subscriptions</div><div class="big" id="rptSubs">$0</div><div class="muted" id="rptSubsNote" style="font-size:12px;margin-top:2px"></div></div>
         <!-- Typical monthly spending, not a runway ratio. See renderReports()
              for why: dividing savings by average logged spending amplified
              thin data into a meaningless "75 years", where the average
              itself is wrong by an amount the reader can actually see. -->
-        <div class="card"><div class="muted" style="font-size:12px" id="rptAvgSpendLabel">Spent in a typical month</div><div class="big" id="rptAvgSpend">-</div><div class="muted" id="rptAvgSpendNote" style="font-size:11px;margin-top:2px">nothing logged yet</div></div>
+        <div class="card"><div class="muted" style="font-size:12px" id="rptAvgSpendLabel">Spent in a typical month</div><div class="big" id="rptAvgSpend">-</div><div class="muted" id="rptAvgSpendNote" style="font-size:12px;margin-top:2px">nothing logged yet</div></div>
       </div>
 
       <!-- Monthly report, generated by tools/monthly-report.js on the server machine -->
@@ -2023,13 +1905,13 @@
           <span class="info-icon" tabindex="0" role="button" aria-expanded="false" data-info="insightsExplainer" title="A plain-English write-up of a finished month, written once the month ends by an AI model on a computer belonging to the person who runs this app. The figures beside it are counted directly from your logged spending, so they are exact; the paragraph underneath is AI-written from those same figures and is labelled as such. It only covers what you actually logged, so a quiet month usually means less was recorded, not that nothing was spent.">i</span>
         </div>
         <p class="explainer hidden" id="insightsExplainer">A plain-English write-up of a finished month, written once the month ends by an AI model on a computer belonging to the person who runs this app. The figures beside it are counted directly from your logged spending, so they are exact; the paragraph underneath is AI-written from those same figures and is labelled as such. It only covers what you actually logged, so a quiet month usually means less was recorded, not that nothing was spent.</p>
-        <p class="muted" id="insightsPeriod" style="font-size:12px;margin:2px 0 10px"></p>
+        <p class="muted caption" id="insightsPeriod" style="margin:4px 0 12px"></p>
         <!-- Counted in code from the same month's expenses, never parsed back
              out of the AI paragraph below - so the numbers on show are exact
              even when the prose is not. -->
         <div class="totals" id="insightsFigures"></div>
-        <p class="muted" id="insightsByline" style="font-size:11px;margin:0 0 4px"></p>
-        <div id="insightsBody" style="font-size:15.5px;line-height:1.6;white-space:pre-wrap" class="muted">No monthly reports yet.</div>
+        <p class="muted caption" id="insightsByline" style="margin:0 0 4px"></p>
+        <div id="insightsBody" style="line-height:1.6;white-space:pre-wrap" class="muted text-sm">No monthly reports yet.</div>
         <!-- What stood out. Counted in app/wiki.js, never written by a model,
              and deliberately only things a chart cannot show: a month well
              clear of the median (with the user's own note on it if there is
@@ -2068,15 +1950,15 @@
            not every balance change. Scrollable so a busy month doesn't push
            every chart below it far down the page - see renderReports (app.js). -->
       <div class="card" id="rptExpListCard">
-        <div class="topbar" style="margin-bottom:4px">
+        <div class="topbar">
           <h2 id="rptExpListTitle">Expense log</h2>
-          <div class="row" style="width:auto;gap:6px">
+          <div class="row" style="width:auto;gap:8px">
             <button class="secondary btn-xs" id="exportCsvBtn">CSV</button>
             <button class="secondary btn-xs" id="exportPdfBtn">Print / PDF</button>
           </div>
         </div>
-        <p class="muted" style="font-size:12px;margin:4px 0 0">Tap an expense to edit or recategorize.</p>
-        <p class="muted" id="rptExpListNote" style="font-size:12px;margin:4px 0 0"></p>
+        <p class="muted" style="margin:4px 0 0">Tap an expense to edit or recategorize.</p>
+        <p class="muted" id="rptExpListNote" style="margin:4px 0 0"></p>
         <div id="rptExpList" class="scroll-list" style="margin-top:8px"></div>
       </div>
 
@@ -2090,7 +1972,7 @@
           <span class="info-icon" tabindex="0" role="button" data-info="breakdownExplainer" title="The same month's spending, split three ways. Use the buttons to switch between what you spent it on, which account it came out of, and how you paid.">i</span>
         </div>
         <p class="muted explainer hidden" id="breakdownExplainer">The same month's spending, split three ways. Use the buttons to switch between what you spent it on, which account it came out of, and how you paid.</p>
-        <div class="row" id="breakdownTabs" style="gap:6px;margin:8px 0 10px">
+        <div class="row" id="breakdownTabs" style="gap:8px;margin:8px 0 12px">
           <button class="subtab-pill" data-breakdown="cat">What on</button>
           <button class="subtab-pill" data-breakdown="acct">Which account</button>
           <button class="subtab-pill" data-breakdown="pay">How paid</button>
@@ -2131,14 +2013,14 @@
       <div class="card" id="trendCard">
         <div class="card-head">
           <h2 id="trendCardTitle">Money in and out</h2>
-          <span class="info-icon" tabindex="0" role="button" data-info="incExpExplainer" title="What came in against what went out, for each of the last six months. Green is money in, blue is money out.">i</span>
+          <span class="info-icon" tabindex="0" role="button" data-info="incExpExplainer" title="What came in against what went out, for each of the last six months. Yellow is money in, blue is money out.">i</span>
         </div>
-        <p class="muted explainer hidden" id="incExpExplainer">What came in against what went out, for each of the last six months. Green is money in, blue is money out.</p>
+        <p class="muted explainer hidden" id="incExpExplainer">What came in against what went out, for each of the last six months. Yellow is money in, blue is money out.</p>
         <div class="chartbox"><canvas id="incomeExpenseChart"></canvas></div>
         <!-- Deliberately no color/threshold framing - a plain number, same
              restraint as the Liabilities
              card's credit-utilization line. -->
-        <p class="muted" style="font-size:12px;margin:8px 0 0"><span id="savingsRateLabel">Of what you earned this month, you kept:</span> <strong id="savingsRateStat">-</strong></p>
+        <p class="muted" style="margin:8px 0 0"><span id="savingsRateLabel">Of what you earned this month, you kept:</span> <strong id="savingsRateStat">-</strong></p>
       </div>
 
       <!-- Reconstructed from expenses + account_activity (see
@@ -2147,12 +2029,12 @@
            this page, since a balance history spans an account's whole
            lifetime. -->
       <div class="card">
-        <div class="topbar" style="margin-bottom:6px">
+        <div class="topbar">
           <h2>Account balance history</h2>
           <select id="historyAccountSelect" aria-label="Account to chart" style="width:auto;font-size:12px"></select>
         </div>
         <div class="chartbox short"><canvas id="historyChart"></canvas></div>
-        <p class="muted" id="historyNote" style="margin-top:6px"></p>
+        <p class="muted" id="historyNote" style="margin-top:8px"></p>
       </div>
 
 
@@ -2166,7 +2048,7 @@
       <div class="card">
         <h2>Net worth trend</h2>
         <div class="chartbox short"><canvas id="netWorthTrendChart"></canvas></div>
-        <p class="muted" id="netWorthTrendEmpty" style="font-size:12px;margin:6px 0 0">Not enough history yet, check back after using the app on a few different days.</p>
+        <p class="muted" id="netWorthTrendEmpty" style="margin:8px 0 0">Not enough history yet, check back after using the app on a few different days.</p>
       </div>
 
       <div id="rptEmpty" class="card hidden"><p class="muted" style="margin:0" id="rptEmptyText">No expenses in this month yet.</p></div>
@@ -2210,10 +2092,10 @@
           <span class="info-icon" tabindex="0" role="button" data-info="safeToSpendExplainer" title="What's left across the categories you've set a monthly limit for, minus what you have already committed to this month: bills due before the month ends, and anything you are setting aside. Going over on a category does count against it, and the card says so underneath.">i</span>
         </div>
         <p class="muted explainer hidden" id="safeToSpendExplainer">What's left across the categories you've set a monthly limit for, minus what you have already committed to this month: bills due before the month ends, and anything you are setting aside. Going over on a category does count against it, and the card says so underneath.</p>
-        <div id="safeToSpendEmpty"><p class="muted" style="font-size:13px;margin:8px 0 0">Set a budget below to see how much you have left to spend safely.</p></div>
+        <div id="safeToSpendEmpty"><p class="muted" style="margin:8px 0 0">Set a budget below to see how much you have left to spend safely.</p></div>
         <div id="safeToSpendBody" class="hidden">
           <div class="big" id="safeToSpendAmount" style="font-size:30px;margin-top:4px">$0</div>
-          <p class="muted text-xs" id="safeToSpendNote" style="margin:4px 0 0"></p>
+          <p class="muted" id="safeToSpendNote" style="margin:4px 0 0"></p>
           <!-- Overspend is named in words, never left as only a smaller
                total - the number alone cannot tell you WHY it shrank. -->
           <p class="text-xs danger hidden" id="safeToSpendOverspent" style="margin:4px 0 0"></p>
@@ -2231,12 +2113,12 @@
           <span class="info-icon" tabindex="0" role="button" data-info="sinkingFundsExplainer" title="For costs that don't come every month, car registration, an annual insurance bill, holiday gifts. Give it a total and a date, and the app works out how much to set aside each month so the bill is already covered when it lands. Nothing here moves your money; it only keeps track of what you've set aside.">i</span>
         </div>
         <p class="muted explainer hidden" id="sinkingFundsExplainer">For costs that don't come every month, car registration, an annual insurance bill, holiday gifts. Give it a total and a date, and the app works out how much to set aside each month so the bill is already covered when it lands. Nothing here moves your money; it only keeps track of what you've set aside.</p>
-        <div id="sinkingFundsList" style="margin-top:8px"><p class="muted" style="font-size:13px">Nothing being saved for yet.</p></div>
-        <button class="secondary btn-xs" id="addFundBtn" style="margin-top:10px">+ Add something to save for</button>
+        <div id="sinkingFundsList" style="margin-top:8px"><p class="muted">Nothing being saved for yet.</p></div>
+        <button class="secondary btn-xs" id="addFundBtn">+ Add something to save for</button>
       </div>
 
       <div class="card hidden" id="fundForm">
-        <div class="topbar" style="margin-bottom:6px"><h2 id="fundFormTitle">New thing to save for</h2></div>
+        <div class="topbar"><h2 id="fundFormTitle">New thing to save for</h2></div>
         <label for="fundName">What is it for (required)</label>
         <input id="fundName" maxlength="200" placeholder="Car registration" />
         <div class="row">
@@ -2245,7 +2127,7 @@
         </div>
         <label for="fundDate">Needed by</label>
         <input id="fundDate" type="date" />
-        <p class="muted text-xs" id="fundDateNote" style="margin:4px 0 0">Add a date and the app can tell you how much to put aside each month. Without one it just tracks progress.</p>
+        <p class="muted" id="fundDateNote" style="margin:4px 0 0">Add a date and the app can tell you how much to put aside each month. Without one it just tracks progress.</p>
         <label for="fundNotes">Notes</label>
         <input id="fundNotes" maxlength="2000" placeholder="e.g. renewal is every October" />
         <div class="stack-3"></div>
@@ -2273,19 +2155,19 @@
       <div class="card" id="budgetsCard">
         <div class="card-head">
           <h2>Budgets</h2>
-          <span class="info-icon" tabindex="0" role="button" data-info="budgetsExplainer" title="A limit is a ceiling, not a target to spend up to. A category's bar turns amber at 90 percent and red once over, and the words beside it say the same thing so colour is never carrying it alone. This always means the current real-world month, whatever month the Reports page is showing. Tagging a category as a need, a want, or savings shows how your budgeted money splits between the three, and how much of each you have actually spent, so you can see whether the plan is holding. It is a share of what you have budgeted, not of your income, and the app never fills in a target for you. Savings has no spent figure when it comes from Saving up for something: money you set aside there is kept as a running total rather than dated, so there is no way to say how much went in this month, and showing zero would be wrong for anyone who did put money aside.">i</span>
+          <span class="info-icon" tabindex="0" role="button" data-info="budgetsExplainer" title="A limit is a ceiling, not a target to spend up to. A category's bar turns orange at 90 percent and red once over, and the words beside it say the same thing so colour is never carrying it alone. This always means the current real-world month, whatever month the Reports page is showing. Tagging a category as a need, a want, or savings shows how your budgeted money splits between the three, and how much of each you have actually spent, so you can see whether the plan is holding. It is a share of what you have budgeted, not of your income, and the app never fills in a target for you. Savings has no spent figure when it comes from Saving up for something: money you set aside there is kept as a running total rather than dated, so there is no way to say how much went in this month, and showing zero would be wrong for anyone who did put money aside.">i</span>
         </div>
-        <p class="muted explainer hidden" id="budgetsExplainer">A limit is a ceiling, not a target to spend up to. A category's bar turns amber at 90 percent and red once over, and the words beside it say the same thing so colour is never carrying it alone. This always means the current real-world month, whatever month the Reports page is showing. Tagging a category as a need, a want, or savings shows how your budgeted money splits between the three, and how much of each you have actually spent, so you can see whether the plan is holding. It is a share of what you have budgeted, not of your income, and the app never fills in a target for you. Savings has no spent figure when it comes from Saving up for something: money you set aside there is kept as a running total rather than dated, so there is no way to say how much went in this month, and showing zero would be wrong for anyone who did put money aside.</p>
-        <p class="muted" style="font-size:12px;margin:4px 0 0">Monthly limit per category, for the current month.</p>
+        <p class="muted explainer hidden" id="budgetsExplainer">A limit is a ceiling, not a target to spend up to. A category's bar turns orange at 90 percent and red once over, and the words beside it say the same thing so colour is never carrying it alone. This always means the current real-world month, whatever month the Reports page is showing. Tagging a category as a need, a want, or savings shows how your budgeted money splits between the three, and how much of each you have actually spent, so you can see whether the plan is holding. It is a share of what you have budgeted, not of your income, and the app never fills in a target for you. Savings has no spent figure when it comes from Saving up for something: money you set aside there is kept as a running total rather than dated, so there is no way to say how much went in this month, and showing zero would be wrong for anyone who did put money aside.</p>
+        <p class="muted" style="margin:4px 0 0">Monthly limit per category, for the current month.</p>
         <!-- Hidden until something is tagged. An untagged set has no honest
              split to state, so the card simply does not claim one. -->
-        <div id="budgetSplit" class="hidden" style="margin-top:10px"></div>
-        <div id="budgetsList" style="margin-top:16px"><p class="muted" style="font-size:13px">No budgets set yet. Set one below to cap what you spend on a category each month.</p></div>
+        <div id="budgetSplit" class="hidden" style="margin-top:12px"></div>
+        <div id="budgetsList" style="margin-top:16px"><p class="muted">No budgets set yet. Set one below to cap what you spend on a category each month.</p></div>
         <!-- Wraps rather than squeezing. A fourth control took each field to
              71px at 375px, where "Monthly limit" rendered as "Mor" and "Not
              set" as "No" - a placeholder nobody can read is not a label. Two
              per line on a phone, one line on anything wider. -->
-        <div class="row" style="margin-top:10px;flex-wrap:wrap">
+        <div class="row" style="margin-top:12px;flex-wrap:wrap">
           <select id="budgetCategory" aria-label="Category to set a limit for" style="flex:1;min-width:130px"></select>
           <input id="budgetLimit" aria-label="Monthly limit" type="number" step="0.01" inputmode="decimal" placeholder="Monthly limit" style="flex:1;min-width:130px" />
           <!-- Optional, and it stays optional: "Shopping" and "Other" are
@@ -2297,7 +2179,7 @@
             <option value="want">Want</option>
             <option value="savings">Savings</option>
           </select>
-          <button class="btn-xs" id="saveBudgetBtn">Set</button>
+          <button class="btn-sm" id="saveBudgetBtn">Set</button>
         </div>
       </div>
 
@@ -2305,7 +2187,7 @@
            has one, rather than as a permanently-visible paragraph - see
            wireInfoIcons(). -->
       <div class="card" id="forecastCard">
-        <div class="topbar" style="margin-bottom:6px">
+        <div class="topbar">
           <div class="card-head">
             <h2>Cash flow forecast</h2>
             <span class="info-icon" tabindex="0" role="button" data-info="forecastExplainer" title="Where one account is heading over the next 30 days, built only from bills and pay you have already entered. It never guesses your day-to-day spending, so treat the line as the best case rather than a prediction. Pick an account you owe money on and it projects what you would owe instead.">i</span>
@@ -2317,7 +2199,7 @@
         <!-- Written by renderCashFlowForecast: the wording changes with the
              account, since a rising line means opposite things for money you
              hold and money you owe. -->
-        <p class="muted" id="forecastNote" style="font-size:12px;margin:8px 0 0">The next 30 days, using only bills and pay you have already told the app about. It does not try to guess your everyday spending.</p>
+        <p class="muted" id="forecastNote" style="margin:8px 0 0">The next 30 days, using only bills and pay you have already told the app about. It does not try to guess your everyday spending.</p>
       </div>
     </div>
 
@@ -2342,7 +2224,7 @@
            and a card with nothing to say is hidden rather than given a tab of
            its own. Both panels stay in the DOM and toggle with .hidden, so no
            render function has to know which tab is showing. -->
-      <div class="row" id="investTabBar" style="gap:10px;margin:6px 0 18px">
+      <div class="row" id="investTabBar" style="gap:12px;margin:8px 0 16px">
         <!-- No id here on purpose: wireSubTabs assigns "<panel>-tab" so the
              panel's aria-labelledby can point at it, exactly as it does for
              the three pill groups, which likewise carry none in markup. -->
@@ -2373,7 +2255,7 @@
               <span class="info-icon" tabindex="0" role="button" data-info="marketOverviewExplainer" title="Each index is followed through a fund that tracks it closely, because the index levels themselves need a paid data feed. The figure is that fund's move for the day, refreshed every 15 minutes while the market is open.">i</span>
             </div>
             <p class="muted explainer hidden" id="marketOverviewExplainer">Each index is followed through a fund that tracks it closely, because the index levels themselves need a paid data feed. The figure is that fund's move for the day, refreshed every 15 minutes while the market is open.</p>
-            <p class="muted" id="marketOverviewLiveFreshness" style="font-size:11px;margin:0 0 6px"></p>
+            <p class="muted caption" id="marketOverviewLiveFreshness" style="margin:0 0 8px"></p>
             <div id="marketOverviewList"></div>
           </div>
         <!-- PANEL level, not inside a card, and that placement is the whole
@@ -2382,7 +2264,7 @@
              the "this run failed" banner vanished in exactly the state that
              failure produces. A warning that is only visible when there is
              nothing to warn about is not one. -->
-        <p class="muted" id="trackedAgentFreshness" style="font-size:11px;margin:0 0 2px"></p>
+        <p class="muted caption" id="trackedAgentFreshness" style="margin:0 0 2px"></p>
         <p id="trackedAgentWarning" class="hidden" style="font-size:12px;margin:0 0 8px"></p>
         <!-- ONE card for the user's own list. It used to be a sub-tab holding
              two cards: "Daily recap" (the close, in words) and "Latest on the
@@ -2403,7 +2285,7 @@
           <button type="button" class="secondary btn-sm watchlist-edit-btn">Choose companies</button>
         </div>
         <div class="card hidden" id="trackedCard">
-          <div class="topbar" style="margin-bottom:4px">
+          <div class="topbar">
             <div class="card-head">
               <h2>Companies you track</h2>
               <span class="info-icon" tabindex="0" role="button" data-info="trackedCardExplainer" title="Your own list of companies, not the whole market. While the market is open this shows where they stand right now. After the close it shows a short recap of how they finished. A headline is what was reported that day, not why a price moved.">i</span>
@@ -2412,10 +2294,10 @@
           </div>
           <p class="muted explainer hidden" id="trackedCardExplainer">Your own list of companies, not the whole market. While the market is open this shows where they stand right now. After the close it shows a short recap of how they finished. A headline is what was reported that day, not why a price moved.</p>
           <div id="trackedTodayCard" class="hidden">
-            <p style="font-size:13px;margin:6px 0 4px;font-weight:600" id="marketPulse"></p>
+            <p style="font-size:14px;margin:8px 0 4px;font-weight:600" id="marketPulse"></p>
             <div id="marketMoversSection" class="hidden" style="margin-top:var(--sp-3)">
-              <h3 style="font-size:13px">Their biggest moves</h3>
-              <p class="muted" id="marketMoversFreshness" style="font-size:11px;margin:0 0 8px"></p>
+              <h3 style="font-size:14px">Their biggest moves</h3>
+              <p class="muted" id="marketMoversFreshness" style="margin:0 0 8px"></p>
               <div id="marketMoversList"></div>
             </div>
           </div>
@@ -2426,10 +2308,10 @@
                headline is the day's COVERAGE, never the cause of the move. -->
           <div id="dailyRecapCard" class="hidden" style="margin-top:var(--sp-4)">
             <div class="card-head">
-              <h3 style="font-size:13px">Daily recap</h3>
+              <h3 style="font-size:14px">Daily recap</h3>
               <span class="info-icon" tabindex="0" role="button" data-info="dailyRecapExplainer" title="A short written recap of the trading day, built from the day's real price moves, headlines published about the companies you track, and headlines about the market as a whole. Coverage is what was reported that day, not necessarily why a price moved.">i</span>
             </div>
-            <p class="muted" style="font-size:12px;margin:4px 0 2px" id="dailyRecapDate"></p>
+            <p class="muted caption" style="margin:4px 0 2px" id="dailyRecapDate"></p>
             <p class="muted explainer hidden" id="dailyRecapExplainer">A short written recap of the trading day, built from the day's real price moves, headlines published about the companies you track, and headlines about the market as a whole. Coverage is what was reported that day, not necessarily why a price moved.</p>
             <!-- Two counts, each with its own arrow, and each opening the
                  list of exactly which companies it counted. Built in app.js
@@ -2437,23 +2319,23 @@
                  behind it must render as plain text, not as a control that
                  does nothing when pressed. -->
             <div id="dailyRecapBreadth"></div>
-            <p class="muted" id="dailyRecapBreadthNote" style="font-size:var(--fs-xs);margin:0 0 var(--sp-2)"></p>
+            <p class="muted" id="dailyRecapBreadthNote" style="margin:0 0 var(--sp-2)"></p>
             <div id="dailyRecapBreadthList" class="hidden" style="margin:0 0 var(--sp-3)"></div>
-            <p class="muted" id="dailyRecapFreshness" style="font-size:11px;margin:0 0 2px"></p>
+            <p class="muted caption" id="dailyRecapFreshness" style="margin:0 0 2px"></p>
             <p id="dailyRecapWarning" class="hidden" style="font-size:12px;margin:0 0 8px"></p>
-            <p style="font-size:15.5px;line-height:1.6;margin:8px 0 10px" id="dailyRecapSummary"></p>
+            <p style="font-size:16px;line-height:1.6;margin:8px 0 12px" id="dailyRecapSummary"></p>
             <!-- Market-wide coverage. Needs no model, so it is the one part
                  of this card that explains the day's broader move even when
                  the AI summary is missing, which is the common case. -->
             <div id="dailyRecapContext" class="hidden" style="margin:0 0 12px">
-              <p class="muted" style="font-size:12px;margin:0 0 4px">What was being reported about the market today</p>
+              <p class="muted" style="margin:0 0 4px">What was being reported about the market today</p>
               <div id="dailyRecapContextList"></div>
             </div>
             <div id="dailyRecapMovers"></div>
           </div>
             <div id="marketNewsSection" class="hidden" style="margin-top:var(--sp-4)">
               <div class="card-head">
-                <h3 style="font-size:13px">In the news</h3>
+                <h3 style="font-size:14px">In the news</h3>
                 <span class="info-icon" tabindex="0" role="button" data-info="trackedNewsExplainer" title="Recent stories about the companies you track, taken from each company's own news feed rather than a general one. When the app has managed to read the mood of that coverage it says so above them; when it hasn't, the headlines still stand on their own. It reports what was published, not a prediction, and not a recommendation.">i</span>
               </div>
               <p class="muted explainer hidden" id="trackedNewsExplainer">Recent stories about the companies you track, taken from each company's own news feed rather than a general one. When the app has managed to read the mood of that coverage it says so above them; when it hasn't, the headlines still stand on their own. It reports what was published, not a prediction, and not a recommendation.</p>
@@ -2461,7 +2343,7 @@
                 <span id="marketSentimentDot" style="width:8px;height:8px;border-radius:50%;flex:none"></span>
                 <span id="marketSentimentLabel" style="font-weight:600"></span>
               </div>
-              <p class="muted" id="marketSentimentReason" style="font-size:12px;margin:0 0 10px"></p>
+              <p class="muted" id="marketSentimentReason" style="margin:0 0 12px"></p>
               <div id="marketNewsList"></div>
             </div>
         </div>
@@ -2480,11 +2362,11 @@
             <h2>Biggest movers</h2>
             <span class="info-icon" tabindex="0" role="button" data-info="marketMoversExplainer" title="The largest single-day moves anywhere in the US market, not just among the stocks you track. These are usually small companies, and big swings in them are common and often reverse.">i</span>
           </div>
-          <p class="muted" style="font-size:12px;margin:4px 0 2px" id="marketMoversDate"></p>
+          <p class="muted caption" style="margin:4px 0 2px" id="marketMoversDate"></p>
           <p class="muted explainer hidden" id="marketMoversExplainer">The largest single-day moves anywhere in the US market, not just among the stocks you track. These are usually small companies, and big swings in them are common and often reverse.</p>
-          <p style="font-size:15.5px;line-height:1.5;margin:8px 0 10px" id="marketMoversSummary"></p>
+          <p style="font-size:16px;line-height:1.5;margin:8px 0 12px" id="marketMoversSummary"></p>
           <div id="marketMoversGainers"></div>
-          <div id="marketMoversLosers" style="margin-top:10px"></div>
+          <div id="marketMoversLosers" style="margin-top:12px"></div>
           </div>
       </div>
 
@@ -2498,8 +2380,8 @@
         <!-- Two tiles, not four: today's change rides under the value and what
              you paid rides under the gain, which is what each is read against. -->
         <div class="totals">
-          <div class="card"><div class="muted" style="font-size:12px">Total value</div><div class="big" id="investTotalValue">$0</div><div class="muted" id="investTodayChange" style="font-size:11px;margin-top:2px"></div></div>
-          <div class="card"><div class="muted" style="font-size:12px">Gain or loss</div><div class="big" id="investTotalGainLoss">$0</div><div class="muted" id="investTotalCostBasis" style="font-size:11px;margin-top:2px"></div></div>
+          <div class="card"><div class="muted" style="font-size:12px">Total value</div><div class="big" id="investTotalValue">$0</div><div class="muted" id="investTodayChange" style="font-size:12px;margin-top:2px"></div></div>
+          <div class="card"><div class="muted" style="font-size:12px">Gain or loss</div><div class="big" id="investTotalGainLoss">$0</div><div class="muted" id="investTotalCostBasis" style="font-size:12px;margin-top:2px"></div></div>
         </div>
         <!-- ONE card where there were three: the daily health check, the full
              full-history value chart (the health check drew a second, smaller
@@ -2514,9 +2396,9 @@
           <!-- One snapshot per calendar day the app was actually opened
                (snapshotPortfolioIfNeeded) - no cron or server for a static
                PWA, so a day the app wasn't opened simply has no row. -->
-          <div class="chartbox short hidden" id="investTrendBox" style="margin-top:10px"><canvas id="investTrendChart"></canvas></div>
-          <p class="muted" id="investTrendEmpty" style="font-size:12px;margin:6px 0 0">Not enough history yet, check back after using the app on a few different days.</p>
-          <div id="investHealthList" style="margin-top:10px"></div>
+          <div class="chartbox short hidden" id="investTrendBox" style="margin-top:12px"><canvas id="investTrendChart"></canvas></div>
+          <p class="muted" id="investTrendEmpty" style="margin:8px 0 0">Not enough history yet, check back after using the app on a few different days.</p>
+          <div id="investHealthList" style="margin-top:12px"></div>
           <!-- The user's OWN end-of-day note (portfolio_recaps, 75), written
                client-side after the close by the self-hosted model, never a
                cloud one, because it names what someone owns. Every figure in
@@ -2526,12 +2408,12 @@
                below, so with no paragraph this shows nothing at all. -->
           <div id="portfolioRecapCard" class="hidden" style="margin-top:var(--sp-4)">
             <div class="card-head">
-              <h3 style="font-size:13px">Today's note</h3>
+              <h3 style="font-size:14px">Today's note</h3>
               <span class="info-icon" tabindex="0" role="button" data-info="portfolioRecapExplainer" title="A short written note about how the things you own did on the last day the market was open. Every figure is worked out by this app. The wording comes from an AI model on a computer belonging to the person who runs this app, not from an AI company. A day you don't open the app after the close simply has no note.">i</span>
             </div>
-            <p class="muted" style="font-size:12px;margin:4px 0 2px" id="portfolioRecapDate"></p>
+            <p class="muted caption" style="margin:4px 0 2px" id="portfolioRecapDate"></p>
             <p class="muted explainer hidden" id="portfolioRecapExplainer">A short written note about how the things you own did on the last day the market was open. Every figure is worked out by this app. The wording comes from an AI model on a computer belonging to the person who runs this app, not from an AI company. A day you don't open the app after the close simply has no note.</p>
-            <p style="font-size:15.5px;line-height:1.6;margin:8px 0 0" id="portfolioRecapSummary"></p>
+            <p style="font-size:16px;line-height:1.6;margin:8px 0 0" id="portfolioRecapSummary"></p>
           </div>
         </div>
       </div>
@@ -2540,7 +2422,7 @@
                one (a blended 401(k), say) just shows its value. Explanation
                text (if tools/price-agent.js found one) shows under the row. -->
           <div class="card" id="investHoldingsCard">
-            <div class="topbar" style="margin-bottom:4px">
+            <div class="topbar">
               <div class="card-head">
                 <h2>Holdings</h2>
                 <span class="info-icon" tabindex="0" role="button" data-info="holdingsExplainer" title="Record the specific stocks, funds or coins you bought. An account's value is the total of its holdings.">i</span>
@@ -2591,17 +2473,17 @@
               <div class="row hidden" id="holdingDollarAmountRow">
                 <div><label for="holdingDollarAmount">Amount to invest</label><input id="holdingDollarAmount" type="number" step="0.01" inputmode="decimal" placeholder="500" /></div>
               </div>
-              <p class="muted" id="holdingLivePriceStatus" style="font-size:12px;margin:2px 0 8px"></p>
+              <p class="muted" id="holdingLivePriceStatus" style="margin:4px 0 8px"></p>
               <div class="row">
                 <div><label id="holdingCostBasisLabel" for="holdingCostBasis">Price per share</label><input id="holdingCostBasis" type="number" step="0.01" inputmode="decimal" placeholder="What you paid per share" /></div>
               </div>
-              <p class="muted" id="holdingTotalCost" style="font-size:12px;margin:2px 0 8px"></p>
+              <p class="muted" id="holdingTotalCost" style="margin:4px 0 8px"></p>
               <label for="holdingFundingAccount">Paid from (optional)</label>
               <select id="holdingFundingAccount"></select>
-              <p class="muted" style="font-size:12px;margin:2px 0 8px">If selected, this purchase is deducted from and checked against that account's balance, only for money actually being added (buying more shares), never for editing a holding down.</p>
+              <p class="muted" style="margin:4px 0 8px">If selected, this purchase is deducted from and checked against that account's balance, only for money actually being added (buying more shares), never for editing a holding down.</p>
               <label for="holdingBucket">Group it belongs to (optional)</label>
               <select id="holdingBucket"></select>
-              <p class="muted" style="font-size:12px;margin:8px 0 0">Price per share fills in automatically once a live price is available for the ticker, edit it if you paid a different amount. Once priced, shares x live price is what actually shows as this holding's value.</p>
+              <p class="muted" style="margin:8px 0 0">Price per share fills in automatically once a live price is available for the ticker, edit it if you paid a different amount. Once priced, shares x live price is what actually shows as this holding's value.</p>
               <div style="height:8px"></div>
               <div class="row">
                 <button id="saveHoldingBtn">Save holding</button>
@@ -2612,8 +2494,8 @@
                  a hint about reordering means nothing beside a list of one,
                  and renderInvestments() toggles it from whether any handle
                  was drawn rather than from a second count of its own. -->
-            <p class="muted text-xs stack-2 hidden" id="investReorderHint">Drag a holding by its handle to reorder it within its account. You can also tap that handle and use the up and down arrow keys. The order is saved as you go and is yours alone, it changes nothing about what anything is worth.</p>
-            <div id="investHoldingsList" style="margin-top:8px"><p class="muted" style="font-size:13px">Nothing here yet. Add an investment account from Things you have, on the Log page.</p></div>
+            <p class="muted stack-2 hidden" id="investReorderHint">Drag a holding by its handle to reorder it within its account. You can also tap that handle and use the up and down arrow keys. The order is saved as you go and is yours alone, it changes nothing about what anything is worth.</p>
+            <div id="investHoldingsList" style="margin-top:8px"><p class="muted">Nothing here yet. Add an investment account from Things you have, on the Log page.</p></div>
             <!-- A drag has a visible result; a keyboard move needs saying out
                  loud. Separate from toast() because an arrow key held down
                  would flood the shared live region. -->
@@ -2637,7 +2519,7 @@
               <div><div class="muted" style="font-size:12px">This year</div><div id="realizedYtd" style="font-size:18px;font-weight:600">-</div></div>
               <div><div class="muted" style="font-size:12px">All time</div><div id="realizedAllTime" style="font-size:18px;font-weight:600">-</div></div>
             </div>
-            <p class="muted" id="realizedDetail" style="font-size:12px;margin:8px 0 0"></p>
+            <p class="muted" id="realizedDetail" style="margin:8px 0 0"></p>
           </div>
   <!-- Base 2026 IRS limits only (no catch-up, no income phase-outs) -
                see docs/bank-account-types-research.md §9b.6 and §9b.7 for the
@@ -2661,7 +2543,7 @@
                only ever shown back to you as numbers. Nothing here ever
                suggests what to buy. -->
           <div class="card hidden" id="investTargetCard">
-            <div class="topbar" style="margin-bottom:0">
+            <div class="topbar">
               <div class="card-head">
                 <h2>Your target mix</h2>
                 <span class="info-icon" tabindex="0" role="button" data-info="targetExplainer" title="Set your own target mix and see how far off you are, this never picks investments for you.">i</span>
@@ -2677,15 +2559,15 @@
               <option value="moderate">Moderate</option>
               <option value="aggressive">Aggressive</option>
             </select>
-            <div id="investTargetsList" style="margin-top:12px"><p class="muted" style="font-size:13px">No targets set yet. Set one below to compare where your money is against where you want it.</p></div>
+            <div id="investTargetsList" style="margin-top:12px"><p class="muted">No targets set yet. Set one below to compare where your money is against where you want it.</p></div>
             <!-- Written by renderInvestments: each target is valid on its own
                  but the set can still add to more than 100%, which makes every
                  dollar gap below measure toward an impossible mix. -->
-            <p class="text-xs hidden" id="investTargetTotal" style="margin:6px 0 0"></p>
-            <div class="row" style="margin-top:10px">
+            <p class="text-xs hidden" id="investTargetTotal" style="margin:8px 0 0"></p>
+            <div class="row" style="margin-top:12px">
               <select id="investTargetBucket" aria-label="Investment type" style="flex:1"></select>
               <input id="investTargetPercent" aria-label="Target percentage" type="number" step="0.1" min="0" max="100" inputmode="decimal" placeholder="Target %" style="flex:1" />
-              <button class="btn-xs" id="saveInvestTargetBtn">Set</button>
+              <button class="btn-sm" id="saveInvestTargetBtn">Set</button>
             </div>
             </div>
           </div>
@@ -2696,7 +2578,7 @@
            Cash. amount/date only - kind='contribution' is what tells this
            apart from an ordinary asset_adjust (app.js). -->
       <div id="contributionForm" class="hidden" style="margin-bottom:12px;padding:12px;background:var(--panel-2);border-radius:10px">
-        <div class="topbar" style="margin-bottom:6px"><h2 id="contributionLabel">Log a contribution</h2></div>
+        <div class="topbar"><h2 id="contributionLabel">Log a contribution</h2></div>
         <div class="row">
           <div><label for="contributionAmount">Amount</label><input id="contributionAmount" type="number" step="0.01" inputmode="decimal" placeholder="500" /></div>
           <div><label for="contributionDate">Date</label><input id="contributionDate" type="date" /></div>
@@ -2737,25 +2619,25 @@
       <div id="tripLoadError"></div>
       <div id="tripReportBody">
         <div class="totals">
-          <div class="card"><div class="muted" style="font-size:12px">Spent in all</div><div class="big" id="tripTotal">$0</div><div class="muted" id="tripTotalNote" style="font-size:11px;margin-top:2px"></div></div>
-          <div class="card"><div class="muted" style="font-size:12px" id="tripPerDayLabel">Per day while there</div><div class="big" id="tripPerDay">-</div><div class="muted" id="tripPerDayNote" style="font-size:11px;margin-top:2px"></div></div>
-          <div class="card"><div class="muted" style="font-size:12px">Days</div><div class="big" id="tripDays">-</div><div class="muted" id="tripDaysNote" style="font-size:11px;margin-top:2px"></div></div>
+          <div class="card"><div class="muted" style="font-size:12px">Spent in all</div><div class="big" id="tripTotal">$0</div><div class="muted" id="tripTotalNote" style="font-size:12px;margin-top:2px"></div></div>
+          <div class="card"><div class="muted" style="font-size:12px" id="tripPerDayLabel">Per day while there</div><div class="big" id="tripPerDay">-</div><div class="muted" id="tripPerDayNote" style="font-size:12px;margin-top:2px"></div></div>
+          <div class="card"><div class="muted" style="font-size:12px">Days</div><div class="big" id="tripDays">-</div><div class="muted" id="tripDaysNote" style="font-size:12px;margin-top:2px"></div></div>
         </div>
-        <p class="muted" id="tripOutside" style="font-size:13px;margin:4px 0 0"></p>
+        <p class="muted" id="tripOutside" style="margin:4px 0 0"></p>
         <div id="tripBudget" class="hidden" style="margin-top:12px"></div>
         <div id="tripUntagged" class="hidden" style="margin-top:12px"></div>
-        <div id="tripEmpty" class="hidden"><p class="muted" style="font-size:13px;margin:12px 0 0">Nothing is tagged to this trip yet. Pick it in the Trip box when you add an expense, or tick expenses in Recent History and use Set trip.</p></div>
+        <div id="tripEmpty" class="hidden"><p class="muted" style="margin:12px 0 0">Nothing is tagged to this trip yet. Pick it in the Trip box when you add an expense, or tick expenses in Recent History and use Set trip.</p></div>
         <div id="tripDetail">
           <h3 class="trip-h">Day by day</h3>
           <div class="chartbox short"><canvas id="tripDayChart"></canvas></div>
-          <p class="muted" id="tripDayNote" style="font-size:12px;margin:6px 0 0"></p>
+          <p class="muted" id="tripDayNote" style="margin:8px 0 0"></p>
           <h3 class="trip-h">By category</h3>
           <div id="tripCategories" style="margin-top:8px"></div>
           <h3 class="trip-h">Which account paid</h3>
           <div id="tripAccounts" style="margin-top:8px"></div>
           <div id="tripCurrencySection" class="hidden">
             <h3 class="trip-h">Paid in other currencies</h3>
-            <p class="muted" style="font-size:12px;margin:2px 0 6px">As you entered them. The dollar figures are what was charged, and the totals above use those.</p>
+            <p class="muted" style="margin:4px 0 8px">As you entered them. The dollar figures are what was charged, and the totals above use those.</p>
             <div id="tripCurrencies"></div>
           </div>
           <h3 class="trip-h">Biggest expenses</h3>
@@ -2769,18 +2651,18 @@
 
   <div id="exportModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
     <div class="sheet">
-      <div class="topbar" style="margin-bottom:6px">
+      <div class="topbar">
         <strong id="exportModalTitle">Export</strong>
         <button class="secondary btn-sm" id="exportModalClose">Close</button>
       </div>
-      <p class="muted text-sm" id="exportModalWhat"></p>
+      <p class="muted" id="exportModalWhat"></p>
       <label for="exportFormat">File type</label>
       <select id="exportFormat">
         <option value="csv">Spreadsheet (.csv)</option>
         <option value="xlsx">Excel workbook (.xlsx)</option>
         <option value="json">Data file (.json)</option>
       </select>
-      <p class="muted text-sm" id="exportFormatNote" style="margin:6px 0 0"></p>
+      <p class="muted" id="exportFormatNote" style="margin:8px 0 0"></p>
       <div class="stack-4"></div>
       <button id="exportConfirmBtn">Save file</button>
     </div>
@@ -2794,7 +2676,7 @@
   <div id="confirmModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
     <div class="sheet">
       <strong id="confirmModalTitle">Are you sure?</strong>
-      <p id="confirmModalMsg" class="muted" style="font-size:14px;margin:10px 0 18px"></p>
+      <p id="confirmModalMsg" class="muted" style="margin:12px 0 16px"></p>
       <div class="row">
         <button class="secondary" id="confirmModalCancel">Cancel</button>
         <button class="secondary" id="confirmModalOk" style="color:var(--err);border-color:var(--err)">Delete</button>
@@ -2810,7 +2692,7 @@
   <div id="archivedAcctModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="archivedAcctTitle">
     <div class="sheet">
       <div class="topbar"><strong id="archivedAcctTitle">Archived accounts</strong><button class="secondary btn-sm" id="archivedAcctClose">Close</button></div>
-      <p class="muted" style="font-size:12px;margin:6px 0 10px">Accounts you have closed. They stay out of your lists, but what is in them still counts toward what you own.</p>
+      <p class="muted" style="margin:8px 0 12px">Accounts you have closed. They stay out of your lists, but what is in them still counts toward what you own.</p>
       <div id="archivedAcctList"></div>
     </div>
   </div>
@@ -2835,7 +2717,7 @@
       <input id="eDate" type="date" />
       <label for="eTrip">Trip (optional)</label>
       <select id="eTrip"></select>
-      <p class="muted hidden" id="eTripHint" style="font-size:var(--fs-xs);margin:4px 0 0"></p>
+      <p class="muted hidden" id="eTripHint" style="margin:4px 0 0"></p>
       <div class="row hidden" id="eOrigRow">
         <div><label for="eOrigAmount">Paid in local money (optional)</label><input id="eOrigAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
         <div><label for="eOrigCurrency">Currency code</label><input id="eOrigCurrency" maxlength="3" list="currencyList" placeholder="EUR" autocomplete="off" autocapitalize="characters" spellcheck="false" /></div>
@@ -2848,7 +2730,7 @@
            attached to the month it explains. -->
       <label for="eNote">Why was this? (optional)</label>
       <input id="eNote" maxlength="2000" placeholder="e.g. car repair, one-off, not normal spending" />
-      <p class="muted" style="font-size:11px;margin:2px 0 0">If this was unusual, say why. It shows up with the monthly report on the Reports page, so an odd month explains itself later.</p>
+      <p class="muted" style="margin:4px 0 0">If this was unusual, say why. It shows up with the monthly report on the Reports page, so an odd month explains itself later.</p>
       <label style="margin-top:12px"><input type="checkbox" id="eLearn" style="width:auto;margin-right:8px" checked />Remember this category for similar merchants</label>
       <!-- A refund belongs against the purchase it reverses, which is why it
            is reached from here rather than being a third button on the Quick
@@ -2903,7 +2785,7 @@
         <div><label for="tripStart">First day (required)</label><input id="tripStart" type="date" min="2000-01-01" max="2100-12-31" /></div>
         <div><label for="tripEnd">Last day</label><input id="tripEnd" type="date" min="2000-01-01" max="2100-12-31" /></div>
       </div>
-      <p class="muted text-xs" style="margin:4px 0 0">Leave the last day blank while you are still away. Spending dated before the first day counts as booked ahead.</p>
+      <p class="muted" style="margin:4px 0 0">Leave the last day blank while you are still away. Spending dated before the first day counts as booked ahead.</p>
       <label for="tripBudgetInput">Budget for the whole trip (optional)</label>
       <input id="tripBudgetInput" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Leave blank to just keep track" />
       <div style="height:12px"></div>
@@ -2930,7 +2812,7 @@
     <div class="sheet">
       <div class="topbar"><strong id="watchlistTitle">Tracked companies</strong><button class="secondary btn-sm" id="watchlistClose">&#10005;</button></div>
 
-      <p class="muted" style="font-size:12px;margin:4px 0 8px">The Companies you track card on the Market tab is built from this list: where they stand now, the written recap, their biggest moves and the stories about them. The price charts use it too. The rest of the Market tab is the market as a whole and does not depend on it. Changes take effect on the next background price run.</p>
+      <p class="muted" style="margin:4px 0 8px">The Companies you track card on the Market tab is built from this list: where they stand now, the written recap, their biggest moves and the stories about them. The price charts use it too. The rest of the Market tab is the market as a whole and does not depend on it. Changes take effect on the next background price run.</p>
       <div class="row">
       <div style="position:relative">
         <label for="watchlistNewSymbol">Add a symbol</label>
@@ -2939,7 +2821,7 @@
       </div>
       <div><label for="watchlistNewName">Company name (optional)</label><input id="watchlistNewName" maxlength="200" placeholder="apple" autocomplete="off" /></div>
       </div>
-      <p class="muted" style="font-size:11px;margin:2px 0 8px">Start typing a ticker or company name to pick from known symbols, the name fills in for you. Any real ticker can still be typed in by hand if it isn't suggested. A company name helps match news headlines to the right stock; left blank, headline matching falls back to the ticker alone.</p>
+      <p class="muted" style="margin:4px 0 8px">Start typing a ticker or company name to pick from known symbols, the name fills in for you. Any real ticker can still be typed in by hand if it isn't suggested. A company name helps match news headlines to the right stock; left blank, headline matching falls back to the ticker alone.</p>
       <button id="watchlistAddBtn">Add symbol</button>
 
       <!-- Reordering is offered two ways on purpose, not as belt and braces.
@@ -2952,7 +2834,7 @@
            from a keyboard and from a screen reader; a separate pair of
            up/down buttons per row was the alternative and would have put
            three 44px hit boxes in a row that used to hold one. -->
-      <p class="muted text-xs stack-3" id="watchlistReorderHint">Drag a row by its handle to reorder the list. You can also tap a handle and use the up and down arrow keys, which is easier for moving something a long way. The order is saved as you go.</p>
+      <p class="muted stack-3" id="watchlistReorderHint">Drag a row by its handle to reorder the list. You can also tap a handle and use the up and down arrow keys, which is easier for moving something a long way. The order is saved as you go.</p>
       <div id="watchlistList" class="stack-2"></div>
       <!-- A drag has a visible result; a keyboard move needs saying out loud.
            Separate from toast(): this fires on every nudge, and an arrow key
@@ -2971,15 +2853,15 @@
   <div id="priceHistoryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="priceHistoryTitle">
     <div class="sheet">
       <div class="topbar"><strong id="priceHistoryTitle">Price history</strong><button class="secondary btn-sm" id="priceHistoryClose" aria-label="Close price history">&#10005;</button></div>
-      <p class="muted" style="font-size:12px;margin:4px 0 8px">Built from prices this app has recorded itself, so the range grows over time rather than starting with years of backfill.</p>
+      <p class="muted" style="margin:4px 0 8px">Built from prices this app has recorded itself, so the range grows over time rather than starting with years of backfill.</p>
       <div id="priceHistoryError" class="hidden"></div>
       <div id="priceHistoryBody">
         <label for="priceHistorySymbol">Symbol</label>
         <select id="priceHistorySymbol"></select>
-        <div id="priceHistoryRanges" style="display:flex;gap:6px;margin:10px 0 8px;flex-wrap:wrap"></div>
+        <div id="priceHistoryRanges" style="display:flex;gap:8px;margin:12px 0 8px;flex-wrap:wrap"></div>
         <div class="chartbox short"><canvas id="priceHistoryChart"></canvas></div>
-        <p class="muted" id="priceHistoryEmpty" style="font-size:13px;margin:8px 0 0"></p>
-        <p id="priceHistoryRange" style="font-size:13px;margin:8px 0 0"></p>
+        <p class="muted" id="priceHistoryEmpty" style="margin:8px 0 0"></p>
+        <p id="priceHistoryRange" style="font-size:14px;margin:8px 0 0"></p>
         <div id="priceHistoryFundamentals" style="margin-top:8px"></div>
       </div>
     </div>
@@ -2988,7 +2870,7 @@
   <div id="sellHoldingModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sellModalTitle">
     <div class="sheet">
       <div class="topbar"><strong id="sellModalTitle">Sell <span id="sellSymbol"></span></strong><button class="secondary btn-sm" id="sellClose">✕</button></div>
-      <p class="muted" style="font-size:12px;margin:0 0 8px">You hold <strong id="sellHeldQty">0</strong> shares, average cost <strong id="sellAvgCost">$0</strong> each.</p>
+      <p class="muted" style="margin:0 0 8px">You hold <strong id="sellHeldQty">0</strong> shares, average cost <strong id="sellAvgCost">$0</strong> each.</p>
       <label for="sellQuantity">Shares to sell</label>
       <input id="sellQuantity" type="number" step="any" inputmode="decimal" />
       <label for="sellPrice">Price per share</label>
@@ -2997,8 +2879,8 @@
       <input id="sellDate" type="date" />
       <label for="sellAccount">Deposit proceeds into (optional)</label>
       <select id="sellAccount"></select>
-      <p class="muted" style="font-size:11px;margin:2px 0 8px">Leave as None if the cash stayed in the brokerage and isn't tracked here.</p>
-      <p id="sellPreview" style="font-size:13px;margin:8px 0"></p>
+      <p class="muted" style="margin:4px 0 8px">Leave as None if the cash stayed in the brokerage and isn't tracked here.</p>
+      <p id="sellPreview" style="font-size:14px;margin:8px 0"></p>
       <button id="sellConfirmBtn">Record sale</button>
     </div>
   </div>
@@ -3035,13 +2917,13 @@
        refunds exist. -->
   <div id="refundModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="refundTitle">
     <div class="sheet">
-      <div class="topbar"><strong id="refundTitle">Money back</strong><button class="secondary btn-xs" id="refundClose" aria-label="Close">✕</button></div>
-      <p class="muted" style="font-size:var(--fs-xs);margin:0 0 8px" id="refundSub"></p>
+      <div class="topbar"><strong id="refundTitle">Money back</strong><button class="secondary btn-sm" id="refundClose" aria-label="Close">✕</button></div>
+      <p class="muted" style="margin:0 0 8px" id="refundSub"></p>
       <div class="row">
         <div><label for="refundAmount">Amount back (required)</label><input id="refundAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
         <div><label for="refundDate">Date (required)</label><input id="refundDate" type="date" /></div>
       </div>
-      <p class="muted text-xs" style="margin:4px 0 0">This lowers what you spent in that category rather than counting as money coming in, so your budget and your savings rate both stay right. The money goes back to the account you paid from, and the original purchase stays in your history next to it.</p>
+      <p class="muted" style="margin:4px 0 0">This lowers what you spent in that category rather than counting as money coming in, so your budget and your savings rate both stay right. The money goes back to the account you paid from, and the original purchase stays in your history next to it.</p>
       <div style="height:12px"></div>
       <button id="refundConfirmBtn">Record money back</button>
     </div>
@@ -3054,15 +2936,15 @@
        already uses. -->
   <div id="dividendModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="dividendTitle">
     <div class="sheet">
-      <div class="topbar"><strong id="dividendTitle">Dividend received</strong><button class="secondary btn-xs" id="dividendClose" aria-label="Close">✕</button></div>
-      <p class="muted" style="font-size:var(--fs-xs);margin:0 0 8px" id="dividendSub"></p>
+      <div class="topbar"><strong id="dividendTitle">Dividend received</strong><button class="secondary btn-sm" id="dividendClose" aria-label="Close">✕</button></div>
+      <p class="muted" style="margin:0 0 8px" id="dividendSub"></p>
       <div class="row">
         <div><label for="dividendAmount">Amount (required)</label><input id="dividendAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
         <div><label for="dividendDate">Date (required)</label><input id="dividendDate" type="date" /></div>
       </div>
       <label for="dividendAccount">Paid into (required)</label>
       <select id="dividendAccount"></select>
-      <p class="muted text-xs" style="margin:4px 0 0">Money a company paid you for holding its shares. If it was reinvested into more shares rather than paid out as cash, record it by adding to the holding instead, since no money actually left the investment.</p>
+      <p class="muted" style="margin:4px 0 0">Money a company paid you for holding its shares. If it was reinvested into more shares rather than paid out as cash, record it by adding to the holding instead, since no money actually left the investment.</p>
       <div style="height:12px"></div>
       <button id="dividendConfirmBtn">Record dividend</button>
     </div>
@@ -3070,8 +2952,8 @@
 
   <div id="moneyInModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="moneyInTitle">
     <div class="sheet">
-      <div class="topbar"><strong id="moneyInTitle">Money received</strong><button class="secondary btn-xs" id="moneyInClose" aria-label="Close">✕</button></div>
-      <p class="muted" style="font-size:var(--fs-xs);margin:0 0 8px">Money that came in once, not on a schedule: a side job, a gift, something you sold. If it is money back on something you bought, open that purchase in Recent History instead, so it comes off what you spent rather than counting as money earned. For money that arrives regularly, add it under Income sources instead so the app can log it for you.</p>
+      <div class="topbar"><strong id="moneyInTitle">Money received</strong><button class="secondary btn-sm" id="moneyInClose" aria-label="Close">✕</button></div>
+      <p class="muted" style="margin:0 0 8px">Money that came in once, not on a schedule: a side job, a gift, something you sold. If it is money back on something you bought, open that purchase in Recent History instead, so it comes off what you spent rather than counting as money earned. For money that arrives regularly, add it under Income sources instead so the app can log it for you.</p>
       <div class="row">
         <div><label for="moneyInAmount">Amount (required)</label><input id="moneyInAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
         <div><label for="moneyInDate">Date (required)</label><input id="moneyInDate" type="date" /></div>
@@ -3099,7 +2981,7 @@
       </div>
       <p class="text-sm" style="margin:var(--sp-2) 0 var(--sp-3)">Open your bank's app or your latest statement and compare. Type a new figure only where one is different, and leave the rest blank.</p>
       <div id="checkinList"></div>
-      <p class="muted text-sm hidden" id="checkinLeftOut" style="margin:var(--sp-3) 0 0"></p>
+      <p class="muted hidden" id="checkinLeftOut" style="margin:var(--sp-3) 0 0"></p>
       <!-- Whether each balance adds up with the history behind it, from the
            database's own check (reconcile_balances, 89). Filled by
            loadCheckinBooks() each time the sheet opens. -->
@@ -3112,10 +2994,10 @@
   <div id="fundContributeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fundContributeTitle">
     <div class="sheet">
       <div class="topbar"><strong id="fundContributeTitle">Set money aside</strong><button class="secondary btn-sm" id="fundContributeClose"  aria-label="Close">✕</button></div>
-      <p class="muted" style="font-size:12px;margin:0 0 8px" id="fundContributeSub"></p>
+      <p class="muted" style="margin:0 0 8px" id="fundContributeSub"></p>
       <label for="fundContributeAmount">How much are you setting aside</label>
       <input id="fundContributeAmount" type="number" step="0.01" min="0" inputmode="decimal" />
-      <p class="muted" style="font-size:11px;margin:2px 0 8px">This only updates the goal. It does not move money between your accounts, if you really moved it, record that as a transfer on the Log page.</p>
+      <p class="muted" style="margin:4px 0 8px">This only updates the goal. It does not move money between your accounts, if you really moved it, record that as a transfer on the Log page.</p>
       <button id="fundContributeConfirmBtn">Set aside</button>
     </div>
   </div>
@@ -3123,10 +3005,10 @@
   <div id="debtBalanceForm" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="debtBalanceTitle">
     <div class="sheet">
       <div class="topbar"><strong id="debtBalanceTitle"><span id="debtBalanceLabel"></span></strong><button class="secondary btn-sm" id="debtBalanceClose">✕</button></div>
-      <p class="muted" style="font-size:12px;margin:0 0 8px">Owes <strong id="debtBalanceCurrent">$0</strong></p>
+      <p class="muted" style="margin:0 0 8px">Owes <strong id="debtBalanceCurrent">$0</strong></p>
       <div class="row hidden" id="debtTabRow" style="margin-bottom:12px">
-        <button class="secondary" id="debtTabOwed" style="padding:var(--sp-2) 0;font-size:13px;min-height:var(--target-min)">Owed</button>
-        <button class="secondary" id="debtTabPaying" style="padding:var(--sp-2) 0;font-size:13px;min-height:var(--target-min)">Paying balance</button>
+        <button class="secondary" id="debtTabOwed" style="padding:var(--sp-2) 0;font-size:14px;min-height:var(--target-min)">Owed</button>
+        <button class="secondary" id="debtTabPaying" style="padding:var(--sp-2) 0;font-size:14px;min-height:var(--target-min)">Paying balance</button>
       </div>
       <div id="debtOwedMode" class="hidden">
         <!-- Direct set, for fixing a wrong balance (typo, missed charge) -
@@ -3136,7 +3018,7 @@
         <div style="height:8px"></div>
         <button id="debtOwedSetConfirm">Save amount owed</button>
 
-        <div class="muted" style="font-size:12px;margin:12px 0 6px">Or add a charge</div>
+        <div class="muted" style="font-size:12px;margin:12px 0 8px">Or add a charge</div>
         <label for="debtOwedAmount">Amount to add</label>
         <input id="debtOwedAmount" type="number" step="0.01" inputmode="decimal" />
         <div style="height:12px"></div>
@@ -3173,11 +3055,11 @@
       <div class="topbar"><strong id="csvImportTitle">Import CSV</strong><button class="secondary btn-sm" id="csvImportClose">Close</button></div>
 
       <div id="csvStep1">
-        <p class="muted" style="font-size:13px">Bring in what you have spent and what you have been paid, from a bank export or another app. The file stays on your device, it is never uploaded anywhere.</p>
-        <p class="muted" style="font-size:12px;margin-top:8px"><strong>Imported rows are added as history only. They never change an account balance.</strong> Your balances already include this money in real life, so changing them again would count it twice.</p>
+        <p class="muted">Bring in what you have spent and what you have been paid, from a bank export or another app. The file stays on your device, it is never uploaded anywhere.</p>
+        <p class="muted" style="margin-top:8px"><strong>Imported rows are added as history only. They never change an account balance.</strong> Your balances already include this money in real life, so changing them again would count it twice.</p>
         <label style="margin-top:12px" for="csvFileInput">Spreadsheet or CSV file (up to 5MB, ~10,000 rows)</label>
         <input id="csvFileInput" type="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xlsb,.xls,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" />
-        <p class="muted" id="csvFileError" style="font-size:12px;color:var(--err);margin-top:6px"></p>
+        <p class="muted" id="csvFileError" style="color:var(--err);margin-top:8px"></p>
         <!-- Only shown for a workbook with more than one tab. A silent
              "read the first tab" was tried and rejected: a real bank/broker
              export routinely puts a summary or disclosures page first, which
@@ -3191,7 +3073,7 @@
       </div>
 
       <div id="csvStep2" class="hidden">
-        <p class="muted" style="font-size:13px">The app has filled these in from your file's column names. Check they look right, only the date and amount matter.</p>
+        <p class="muted">The app has filled these in from your file's column names. Check they look right, only the date and amount matter.</p>
 
         <label for="csvRowKind">What is in this file?</label>
         <select id="csvRowKind">
@@ -3199,9 +3081,9 @@
           <option value="expense">Only things I spent</option>
           <option value="income">Only money I was paid</option>
         </select>
-        <p class="muted" id="csvRowKindHint" style="font-size:12px;margin:4px 0 0"></p>
+        <p class="muted" id="csvRowKindHint" style="margin:4px 0 0"></p>
 
-        <div class="row" style="margin-top:10px">
+        <div class="row" style="margin-top:12px">
           <div><label for="csvMapDate">Which column is the date</label><select id="csvMapDate"></select></div>
           <div id="csvAmountCol"><label for="csvMapAmount">Which column is the amount</label><select id="csvMapAmount"></select></div>
         </div>
@@ -3216,7 +3098,7 @@
           <div><label for="csvMapDesc">Description (optional)</label><select id="csvMapDesc"></select></div>
           <div><label for="csvMapCategory">Category (optional)</label><select id="csvMapCategory"></select></div>
         </div>
-        <label id="csvFlipSignLabel" style="margin-top:10px"><input type="checkbox" id="csvFlipSign" style="width:auto;margin-right:8px" />In this file, money spent is shown as a negative number</label>
+        <label id="csvFlipSignLabel" style="margin-top:12px"><input type="checkbox" id="csvFlipSign" style="width:auto;margin-right:8px" />In this file, money spent is shown as a negative number</label>
         <label for="csvAccount">Which account is this for</label>
         <select id="csvAccount"></select>
         <div style="height:10px"></div>
@@ -3227,8 +3109,8 @@
       </div>
 
       <div id="csvStep3" class="hidden">
-        <p class="muted" id="csvPreviewSummary" style="font-size:13px"></p>
-        <p class="muted" style="font-size:12px">Ticked rows will be brought in. Anything that looks like something you already have (same date, amount and description) starts unticked.</p>
+        <p class="muted" id="csvPreviewSummary"></p>
+        <p class="muted">Ticked rows will be brought in. Anything that looks like something you already have (same date, amount and description) starts unticked.</p>
         <div id="csvPreviewList" class="scroll-list" style="margin-top:8px"></div>
         <div style="height:10px"></div>
         <div class="row">
@@ -3256,16 +3138,16 @@
            this is account-level, not profile data, and password sign-in
            (see index.html's authView comment) is what keeps an installed
            home-screen icon signed in, so it belongs where it's seen first. -->
-      <div class="muted" style="font-size:12px;margin:0 0 4px;font-weight:700">Account security</div>
+      <h3 class="sect">Account security</h3>
       <label for="pEmail">Email</label>
       <input id="pEmail" disabled />
       <label for="pNewPassword">New password</label>
       <input id="pNewPassword" type="password" autocomplete="new-password" minlength="12" placeholder="At least 12 characters" />
       <button class="secondary" id="setPasswordBtn" style="margin-top:var(--sp-3)">Set / change password</button>
-      <p id="passwordSetMsg" class="muted" style="margin-top:8px;font-size:12px"></p>
+      <p id="passwordSetMsg" class="muted" style="margin-top:8px;"></p>
       <div style="height:14px"></div>
 
-      <p class="muted" style="font-size:12px;margin:0 0 8px">Used to match you to better subscription deals and to give sharper answers in Reports' Q&A. Only you can see this.</p>
+      <p class="muted" style="margin:0 0 8px">Used to match you to better subscription deals and to give sharper answers in Reports' Q&A. Only you can see this.</p>
       <label for="pName">Display name</label>
       <input id="pName" maxlength="200" placeholder="Your name" />
       <label for="pStatus">Status</label>
@@ -3274,20 +3156,6 @@
         <option value="student">Student</option>
         <option value="other">Other</option>
       </select>
-      <!-- Appearance. Two pills, not three: there is no "System" option and no
-           prefers-color-scheme following, so the app's look is whatever was
-           last chosen here and nothing changes it underneath the user. The
-           attribute is data-appearance rather than data-theme deliberately -
-           wireTogglePills selects on [attr] from `document`, and data-theme
-           lives on <html>, so it would paint .active and aria-pressed onto the
-           root element. -->
-      <div class="muted" style="font-size:12px;margin:16px 0 4px;font-weight:700">Appearance</div>
-      <div class="subtab-pills" role="group" aria-label="Appearance">
-        <button type="button" class="subtab-pill" data-appearance="dark">Dark</button>
-        <button type="button" class="subtab-pill" data-appearance="light">Light</button>
-      </div>
-      <p class="muted" style="font-size:11px;margin:-8px 0 8px">Remembered on this device only.</p>
-
       <!-- Deal-eligibility fields. Every one is genuinely read by
            discounts.js's qualificationsFor(), so a real military/
            first-responder/senior/educator catalog entry (subscription_
@@ -3298,29 +3166,29 @@
            stale student status, and occupation/employer unlock educator and
            healthcare pricing. School is the one that drives no matching, and
            its label says so rather than implying it does. -->
-      <div class="muted" style="font-size:12px;margin:16px 0 4px;font-weight:700">Deal eligibility</div>
-      <p class="muted" style="font-size:11px;margin:0 0 8px">Each of these can unlock a cheaper plan on the Bills tab. Everything stays on your own account, and a deal always says which detail qualified you.</p>
-      <label style="margin-top:6px"><input type="checkbox" id="pMilitary" style="width:auto;margin-right:8px" />Military or veteran</label>
-      <label style="margin-top:6px"><input type="checkbox" id="pFirstResponder" style="width:auto;margin-right:8px" />First responder or healthcare worker</label>
+      <h3 class="sect">Deal eligibility</h3>
+      <p class="muted" style="margin:0 0 8px">Each of these can unlock a cheaper plan on the Bills tab. Everything stays on your own account, and a deal always says which detail qualified you.</p>
+      <label style="margin-top:8px"><input type="checkbox" id="pMilitary" style="width:auto;margin-right:8px" />Military or veteran</label>
+      <label style="margin-top:8px"><input type="checkbox" id="pFirstResponder" style="width:auto;margin-right:8px" />First responder or healthcare worker</label>
       <label for="pBirthYear">Birth year</label>
       <input id="pBirthYear" type="number" inputmode="numeric" placeholder="1995" />
       <div class="row">
         <div><label for="pOccupation">Occupation</label><input id="pOccupation" maxlength="200" placeholder="e.g. Teacher, Nurse" /></div>
         <div><label for="pEmployer">Employer</label><input id="pEmployer" maxlength="200" placeholder="e.g. Lincoln High School" /></div>
       </div>
-      <p class="muted" style="font-size:11px;margin:2px 0 0">Teaching and healthcare jobs qualify for pricing plenty of services offer but do not advertise. A school, university or hospital as your employer counts too.</p>
+      <p class="muted" style="margin:4px 0 0">Teaching and healthcare jobs qualify for pricing plenty of services offer but do not advertise. A school, university or hospital as your employer counts too.</p>
       <div id="pStudentFields" class="hidden">
         <div class="row">
           <div><label for="pGradYear">Graduation year</label><input id="pGradYear" type="number" inputmode="numeric" placeholder="2027" /></div>
           <div><label for="pSchool">School</label><input id="pSchool" maxlength="200" placeholder="e.g. NYU" /></div>
         </div>
-        <p class="muted" style="font-size:11px;margin:2px 0 0">Graduation year stops student deals being suggested after you have finished. School is only kept for when a service asks you to verify; it does not affect which deals show.</p>
+        <p class="muted" style="margin:4px 0 0">Graduation year stops student deals being suggested after you have finished. School is only kept for when a service asks you to verify; it does not affect which deals show.</p>
       </div>
       <!-- Financial-context fields - not used for deal matching, folded
            into the Gemma Q&A context instead (wiki.js buildVerifiedContext)
            so a question like "should I pay down debt or save?" has
            something real to reason about. -->
-      <div class="muted" style="font-size:12px;margin:16px 0 4px;font-weight:700">Financial context</div>
+      <h3 class="sect">Financial context</h3>
       <div class="row">
         <div><label for="pHousing">Housing</label>
           <select id="pHousing">
@@ -3387,52 +3255,51 @@
        preferences. The sentence below describes that CATEGORY rather than
        listing the keys: the list form was written when there were three, was
        already understated by the time the Reports scope, the Investments
-       sub-tabs and the per-page tour flags arrived, and went wrong again when
-       the theme was added. Re-run those checks before changing any sentence
+       sub-tabs and the per-page tour flags arrived. Re-run those checks before changing any sentence
        here. -->
   <div id="privacyModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="privacyTitle">
     <div class="sheet">
       <div class="topbar">
         <h2 id="privacyTitle" style="font-size:16px;margin:0">Your data and privacy</h2>
-        <button class="secondary" id="privacyClose" style="width:auto">Close</button>
+        <button class="secondary btn-sm" id="privacyClose">Close</button>
       </div>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Where your information is kept</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Everything you enter is stored in this app's own database, run by Supabase. The app itself is served by Cloudflare. Nothing is stored on the phone or computer you use beyond the small items listed further down.</p>
+      <h3 class="sect">Where your information is kept</h3>
+      <p class="muted" style="margin:0 0 12px">Everything you enter is stored in this app's own database, run by Supabase. The app itself is served by Cloudflare. Nothing is stored on the phone or computer you use beyond the small items listed further down.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Who can see it</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 6px">Other people using this app cannot see your money. The database checks who is asking on every single request and returns only your own rows, so this holds even if the app itself has a bug.</p>
-      <p class="muted" style="font-size:13px;margin:0 0 10px"><strong>The person who set this app up can.</strong> Running it requires a key that reads the whole database, and they hold it. That is normal for a small app run by one person, but you should know it rather than assume otherwise: treat what you record here as visible to them.</p>
+      <h3 class="sect">Who can see it</h3>
+      <p class="muted" style="margin:0 0 8px">Other people using this app cannot see your money. The database checks who is asking on every single request and returns only your own rows, so this holds even if the app itself has a bug.</p>
+      <p class="muted" style="margin:0 0 12px"><strong>The person who set this app up can.</strong> Running it requires a key that reads the whole database, and they hold it. That is normal for a small app run by one person, but you should know it rather than assume otherwise: treat what you record here as visible to them.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">What is never shared</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Your transactions, balances, account names and notes are never given to an AI company, an advertiser or anyone else to use. When you ask the app a question, or it writes you a note, the words come from an AI model on a computer belonging to the person who runs this app. A question it reads is sent there with the names of your accounts and of the places and bills you have paid; the counting is done in the app. A question asking for a written opinion is also sent with your recent spending, balances, debts, bills, pay, goals and budgets. To reach that computer from your phone, the question and figures pass through Cloudflare, the same company that serves this app.</p>
+      <h3 class="sect">What is never shared</h3>
+      <p class="muted" style="margin:0 0 12px">Your transactions, balances, account names and notes are never given to an AI company, an advertiser or anyone else to use. When you ask the app a question, or it writes you a note, the words come from an AI model on a computer belonging to the person who runs this app. A question it reads is sent there with the names of your accounts and of the places and bills you have paid; the counting is done in the app. A question asking for a written opinion is also sent with your recent spending, balances, debts, bills, pay, goals and budgets. To reach that computer from your phone, the question and figures pass through Cloudflare, the same company that serves this app.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">What does get sent out</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 6px">Two things leave, and neither includes who you are or what you spend:</p>
-      <ul class="muted" style="font-size:13px;margin:0 0 10px;padding-left:18px">
+      <h3 class="sect">What does get sent out</h3>
+      <p class="muted" style="margin:0 0 8px">Two things leave, and neither includes who you are or what you spend:</p>
+      <ul class="muted" style="font-size:14px;margin:0 0 12px;padding-left:18px">
         <li>Stock and fund symbols you track or own, never how much you hold. They go to a price service for the current price and the day's news, fetched and stored for your account on its own, so nobody else using the app can tell which ones are yours. They are not sent to any AI company: the shared daily market recap and its short written lines are only about 20 well-known companies.</li>
         <li>Your browser loads shared code libraries from public code networks: three from jsDelivr when the page opens, and one from SheetJS, its maker, the first time you use an Excel file. Each is fixed to an exact version and checked before it runs. Loading them is how those networks see your IP address, the same as for any site using a public library.</li>
       </ul>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Your subscriptions stay here. The app checks public prices for a short list of well-known services for everyone, whatever anyone subscribes to, and shows you what it found for the ones you record.</p>
+      <p class="muted" style="margin:0 0 12px">Your subscriptions stay here. The app checks public prices for a short list of well-known services for everyone, whatever anyone subscribes to, and shows you what it found for the ones you record.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">What is stored on your device</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Your sign-in, so you stay signed in, and a handful of small display preferences: which tabs you had open, which breakdown you last chose, and whether you picked the light or dark look. There are no cookies and no advertising or tracking code of any kind.</p>
+      <h3 class="sect">What is stored on your device</h3>
+      <p class="muted" style="margin:0 0 12px">Your sign-in, so you stay signed in, and a handful of small display preferences: which tabs you had open and which breakdown you last chose. There are no cookies and no advertising or tracking code of any kind.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Earlier versions are kept</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">When you change or delete something, the app keeps what it said before, so a mistake can always be traced. Other people using the app cannot see yours, and nobody can edit or remove them from inside the app.</p>
+      <h3 class="sect">Earlier versions are kept</h3>
+      <p class="muted" style="margin:0 0 12px">When you change or delete something, the app keeps what it said before, so a mistake can always be traced. Other people using the app cannot see yours, and nobody can edit or remove them from inside the app.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Backups</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">A full copy of the database is saved once a day to a computer belonging to the person who runs this app, so the records can be recovered if something goes wrong. Those copies are kept for two months.</p>
+      <h3 class="sect">Backups</h3>
+      <p class="muted" style="margin:0 0 12px">A full copy of the database is saved once a day to a computer belonging to the person who runs this app, so the records can be recovered if something goes wrong. Those copies are kept for two months.</p>
       <!-- When the last copy was actually made, from the backup job's own
            status row, so the sentence above can be checked rather than taken
            on trust. Filled by renderBackupLine() when the sheet opens. -->
-      <p class="muted hidden" id="privacyBackupLine" style="font-size:13px;margin:0 0 10px"></p>
+      <p class="muted hidden" id="privacyBackupLine" style="margin:0 0 12px"></p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Getting a copy, or deleting it</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">The two buttons above this one download everything you have recorded, earlier versions included, as a file saved to your own device. Deleting a single record keeps its earlier version. To have all of your information deleted, earlier versions included, ask the person who set this app up; copies already in a backup are removed as those backups age out.</p>
+      <h3 class="sect">Getting a copy, or deleting it</h3>
+      <p class="muted" style="margin:0 0 12px">The two buttons above this one download everything you have recorded, earlier versions included, as a file saved to your own device. Deleting a single record keeps its earlier version. To have all of your information deleted, earlier versions included, ask the person who set this app up; copies already in a backup are removed as those backups age out.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">The code is public, your data is not</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 4px">How this app works is published openly so anyone can check these claims. What you record is not part of that and is never published.</p>
+      <h3 class="sect">The code is public, your data is not</h3>
+      <p class="muted" style="margin:0 0 4px">How this app works is published openly so anyone can check these claims. What you record is not part of that and is never published.</p>
     </div>
   </div>
 
@@ -3449,29 +3316,29 @@
     <div class="sheet">
       <div class="topbar">
         <h2 id="termsTitle" style="font-size:16px;margin:0">Terms of use</h2>
-        <button class="secondary" id="termsClose" style="width:auto">Close</button>
+        <button class="secondary btn-sm" id="termsClose">Close</button>
       </div>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">What this app is</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">A private record of money you enter yourself. Anyone can make an account, and each account sees only its own records. It is not a bank and it never moves, holds or transfers real money. Changing a balance here changes a note about your money, not the money.</p>
+      <h3 class="sect">What this app is</h3>
+      <p class="muted" style="margin:0 0 12px">A private record of money you enter yourself. Anyone can make an account, and each account sees only its own records. It is not a bank and it never moves, holds or transfers real money. Changing a balance here changes a note about your money, not the money.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">It only knows what you tell it</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Every total, chart and answer is worked out from what has been recorded. If something was not entered, it is not counted, and figures will read low without saying so. Checking the numbers against your real statements is on you.</p>
+      <h3 class="sect">It only knows what you tell it</h3>
+      <p class="muted" style="margin:0 0 12px">Every total, chart and answer is worked out from what has been recorded. If something was not entered, it is not counted, and figures will read low without saying so. Checking the numbers against your real statements is on you.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Not financial advice</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Nothing here is advice from a licensed professional. The app shows you your own numbers and general, widely published information. It will not tell you what to buy or sell, and it does not know your full circumstances. For decisions that matter, talk to someone qualified.</p>
+      <h3 class="sect">Not financial advice</h3>
+      <p class="muted" style="margin:0 0 12px">Nothing here is advice from a licensed professional. The app shows you your own numbers and general, widely published information. It will not tell you what to buy or sell, and it does not know your full circumstances. For decisions that matter, talk to someone qualified.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Prices and written summaries</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Share prices come from an outside service and can be delayed, missing or wrong, and some kinds of investment have no live price at all. Written recaps and answers are produced by a computer from figures the app calculated, and are labelled where they appear. Treat both as a helpful guide, not as a record of fact.</p>
+      <h3 class="sect">Prices and written summaries</h3>
+      <p class="muted" style="margin:0 0 12px">Share prices come from an outside service and can be delayed, missing or wrong, and some kinds of investment have no live price at all. Written recaps and answers are produced by a computer from figures the app calculated, and are labelled where they appear. Treat both as a helpful guide, not as a record of fact.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Availability, and keeping your own copy</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">This runs on free services and, for some features, on a computer belonging to the person who runs this app. When that machine is off or the internet is down, parts of the app stop working and prices stop updating. There is no guarantee it will be available, and no promise that data cannot be lost. Use the download buttons in Profile now and then so you have your own copy.</p>
+      <h3 class="sect">Availability, and keeping your own copy</h3>
+      <p class="muted" style="margin:0 0 12px">This runs on free services and, for some features, on a computer belonging to the person who runs this app. When that machine is off or the internet is down, parts of the app stop working and prices stop updating. There is no guarantee it will be available, and no promise that data cannot be lost. Use the download buttons in Profile now and then so you have your own copy.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Using it</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 10px">Anyone can make an account, and the person who runs this app can close one that is misused. Record your own money, not anyone else's, and do not try to reach another person's records.</p>
+      <h3 class="sect">Using it</h3>
+      <p class="muted" style="margin:0 0 12px">Anyone can make an account, and the person who runs this app can close one that is misused. Record your own money, not anyone else's, and do not try to reach another person's records.</p>
 
-      <h3 style="font-size:14px;margin:14px 0 4px">Changes</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 4px">These terms can change as the app does. There is no notification when they do, so re-read them if it matters to you. How your information is handled is covered separately, under "Your data and privacy".</p>
+      <h3 class="sect">Changes</h3>
+      <p class="muted" style="margin:0 0 4px">These terms can change as the app does. There is no notification when they do, so re-read them if it matters to you. How your information is handled is covered separately, under "Your data and privacy".</p>
     </div>
   </div>
 
@@ -3494,7 +3361,7 @@
         <button class="help-pill" data-help-page="invest">Investments</button>
       </div>
 
-      <p class="muted" style="font-size:12px;margin:0 0 10px">A short tour runs the first time you open each page. Replay it any time:</p>
+      <p class="muted" style="margin:0 0 12px">A short tour runs the first time you open each page. Replay it any time:</p>
 
       <!-- Replays the guided tour for whichever page's help is open. The
            tour marks itself seen once finished or skipped, so this is the
@@ -3537,7 +3404,7 @@
             <text x="40" y="720" fill="var(--text)" font-size="14">Income sources</text>
           </svg>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">Three tabs, with the totals always on top and anything left to finish just under them. Spending is what you write down, Bills is what charges you on a schedule, Money is what you have and owe. Tap any row above to jump to it.</p>
+        <p class="muted" style="margin:0 0 var(--sp-4)">Three tabs, with the totals always on top and anything left to finish just under them. Spending is what you write down, Bills is what charges you on a schedule, Money is what you have and owe. Tap any row above to jump to it.</p>
 
         <div class="help-topic" id="helpTopic-finish-setting-up">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-finish-setting-up-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Finish setting up</button></h3>
@@ -3709,7 +3576,7 @@
             <text x="40" y="166" fill="var(--text)" font-size="14">Cash flow forecast</text>
           </svg>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">This page is about what happens <em>next</em>, where Reports is about what already happened. Nothing here changes a balance on its own.</p>
+        <p class="muted" style="margin:0 0 var(--sp-4)">This page is about what happens <em>next</em>, where Reports is about what already happened. Nothing here changes a balance on its own.</p>
 
 
 
@@ -3785,7 +3652,7 @@
             <text x="40" y="386" fill="var(--text)" font-size="14">Net worth trend</text>
           </svg>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)">A trip and a question each go by their own dates. The Month / Year buttons set what most of the rest shows. The third total and the last three cards always cover your whole history instead.</p>
+        <p class="muted" style="margin:0 0 var(--sp-4)">A trip and a question each go by their own dates. The Month / Year buttons set what most of the rest shows. The third total and the last three cards always cover your whole history instead.</p>
 
         <div class="help-topic" id="helpTopic-trips">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-trips-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Trips</button></h3>
@@ -3912,7 +3779,7 @@
             <text x="40" y="460" fill="var(--text)" font-size="14">Your target mix (once you own something)</text>
           </svg>
         </div>
-        <p class="muted" style="font-size:12px;margin:0 0 var(--sp-4)"><strong>Market</strong> is the wider market and <strong>My portfolio</strong> is your own money. Each is one page. Some cards only appear once there is real data for them.</p>
+        <p class="muted" style="margin:0 0 var(--sp-4)"><strong>Market</strong> is the wider market and <strong>My portfolio</strong> is your own money. Each is one page. Some cards only appear once there is real data for them.</p>
 
         <div class="help-topic" id="helpTopic-two-tabs-and-what-s-on-each">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-two-tabs-and-what-s-on-each-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Two tabs, and what's on each</button></h3>
@@ -4059,7 +3926,7 @@
     <div class="sheet">
       <div class="topbar"><strong id="feedbackTitle">Send feedback</strong><button class="secondary btn-sm" id="feedbackClose">Close</button></div>
 
-      <p class="muted text-xs" style="margin:4px 0 8px">Tell us what is broken or what you wish the app did. Every message is read, and replies show up here.</p>
+      <p class="muted" style="margin:4px 0 8px">Tell us what is broken or what you wish the app did. Every message is read, and replies show up here.</p>
 
       <label for="feedbackKind">What is this about</label>
       <select id="feedbackKind">
@@ -4071,17 +3938,15 @@
 
       <label for="feedbackMessage">What happened, or what would you like</label>
       <textarea id="feedbackMessage" rows="5" maxlength="2000" placeholder="What you tapped, what you expected, and what happened instead."></textarea>
-      <p class="muted text-xs stack-1"><span id="feedbackCharsLeft">2000</span> characters left</p>
+      <p class="muted caption stack-1"><span id="feedbackCharsLeft">2000</span> characters left</p>
 
-      <p class="muted text-xs stack-2">Sent with it: the page you were on and your browser. <strong>Nothing about your money</strong>, no balances, accounts or transactions, so type in any figure that matters. A message cannot be taken back once sent.</p>
+      <p class="muted stack-2">Sent with it: the page you were on and your browser. <strong>Nothing about your money</strong>, no balances, accounts or transactions, so type in any figure that matters. A message cannot be taken back once sent.</p>
 
       <button id="feedbackSendBtn" class="stack-2">Send it</button>
 
-      <!-- A real heading, not the muted div the Profile sheet uses for its
-           section labels: this one has a list under it that a screen reader
-           user needs to be able to jump to. Styled down to match those
-           labels so it does not read as a second title for the sheet. -->
-      <h3 class="muted stack-4" style="font-size:var(--fs-xs);font-weight:700;margin:0 0 4px">Everything you have sent</h3>
+      <!-- A real heading: this one has a list under it that a screen reader
+           user needs to be able to jump to. -->
+      <h3 class="sect">Everything you have sent</h3>
       <div id="feedbackList"></div>
     </div>
   </div>

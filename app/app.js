@@ -14517,10 +14517,12 @@ const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,pending_count
 const BANK_CHECK_EVERY_MS = 60 * 60 * 1000;
 const BANK_ROWS_KEPT_DAYS = 120;
 const BANK_ADD_AT_ONCE = 25;
+const BANK_CONNECTIONS_MAX = 10;  // the free plan's, for the whole app and for good
 let bankAllowed = false;
 let bankConnections = [];
 let bankAccounts = [];
 let bankRows = [];
+let bankSlotsUsed = null;         // of BANK_CONNECTIONS_MAX, or null when not known
 let bankLinking = null;           // the sign-in being waited for: { id, again }
 let bankFinishing = false;
 let bankMatching = [];            // the bank accounts the matching sheet is asking about
@@ -14535,7 +14537,20 @@ const bankConnectionOf = (b) => bankConnections.find((c) => c.id === b.connectio
 const bankAccountOf = (b) => accounts.find((a) => a.id === b.account_id && !a.archived_at);
 const bankAccountName = (b) => `${b.name || "Account"}${b.mask ? ` ending ${b.mask}` : ""}`;
 const bankInUse = () => bankAccounts.filter((b) => !b.left_out && bankLive(bankConnectionOf(b) || {}) && !bankPractice(bankConnectionOf(b)));
-const bankUnmatched = () => bankInUse().filter((b) => !bankAccountOf(b) && (!b.currency || b.currency === "USD"));
+const bankUnmatched = () => bankInUse().filter((b) => !bankAccountOf(b) && !bankStillReading(b) && (!b.currency || b.currency === "USD"));
+// An account added to a connection already in use arrives before its purchases
+// do. Matching it sets its balance to the bank's figure, which includes them,
+// so matched too early the last week's would be counted again when they land.
+// It waits for them, or until the bank has been asked a good while later and
+// there are still none, which is a card that has not been used lately.
+const BANK_ADDED_WAIT_MS = 15 * 60 * 1000;
+function bankStillReading(b) {
+  if (b.account_id || bankRows.some((r) => r.bank_account_id === b.id)) return false;
+  const came = Date.parse(b.created_at);
+  const first = Math.min(...bankAccounts.filter((x) => x.connection_id === b.connection_id).map((x) => Date.parse(x.created_at)));
+  // Everything in one read is stored at the same moment, so any later is added.
+  return came - first > 1000 && Date.parse(bankConnectionOf(b)?.last_synced_at) - came < BANK_ADDED_WAIT_MS;
+}
 // Whether a bank reports on this account, so the app must not work out its
 // interest as well.
 const bankReports = (accountId) => bankInUse().some((b) => b.account_id === accountId);
@@ -14548,13 +14563,16 @@ async function loadBanks() {
   if (!bankAllowed) { noteLoad("banks", null); bankConnections = []; bankAccounts = []; bankRows = []; renderBanks(); return; }
   const since = localDateISO(new Date(Date.now() - BANK_ROWS_KEPT_DAYS * 86400000));
   try {
-    const [conns, accts, rows] = await Promise.all([
+    const [conns, accts, rows, used] = await Promise.all([
       fetchAllPages(() => sb.from("bank_connections").select(BANK_CONNECTION_COLUMNS).neq("status", "removed").order("created_at").order("id")),
       fetchAllPages(() => sb.from("bank_accounts").select("*").order("created_at").order("id")),
       fetchAllPages(() => sb.from("bank_transactions").select("*")
         .or(`status.eq.new,taken_back.is.true,changed_to.not.is.null,posted_on.gte.${since}`)
         .order("posted_on", { ascending: false }).order("id")),
+      // Only a number to show, so not getting it is not a failed load.
+      sb.rpc("bank_slots_used").then((r) => (r.error ? null : r.data), () => null),
     ]);
+    bankSlotsUsed = used;
     // Good only once the lists are in. Noted after the first read alone, a
     // failure here still counted as loaded, and someone with a bank connected
     // was offered another, which uses one of the ten for good.
@@ -14602,7 +14620,8 @@ async function bankApi(action, body) {
 // each full load; "Check now" passes everything.
 async function checkBanksIfDue() {
   const due = bankConnections.filter((c) => c.status === "active" && !bankPractice(c)
-    && c.last_synced_at && Date.now() - Date.parse(c.last_synced_at) >= BANK_CHECK_EVERY_MS);
+    && c.last_synced_at && (Date.now() - Date.parse(c.last_synced_at) >= BANK_CHECK_EVERY_MS
+      || bankAccounts.some((b) => b.connection_id === c.id && !b.left_out && bankStillReading(b))));
   for (const c of due) await bankApi("sync", { id: c.id });
   if (due.length) await loadBanks();
   await settleBankMatches();
@@ -14692,6 +14711,10 @@ function renderBankCard() {
   $("bankReviewBtn").classList.toggle("hidden", !waiting && !list.earlier.length);
   $("bankReviewBtn").textContent = waiting ? `Look through ${waiting} new` : `Fill in ${list.earlier.length} from before`;
   $("bankList").innerHTML = live.map((c) => bankConnectionHtml(c, list)).join("");
+  // Counted by the database, because disconnected ones still count and are not
+  // in the list above.
+  $("bankSlots").textContent = Number.isFinite(bankSlotsUsed)
+    ? `${bankSlotsUsed} of ${BANK_CONNECTIONS_MAX} connections used. Disconnecting a bank doesn't give one back.` : "";
 }
 
 function bankConnectionHtml(c, list) {
@@ -14706,7 +14729,8 @@ function bankConnectionHtml(c, list) {
       : practice ? `<p class="text-sm">It works: ${mine.length} made-up account${mine.length === 1 ? "" : "s"} came through. Nothing from it is added to your records, so you can disconnect it.</p>`
       : `<ul class="bank-accts">${mine.map((b) => bankAccountHtml(b, list)).join("")}</ul>`}
     <div class="setup-actions">
-      ${c.status === "needs_sign_in" ? `<button type="button" class="btn-sm" data-bank-again="${esc(c.id)}">Sign in again</button>` : ""}
+      ${c.status === "needs_sign_in" ? `<button type="button" class="btn-sm" data-bank-again="${esc(c.id)}">Sign in again</button>`
+        : practice ? "" : `<button type="button" class="secondary btn-sm" data-bank-add="${esc(c.id)}" aria-label="Add an account at ${esc(c.institution || "this bank")}">Add an account</button>`}
       <button type="button" class="secondary btn-sm" data-bank-remove="${esc(c.id)}" aria-label="Disconnect ${esc(c.institution || "this bank")}">Disconnect</button>
     </div>
   </div>`;
@@ -14718,6 +14742,7 @@ function bankAccountHtml(b, list) {
   let says, off = "";
   if (b.currency && b.currency !== "USD") says = "Not in US dollars, so it can't be used here";
   else if (b.left_out) says = `Not used. ${change("Use it")}`;
+  else if (!account && bankStillReading(b)) says = "Added. Its purchases are still being fetched, which can take a few minutes.";
   else if (!account) says = `Not matched to an account yet. ${change("Choose")}`;
   else {
     says = `Goes into ${esc(acctLabel(account))}. ${change("Change")}`;
@@ -14787,22 +14812,26 @@ function bankSetupItems() {
 }
 
 // ---- Connecting: the sign-in happens on the provider's page
-async function openBankConnect(againId = null) {
+// `pick` with a connection adds an account to it instead of just signing in.
+async function openBankConnect(againId = null, pick = false) {
   const c = againId ? bankConnections.find((x) => x.id === againId) : null;
+  const have = c ? [] : bankConnections.filter((x) => bankLive(x) && !bankPractice(x) && x.institution).map((x) => x.institution);
   bankLinking = null;
-  $("bankConnectTitle").textContent = c ? `Sign in to ${c.institution || "your bank"} again` : "Connect a bank";
-  $("bankConnectLead").textContent = c
+  $("bankConnectTitle").textContent = pick ? `Add an account at ${c?.institution || "your bank"}` : c ? `Sign in to ${c.institution || "your bank"} again` : "Connect a bank";
+  $("bankConnectLead").textContent = pick
+    ? "Sign in and tick the card or account to add. Leave the ones you already use ticked, or the app stops getting them. This uses the same connection, not another one."
+    : c
     ? "Your bank asks for this now and then. It uses the same connection, not another one."
-    : `You sign in on a page run by ${BANK_SERVICE.name}, the company that reads the bank for the app, or on your bank's own page. This app never sees your password, and it can only read your transactions. It can't move money.`;
+    : `You sign in on a page run by ${BANK_SERVICE.name}, the company that reads the bank for the app, or on your bank's own page. This app never sees your password, and it can only read your transactions. It can't move money.${have.length ? ` For another card or account at ${nameList(have)}, close this and press Add an account instead, which doesn't use up a connection.` : ""}`;
   $("bankConnectLink").classList.add("hidden");
   $("bankConnectDone").classList.add("hidden");
   $("bankPracticeNote").classList.add("hidden");
   $("bankConnectStatus").textContent = "Getting the sign-in page ready...";
   openModal("bankConnectModal");
-  const { data, problem } = await bankApi("start", againId ? { id: againId } : {});
+  const { data, problem } = await bankApi("start", againId ? { id: againId, pick } : {});
   const href = safeHref(data?.url);
   if (problem || !href) { $("bankConnectStatus").textContent = problem || BANK_PROBLEMS.busy; return; }
-  bankLinking = { id: data.id, again: !!againId };
+  bankLinking = { id: data.id, again: !!againId, pick, had: new Set(bankAccounts.filter((b) => b.connection_id === data.id).map((b) => b.id)) };
   // A real link, not a window opened from here: a phone blocks a page that
   // opens after waiting for an answer, and the home-screen app always does.
   $("bankConnectLink").href = href;
@@ -14813,7 +14842,7 @@ async function openBankConnect(againId = null) {
   if (!againId) {
     const { data: used } = await sb.rpc("bank_slots_used");
     if (data.environment === "production" && Number.isFinite(used)) {
-      $("bankConnectStatus").textContent += ` This will be connection ${used + 1} of the 10 the free plan allows, and one can't be got back once used, so connect only banks you mean to keep.`;
+      $("bankConnectStatus").textContent += ` This will be connection ${used + 1} of the ${BANK_CONNECTIONS_MAX} the free plan allows, and one can't be got back once used, so connect only banks you mean to keep.`;
     }
   }
 }
@@ -14832,6 +14861,7 @@ async function finishBankConnect(asked) {
   const { id, again } = bankLinking;
   const say = (text) => { $("bankConnectStatus").textContent = text; };
   try {
+    if (bankLinking.pick) return await finishBankAdd(say);
     if (!again) {
       const { data, problem } = await bankApi("finish", { id });
       if (problem) return say(problem);
@@ -14858,6 +14888,34 @@ async function finishBankConnect(asked) {
   } finally {
     bankFinishing = false;
   }
+}
+
+// The sign-in page does not say whether an account was added, so this looks for
+// one that was not here before.
+async function finishBankAdd(say) {
+  const { id, had } = bankLinking;
+  say("Looking for the new account...");
+  let added = [], shared = null;
+  for (let i = 0; i < 12 && bankConnectOpen(); i++) {
+    if (i) await new Promise((done) => setTimeout(done, 5000));
+    const { data, problem } = await bankApi("sync", { id });
+    if (problem) return say(problem);
+    if (data.state === "needs_sign_in") return say("Your bank still needs you to sign in. Open the page and finish there.");
+    shared = data.shared || shared;
+    await loadBanks();
+    added = bankAccounts.filter((b) => b.connection_id === id && !had.has(b.id));
+    if (added.length ? !added.some(bankStillReading) : i >= 2) break;
+  }
+  const gone = shared ? bankAccounts.filter((b) => b.connection_id === id && b.account_id && !shared.includes(b.bank_ref)) : [];
+  if (gone.length) return say(`${nameList(gone.map(bankAccountName))} was unticked, so the app no longer gets it. Open the page again and tick it as well.`);
+  if (!bankConnectOpen()) return;
+  if (!added.length) return say("No new account has come through yet. If you have ticked it on the sign-in page, wait a minute, then press I have signed in.");
+  bankLinking = null;
+  await settleBankMatches();
+  closeModal("bankConnectModal");
+  const ready = added.filter((b) => bankUnmatched().includes(b));
+  if (ready.length) openBankMatch(ready);
+  else toast(`${nameList(added.map(bankAccountName))} was added. Its purchases are still being fetched, so look again in a few minutes.`);
 }
 
 // ---- Which of the app's accounts each one at the bank is
@@ -15195,8 +15253,9 @@ $("bankReviewModal").addEventListener("click", (ev) => {
 $("bankList").addEventListener("click", (ev) => {
   const btn = ev.target.closest("button");
   if (!btn) return;
-  const { bankAgain, bankRemove, bankChange, bankBalance } = btn.dataset;
+  const { bankAgain, bankAdd, bankRemove, bankChange, bankBalance } = btn.dataset;
   if (bankAgain) openBankConnect(bankAgain);
+  else if (bankAdd) openBankConnect(bankAdd, true);
   else if (bankChange) openBankMatch(bankAccounts.filter((b) => b.id === bankChange));
   else if (bankBalance) trackBusy(useBankBalance(bankBalance), btn);
   else if (bankRemove) trackBusy(disconnectBank(bankRemove), btn);

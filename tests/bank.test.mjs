@@ -341,7 +341,7 @@ test("there is always exactly one way in to connecting a bank", () => {
     const els = {};
     const $ = (id) => (els[id] ||= { hidden: false, textContent: "", innerHTML: "", classList: { toggle: (_, on) => { els[id].hidden = !!on; } } });
     evaluate(code, {
-      $, bankAllowed: true, bankConnections: [], loadFailedOutright: () => false,
+      $, bankAllowed: true, bankConnections: [], bankSlotsUsed: null, BANK_CONNECTIONS_MAX: 10, loadFailedOutright: () => false,
       bankList: () => ({ fresh: [], changes: [], earlier: [] }), bankConnectionHtml: () => "a bank", location: { hostname: "app.example" }, ...over,
     }, ["renderBankCard"]).renderBankCard();
     const list = !els.banksCard.hidden;
@@ -371,12 +371,12 @@ test("the way in sits on Log above the tabs, and the list on Spending", () => {
 test("banks that could not be read are a failed load, never no banks", async () => {
   const track = slice(APP, "const loadProblems = new Map();", "// True when a load left the automatic work undone.");
   const code = track + slice(APP, "async function loadBanks() {", "\n}\n") + "\n}\n";
-  const load = async ({ access, lists }) => {
+  const load = async ({ access, lists, slots = { data: 1 } }) => {
     const shown = [];
     const t = evaluate(code, {
       PRICE_FINDINGS_ENABLED: false, dailyPricesLoadError: null, console: { warn() {} },
       bankAllowed: false, bankConnections: [], bankAccounts: [], bankRows: [], BANK_ROWS_KEPT_DAYS: 1, BANK_CONNECTION_COLUMNS: "id",
-      localDateISO: () => "2026-12-01", sb: { from: () => ({ select: () => ({ limit: async () => access }) }) },
+      localDateISO: () => "2026-12-01", bankSlotsUsed: null, sb: { from: () => ({ select: () => ({ limit: async () => access }) }), rpc: async () => slots },
       fetchAllPages: async () => { if (lists) throw lists; return []; },
       renderBankCard: () => shown.push("card"), renderBanks: () => shown.push("banks"), renderLoadError: (id) => shown.push(id),
     }, ["loadBanks", "loadFailedOutright", "loadsGood"]);
@@ -386,12 +386,13 @@ test("banks that could not be read are a failed load, never no banks", async () 
   const yes = { data: [{ user_id: "u" }], error: null };
   assert.deepEqual(await load({ access: yes }), { failed: false, good: true, shown: ["banks"] });
   assert.deepEqual(await load({ access: { data: [], error: null } }), { failed: false, good: true, shown: ["banks"] });
+  assert.deepEqual(await load({ access: yes, slots: { error: { message: "down" } } }), { failed: false, good: true, shown: ["banks"] }, "the count is only a number to show");
   assert.deepEqual(await load({ access: yes, lists: new Error("down") }), { failed: true, good: false, shown: ["card", "bankList"] });
   assert.deepEqual(await load({ access: { data: null, error: { message: "down" } } }), { failed: true, good: false, shown: [] });
 });
 
 test("a connection whose first read was cut short is read on the next load, practice or not", async () => {
-  const code = slice(APP, "const bankPractice =", ";\n") + ";\n" + slice(APP, "async function checkBanksIfDue() {", "\n}\n") + "\n}\n"
+  const code = "const bankAccounts = [];\n" + slice(APP, "const bankPractice =", ";\n") + ";\n" + slice(APP, "async function checkBanksIfDue() {", "\n}\n") + "\n}\n"
     + slice(APP, "async function firstBankRead(id) {", "\n}\n") + "\n}\n";
   const hourAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
   const run = async (conns, answers = {}) => {
@@ -431,4 +432,64 @@ test("a bank problem says why, unless waiting is all it needs", async () => {
   assert.match(await said(502, { error: "other", reason: "SOMETHING_NEW" }), /\(Reason: SOMETHING_NEW\)$/);
   assert.doesNotMatch(await said(503, { error: "busy", reason: "HTTP_500" }), /Reason/);
   assert.doesNotMatch(await said(502, { error: "other" }), /Reason|undefined/);
+});
+
+test("the card says how many connections are used, and nothing when it does not know", async () => {
+  const code = slice(APP, "const bankLive = (c)", ";\n") + ";\n" + slice(APP, "const bankPractice =", ";\n") + ";\n" + slice(APP, "function renderBankCard() {", "\n}\n") + "\n}\n";
+  const max = Number(/const BANK_CONNECTIONS_MAX = (\d+);/.exec(APP)[1]);
+  assert.equal(max, (await import("../server/plaid.js")).MAX_CONNECTIONS, "the app and the server disagree about the limit");
+  const line = (bankSlotsUsed) => {
+    const els = {};
+    const $ = (id) => (els[id] ||= { textContent: "", innerHTML: "", classList: { toggle() {} } });
+    evaluate(code, { $, bankAllowed: true, bankConnections: [{ id: "c", status: "active", environment: "production" }], bankSlotsUsed, BANK_CONNECTIONS_MAX: max,
+      loadFailedOutright: () => false, bankList: () => ({ fresh: [], changes: [], earlier: [] }), bankConnectionHtml: () => "", location: { hostname: "app.example" } }, ["renderBankCard"]).renderBankCard();
+    return els.bankSlots.textContent;
+  };
+  assert.match(line(3), /^3 of 10 connections used\./);
+  assert.match(line(0), /^0 of 10/);
+  assert.equal(line(null), "");
+});
+
+const STILL = slice(APP, "const BANK_ADDED_WAIT_MS =", "\n}\n") + "\n}\n";
+test("an account added later waits for its purchases before it can be matched", () => {
+  const at = (min) => new Date(Date.parse("2026-12-20T12:00:00Z") + min * 60_000).toISOString();
+  const old = { id: "chk", connection_id: "c", account_id: "a", created_at: at(-9000) };
+  const still = (over, { rows = [], synced = 1, others = [old] } = {}) => {
+    const b = { id: "card", connection_id: "c", account_id: null, created_at: at(0), ...over };
+    return evaluate(STILL, { bankAccounts: [...others, b], bankRows: rows, bankConnectionOf: () => ({ last_synced_at: at(synced) }) }, ["bankStillReading"]).bankStillReading(b);
+  };
+  assert.equal(still({}), true, "just added, nothing in yet");
+  assert.equal(still({}, { rows: [{ bank_account_id: "card" }] }), false, "its purchases are in");
+  assert.equal(still({}, { synced: 16 }), false, "asked again much later and still none: a card not used lately");
+  assert.equal(still({ account_id: "x" }), false, "already matched");
+  assert.equal(still({}, { others: [{ ...old, created_at: at(0) }] }), false, "came with the first read, which waits until everything is in");
+  assert.equal(still({}, { others: [] }), false);
+  assert.equal(still({}, { others: [{ ...old, created_at: at(-0.2) }] }), true, "added seconds after connecting still waits");
+});
+
+test("adding an account finds it, says when there is none, and says when one was dropped", async () => {
+  const code = slice(APP, "async function finishBankAdd(say) {", "\n}\n") + "\n}\n";
+  const run = async (reads) => {
+    const box = { accounts: [{ id: "1", connection_id: "c", bank_ref: "chk", account_id: "a", name: "Checking" }], reads: 0 };
+    const seen = { said: "", matched: null, toast: null };
+    await evaluate(code.replaceAll("bankAccounts", "box.accounts"), {
+      box, bankLinking: { id: "c", had: new Set(["1"]) }, bankConnectOpen: () => true, setTimeout: (fn) => fn(),
+      bankApi: async () => { const r = reads[Math.min(box.reads++, reads.length - 1)]; box.next = r.accounts; return r.problem ? { problem: r.problem } : { data: { state: r.state || "done", shared: r.shared || null } }; },
+      loadBanks: async () => { if (box.next) box.accounts = [box.accounts[0], ...box.next]; }, settleBankMatches: async () => {}, closeModal: () => {},
+      bankStillReading: (b) => !!b.still, bankUnmatched: () => box.accounts.filter((b) => !b.account_id && !b.still),
+      bankAccountName: (b) => b.name, nameList: (n) => n.join(" and "), openBankMatch: (l) => { seen.matched = l.map((b) => b.id); }, toast: (t) => { seen.toast = t; },
+    }, ["finishBankAdd"]).finishBankAdd((t) => { seen.said = t; });
+    return { ...seen, reads: box.reads };
+  };
+  const card = (still) => ({ id: "2", connection_id: "c", bank_ref: "card", account_id: null, name: "Travel Card", still });
+  const done = await run([{ accounts: [] }, { accounts: [card(true)] }, { accounts: [card(false)] }]);
+  assert.deepEqual([done.matched, done.reads], [["2"], 3], "waited for the card, then for its purchases");
+  const slow = await run([{ accounts: [card(true)] }]);
+  assert.deepEqual([slow.matched, slow.reads], [null, 12]);
+  assert.match(slow.toast, /still being fetched/);
+  const none = await run([{ accounts: [] }]);
+  assert.match(none.said, /No new account has come through yet/);
+  assert.equal(none.reads, 3);
+  assert.match((await run([{ accounts: [card(false)], shared: ["card"] }])).said, /Checking was unticked/);
+  assert.equal((await run([{ problem: "It broke" }])).said, "It broke");
 });

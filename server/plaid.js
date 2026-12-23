@@ -2,9 +2,9 @@
 // database and the app deal only in the plain shapes returned here, so another
 // provider means writing this file again and nothing else:
 //
-//   startLink(env, { returnTo, key })     -> { url, session }
+//   startLink(env, { returnTo, key, pick }) -> { url, session }
 //   finishLink(env, session)              -> { done: [{ key, ref, institution }], tried }
-//   fetchChanges(env, key, cursor)        -> { cursor, accounts, changed, removed, pending, ready }
+//   fetchChanges(env, key, cursor)        -> { cursor, accounts, changed, removed, pending, ready, shared }
 //   forget(env, key)
 //
 // Read only: the one product asked for is transactions, which cannot move
@@ -59,9 +59,15 @@ async function call(env, path, body) {
   return data;
 }
 
+const USABLE_ACCOUNTS = {
+  credit: { account_subtypes: ["credit card"] },
+  depository: { account_subtypes: ["checking", "savings", "money market", "cash management"] },
+};
+
 // `key` given means signing in again at a bank already connected, which uses
-// the same connection rather than another of the ten.
-export async function startLink(env, { returnTo, key }) {
+// the same connection rather than another of the ten. `pick` as well lets the
+// person change which accounts it shares, which is how a card is added.
+export async function startLink(env, { returnTo, key, pick }) {
   const body = {
     client_name: "Personal Finance Tracker",
     language: "en",
@@ -71,14 +77,13 @@ export async function startLink(env, { returnTo, key }) {
     user: { client_user_id: crypto.randomUUID() },
     hosted_link: { completion_redirect_uri: returnTo },
   };
-  if (key) body.access_token = key;
-  else {
+  if (key) {
+    body.access_token = key;
+    if (pick) { body.update = { account_selection_enabled: true }; body.account_filters = USABLE_ACCOUNTS; }
+  } else {
     body.products = ["transactions"];
     body.transactions = { days_requested: 30 };
-    body.account_filters = {
-      credit: { account_subtypes: ["credit card"] },
-      depository: { account_subtypes: ["checking", "savings", "money market", "cash management"] },
-    };
+    body.account_filters = USABLE_ACCOUNTS;
   }
   const data = await call(env, "/link/token/create", body);
   if (!data.hosted_link_url || !data.link_token) throw new ProviderError("other", "NO_LINK_URL", data.request_id);
@@ -140,11 +145,14 @@ async function readAll(env, key, start) {
     cursor = data.next_cursor || cursor;
     if (!data.has_more) {
       const ready = status !== "NOT_READY";
-      if (ready) for (const a of await everyAccount(env, key)) accounts.set(a.account_id, a);
+      const every = ready ? await everyAccount(env, key) : null;
+      for (const a of every || []) accounts.set(a.account_id, a);
       return {
         cursor, pending: pending.size, removed: [...removed], changed: [...changed.values()],
         accounts: [...accounts.values()].map(account).filter(Boolean),
         ready,
+        // What the bank shares today, or null when that could not be read.
+        shared: every?.length ? every.map((a) => a.account_id) : null,
       };
     }
   }
@@ -157,7 +165,7 @@ async function readAll(env, key, start) {
 // purchases. A failure here must not lose the purchases already read.
 async function everyAccount(env, key) {
   try { return (await call(env, "/accounts/get", { access_token: key })).accounts || []; }
-  catch (err) { console.error(`bank accounts: ${err.code || "error"}`); return []; }
+  catch (err) { console.error(`bank accounts: ${err.code || "error"}`); return null; }
 }
 
 function account(a) {

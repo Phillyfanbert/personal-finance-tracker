@@ -174,7 +174,7 @@ test("a check reads every page, keeps only finished US dollar purchases, and say
   let i = 0;
   plaid["/transactions/sync"] = () => pages[i++];
   const r = await ask("sync", { id: row.id });
-  assert.deepEqual(r.body, { state: "done", waiting: 3 });
+  assert.deepEqual(r.body, { state: "done", waiting: 3, shared: null });
   const stored = calls.find((c) => c.path.endsWith("bank_sync_store")).body;
   assert.equal(stored.p_from, null);
   assert.equal(stored.p_to, "c2");
@@ -212,6 +212,26 @@ test("every account the person shared is stored, used lately or not", async () =
   assert.deepEqual(await read(pages, plaidError("INTERNAL_SERVER_ERROR", 500)),
     { state: "done", asked: 1, accounts: [["chk", 10], ["sav", 20]], changed: ["chk", "sav"] });
   assert.equal((await read([page({ transactions_update_status: "NOT_READY" })], () => ({ accounts: [] }))).asked, 0);
+});
+
+test("adding an account uses the connection already there, and asks to choose accounts only then", async () => {
+  reset();
+  const row = await connect();
+  const sent = async (body) => { calls = []; await ask("start", body); return calls.find((c) => c.path === "/link/token/create").body; };
+  const add = await sent({ id: row.id, pick: true });
+  assert.equal(add.access_token, ACCESS);
+  assert.deepEqual(add.update, { account_selection_enabled: true });
+  assert.deepEqual(add.account_filters.credit, { account_subtypes: ["credit card"] });
+  assert.equal(add.products, undefined, "Plaid refuses products on a connection already made");
+  const again = await sent({ id: row.id });
+  assert.equal(again.update, undefined);
+  assert.equal(again.account_filters, undefined, "Plaid refuses it without the choice of accounts");
+  assert.equal(db.bank_connections.length, 1, "no second connection");
+  // What is shared today comes back, so an account unticked by mistake is seen.
+  plaid["/accounts/get"] = () => ({ accounts: [{ account_id: "card", type: "credit", balances: { current: 1 } }] });
+  assert.deepEqual((await ask("sync", { id: row.id })).body.shared, ["card"]);
+  plaid["/accounts/get"] = plaidError("INTERNAL_SERVER_ERROR", 500);
+  assert.equal((await ask("sync", { id: row.id })).body.shared, null, "not known is not nothing");
 });
 
 test("pages that shift while being read are read again from the start", async () => {

@@ -1232,6 +1232,7 @@
         <p class="muted" style="margin:0 0 12px">New purchases on these accounts are read from your bank and wait in a list for you to add. The app can only read, never move money.</p>
         <button id="bankReviewBtn" class="hidden" type="button" style="margin-bottom:var(--sp-3)">Look through</button>
         <div id="bankList"></div>
+        <p class="muted caption" id="bankSlots" style="margin:var(--sp-3) 0 0"></p>
       </div>
 
       <!-- Expense list -->
@@ -3541,7 +3542,7 @@
         <div class="help-topic" id="helpTopic-connected-banks">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-connected-banks-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Connected banks</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-connected-banks-body">
-          <p>Reads new purchases from your bank so you don't have to type them in. <strong>Connect a bank or card</strong>, at the top of this page, starts it. Once one is connected, this card takes its place. Only some accounts can use it, because the free plan allows ten connections for the whole app. It can only read: it can't move money.</p>
+          <p>Reads new purchases from your bank so you don't have to type them in. <strong>Connect a bank or card</strong>, at the top of this page, starts it. Once one is connected, this card takes its place. Only some accounts can use it, because the free plan allows ten connections for the whole app. The card shows how many are used. <strong>Add an account</strong> adds another card or account at the same bank without using one. It can only read: it can't move money.</p>
           <p>Purchases wait in a list, and nothing counts until you save it. One you already typed in, or a bill the app already wrote down, is matched to it instead of being added twice.</p>
           <p>They usually appear one to five working days after you make them, once your bank has finished with them. If you typed one in and the final amount is different, say it is the same one and its amount is corrected.</p>
           <p>Interest on a connected account comes from the bank, so the app stops estimating it.</p>

@@ -84,7 +84,7 @@ async function start({ db, env, account, body, returnTo }) {
     const row = await connection(db, body.id);
     if (!row || !["active", "needs_sign_in"].includes(row.status)) return refuse("not_found", 404);
     if (row.environment !== plaid.environment(env)) return refuse("other_environment", 409);
-    const { url } = await plaid.startLink(env, { returnTo, key: await unseal(env, row.sealed, account, row.id) });
+    const { url } = await plaid.startLink(env, { returnTo, key: await unseal(env, row.sealed, account, row.id), pick: body.pick === true });
     return answer({ id: row.id, url });
   }
   const environment = plaid.environment(env);
@@ -155,7 +155,7 @@ async function sync({ db, env, account, body }) {
       p_connection: row.id, p_from: row.sync_cursor, p_to: got.cursor, p_pending: got.pending,
       p_accounts: got.accounts, p_changed: got.changed, p_removed: got.removed,
     });
-    return answer({ state: "done", waiting });
+    return answer({ state: "done", waiting, shared: got.shared });
   } catch (err) {
     // Another device finished a check while this one was reading.
     if (err instanceof DbError && err.said === "bank_stale") return answer({ state: "done" });

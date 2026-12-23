@@ -389,3 +389,34 @@ test("banks that could not be read are a failed load, never no banks", async () 
   assert.deepEqual(await load({ access: yes, lists: new Error("down") }), { failed: true, good: false, shown: ["card", "bankList"] });
   assert.deepEqual(await load({ access: { data: null, error: { message: "down" } } }), { failed: true, good: false, shown: [] });
 });
+
+test("a connection whose first read was cut short is read on the next load, practice or not", async () => {
+  const code = slice(APP, "const bankPractice =", ";\n") + ";\n" + slice(APP, "async function checkBanksIfDue() {", "\n}\n") + "\n}\n"
+    + slice(APP, "async function firstBankRead(id) {", "\n}\n") + "\n}\n";
+  const hourAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
+  const run = async (conns, answers = {}) => {
+    const asked = [];
+    await evaluate(code, {
+      bankConnections: conns, BANK_CHECK_EVERY_MS: 3600_000, location: { hostname: "app.example" },
+      setTimeout: (fn) => fn(), loadBanks: async () => {}, settleBankMatches: async () => {}, bankConnectOpen: () => false,
+      bankApi: async (_, { id }) => { asked.push(id); return { data: { state: answers[id]?.shift() || "done" } }; },
+    }, ["checkBanksIfDue"]).checkBanksIfDue();
+    return asked;
+  };
+  const c = (id, environment, last_synced_at, status = "active") => ({ id, environment, last_synced_at, status, created_at: hourAgo });
+  assert.deepEqual(await run([c("p", "sandbox", null)]), ["p"]);
+  assert.deepEqual(await run([c("r", "production", null)]), ["r"], "asked once, not once as due and again as unread");
+  assert.deepEqual(await run([c("p", "sandbox", hourAgo)]), [], "a practice bank already read is left alone");
+  assert.deepEqual(await run([c("r", "production", hourAgo)]), ["r"]);
+  assert.deepEqual(await run([c("r", "production", null, "needs_sign_in")]), []);
+  assert.deepEqual(await run([c("p", "sandbox", null)], { p: ["getting_ready", "getting_ready"] }), ["p", "p", "p"], "asked again until it is ready");
+  assert.equal((await run([c("p", "sandbox", null)], { p: Array(50).fill("getting_ready") })).length, 12, "but not for ever");
+});
+
+test("a practice bank only says it works once something came through", () => {
+  const code = slice(APP, "const bankPractice =", ";\n") + ";\n" + slice(APP, "function bankConnectionHtml(c, list) {", "\n}\n") + "\n}\n";
+  const html = (last_synced_at) => evaluate(code, { bankAccounts: [], location: { hostname: "app.example" }, timeAgo: () => "just now", esc: String, bankAccountHtml: () => "" },
+    ["bankConnectionHtml"]).bankConnectionHtml({ id: "p", environment: "sandbox", status: "active", last_synced_at }, {});
+  assert.doesNotMatch(html(null), /It works/);
+  assert.match(html("2026-12-23T00:00:00Z"), /It works/);
+});

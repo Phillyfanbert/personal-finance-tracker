@@ -14600,15 +14600,31 @@ async function bankApi(action, body) {
 // each full load; "Check now" passes everything.
 async function checkBanksIfDue() {
   const due = bankConnections.filter((c) => c.status === "active" && !bankPractice(c)
-    && (!c.last_synced_at || Date.now() - Date.parse(c.last_synced_at) >= BANK_CHECK_EVERY_MS));
+    && c.last_synced_at && Date.now() - Date.parse(c.last_synced_at) >= BANK_CHECK_EVERY_MS);
   for (const c of due) await bankApi("sync", { id: c.id });
   if (due.length) await loadBanks();
   await settleBankMatches();
+  // Connected but never read, because the page went away during the first read,
+  // which takes up to a minute. Practice banks too: left out, one that was cut
+  // short stayed empty for good while its card said it worked.
+  const unread = bankConnections.filter((c) => c.status === "active" && !c.last_synced_at);
+  for (const c of unread) await firstBankRead(c.id);
+  if (unread.length) { await loadBanks(); await settleBankMatches(); }
   // A sign-in finished after this page was closed still has to be collected.
   const open = bankConnections.find((c) => c.status === "linking" && Date.now() - Date.parse(c.created_at) < 6 * 3600_000);
   if (open && !bankConnectOpen()) {
     const { data } = await bankApi("finish", { id: open.id });
     if (data?.state === "connected") { await bankApi("sync", { id: open.id }); await loadBanks(); }
+  }
+}
+
+// The first read of a new connection. The provider needs up to a minute to
+// fetch anything at all, so this asks again until it has.
+async function firstBankRead(id) {
+  for (let i = 0; ; i++) {
+    const { data, problem } = await bankApi("sync", { id });
+    if (data?.state !== "getting_ready" || i >= 11) return { state: data?.state, problem };
+    await new Promise((done) => setTimeout(done, 5000));
   }
 }
 
@@ -14635,14 +14651,16 @@ async function settleBankMatches() {
 $("bankCheckBtn").onclick = async () => {
   const live = bankConnections.filter(bankLive);
   const before = bankList().fresh.length;
-  let problem = null;
+  let problem = null, notReady = false;
   for (const c of live) {
     const r = await bankApi("sync", { id: c.id });
     problem = r.problem || problem;
+    notReady ||= r.data?.state === "getting_ready";
   }
   await loadBanks();
   await settleBankMatches();
   if (problem) return toast(problem, "error");
+  if (notReady) return toast("Your bank is still getting your purchases ready. Try again in a few minutes.");
   const now = bankList().fresh.length;
   toast(now > before ? `${now - before} new to look through` : now ? "Nothing new since last time" : "Nothing new to add");
 };
@@ -14682,7 +14700,8 @@ function bankConnectionHtml(c, list) {
   return `<div class="bank-conn">
     <h3>${esc(c.institution || "Your bank")}${practice ? " (practice)" : ""}</h3>
     <p class="muted caption">${esc(state)}</p>
-    ${practice ? `<p class="text-sm">It works: ${mine.length} made-up account${mine.length === 1 ? "" : "s"} came through. Nothing from it is added to your records, so you can disconnect it.</p>`
+    ${practice && !c.last_synced_at ? `<p class="text-sm">Signed in. Its made-up accounts have not come through yet, which can take a minute. If they don't, press Check now.</p>`
+      : practice ? `<p class="text-sm">It works: ${mine.length} made-up account${mine.length === 1 ? "" : "s"} came through. Nothing from it is added to your records, so you can disconnect it.</p>`
       : `<ul class="bank-accts">${mine.map((b) => bankAccountHtml(b, list)).join("")}</ul>`}
     <div class="setup-actions">
       ${c.status === "needs_sign_in" ? `<button type="button" class="btn-sm" data-bank-again="${esc(c.id)}">Sign in again</button>` : ""}
@@ -14820,13 +14839,7 @@ async function finishBankConnect(asked) {
     $("bankConnectLink").classList.add("hidden");
     $("bankConnectDone").classList.add("hidden");
     say("Signed in. Reading your accounts, which can take a minute the first time...");
-    let state = null, problem = null;
-    for (let i = 0; i < 12; i++) {
-      const r = await bankApi("sync", { id });
-      state = r.data?.state; problem = r.problem;
-      if (state !== "getting_ready") break;
-      await new Promise((done) => setTimeout(done, 5000));
-    }
+    const { state, problem } = await firstBankRead(id);
     if (again && state === "needs_sign_in") {
       $("bankConnectLink").classList.remove("hidden");
       $("bankConnectDone").classList.remove("hidden");

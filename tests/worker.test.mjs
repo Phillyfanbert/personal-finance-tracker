@@ -14,6 +14,7 @@ Date.now = () => clock;
 const later = (ms) => { clock += ms; };
 
 let finnhubCalls = [];
+let finnhubDown = null; // (symbol) => a Response to give instead, or throws
 let authCalls = 0;
 globalThis.fetch = async (input, opts = {}) => {
   const url = new URL(String(input));
@@ -25,6 +26,8 @@ globalThis.fetch = async (input, opts = {}) => {
   }
   if (url.host === "finnhub.io") {
     finnhubCalls.push(url.searchParams.get("symbol"));
+    const down = finnhubDown?.(url.searchParams.get("symbol"), url.searchParams.get("token"));
+    if (down) return down;
     return new Response(JSON.stringify({ c: 10, d: 0.1, dp: 1, pc: 9.9 }), { status: 200 });
   }
   throw new Error(`no fake for ${url}`);
@@ -103,3 +106,68 @@ test("the sign-in check is remembered for a minute, not repeated on every poll",
 });
 
 test.after(() => { Date.now = realNow; });
+
+// ---- Whether live prices work at all
+
+const health = async (e = env) => (await (await worker.fetch(new Request("https://app.example/api/health", {
+  headers: { "CF-Connecting-IP": `10.0.1.${++ipCounter % 250}` },
+}), e)).json());
+
+test("the health check says whether the price key works, and never the key", async () => {
+  const cases = [
+    [() => new Response("{}", { status: 401 }), "key refused"],
+    [() => new Response("{}", { status: 403 }), "key refused"],
+    [() => new Response("{}", { status: 429 }), "busy"],
+    [() => new Response("oops", { status: 500 }), "not answering"],
+    [() => { throw new Error("no connection"); }, "not answering"],
+    [null, "ok"],
+  ];
+  for (const [answer, want] of cases) {
+    later(10 * 60_000);
+    finnhubDown = answer;
+    assert.deepEqual(await health(), { prices: want });
+  }
+  assert.deepEqual(await health({ ...env, FINNHUB_API_KEY: undefined }), { prices: "no key" });
+  assert.deepEqual(await health({ ...env, FINNHUB_API_KEY: "  " }), { prices: "no key" });
+});
+
+test("asking the health check over and over costs one lookup", async () => {
+  later(10 * 60_000);
+  finnhubDown = null; finnhubCalls = [];
+  for (let i = 0; i < 20; i++) await health();
+  assert.equal(finnhubCalls.length, 1);
+});
+
+test("a refused key is an error, not an empty list of prices", async () => {
+  later(10 * 60_000);
+  finnhubDown = () => new Response("{}", { status: 401 });
+  const r = await ask("ok-u5", ["AAPL", "MSFT"]);
+  finnhubDown = null;
+  assert.equal(r.status, 502);
+});
+
+test("one lookup that drops leaves the others their prices", async () => {
+  later(10 * 60_000);
+  finnhubDown = (s) => { if (s === "MSFT") throw new Error("dropped"); return null; };
+  const r = await ask("ok-u5", ["AAPL", "MSFT"]);
+  finnhubDown = null;
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.keys(r.body.quotes), ["AAPL"]);
+});
+
+test("a ticker the database allows never has its batch refused", async () => {
+  later(10 * 60_000);
+  const r = await ask("ok-u6", ["AAPL", "ZZ3", "0ZZ.QQ", "ZZLONGTICKER-ZZ"]);
+  assert.equal(r.status, 200);
+  assert.equal(Object.keys(r.body.quotes).length, 4);
+  assert.equal((await ask("ok-u6", ["AAPL", "ZZ$"])).status, 400);
+});
+
+test("a key pasted with spaces around it still works", async () => {
+  later(10 * 60_000);
+  let sent = null;
+  finnhubDown = (_, token) => { sent = token; return null; };
+  await health({ ...env, FINNHUB_API_KEY: "  fake \n" });
+  finnhubDown = null;
+  assert.equal(sent, "fake");
+});

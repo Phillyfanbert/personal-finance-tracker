@@ -1126,6 +1126,17 @@
         <div id="budgetWarningList" style="margin-top:8px;font-size:14px"></div>
       </div>
 
+      <!-- The way in to connecting a bank, pinned at the top of the page until
+           one is connected. It was a small button inside the Money tab, and the
+           person it was built for could not find it. Only accounts listed in
+           bank_access (98) see it, because the free plan's ten connections are
+           shared by the whole app. Drawn by renderBankCard(). -->
+      <div class="card hidden" id="bankStartCard">
+        <h2>Connect your bank</h2>
+        <p class="muted" style="margin:var(--sp-2) 0 var(--sp-3)">Sign in to your bank through Plaid, and the app reads your new purchases so you don't have to type them in. It can only read, never move money.</p>
+        <button id="bankStartBtn" type="button">Connect a bank or card</button>
+      </div>
+
       <!-- Shown only while a trip is under way (today within its dates, or
            an open-ended trip that has started): where it stands, in one
            line, with a way into its report. Pinned above the sub-tabs for
@@ -1204,6 +1215,23 @@
           <button class="secondary btn-xs" id="openCsvImportBtn">Import CSV</button>
           <button class="secondary btn-xs" id="moneyInFromQuickBtn">Money received</button>
         </div>
+      </div>
+
+      <!-- Connected banks: on Spending, because what a bank sends IS spending.
+           Shown once a bank is connected (until then bankStartCard, above the
+           tabs, is the way in). What a bank reports waits in bankReviewModal
+           until it is added. Drawn by renderBankCard(). -->
+      <div class="card hidden" id="banksCard">
+        <div class="topbar" style="flex-wrap:wrap;gap:var(--sp-2)">
+          <h2>Connected banks</h2>
+          <div class="topbar-actions">
+            <button class="secondary btn-xs" id="bankCheckBtn" type="button">Check now</button>
+            <button class="secondary btn-xs" id="bankConnectBtn" type="button" aria-label="Connect another bank">+ Connect</button>
+          </div>
+        </div>
+        <p class="muted" style="margin:0 0 12px">New purchases on these accounts are read from your bank and wait in a list for you to add. The app can only read, never move money.</p>
+        <button id="bankReviewBtn" class="hidden" type="button" style="margin-bottom:var(--sp-3)">Look through</button>
+        <div id="bankList"></div>
       </div>
 
       <!-- Expense list -->
@@ -1430,23 +1458,6 @@
           <span id="checkinLastLine" class="muted text-sm"></span>
           <button class="secondary btn-sm" id="checkinOpenBtn" type="button">Check balances</button>
         </div>
-      </div>
-
-      <!-- Connected banks: shown only to accounts listed in bank_access (98),
-           because the free plan's ten connections are shared by the whole
-           app. What a bank reports waits in bankReviewModal until it is
-           added. Drawn by renderBankCard(). -->
-      <div class="card hidden" id="banksCard">
-        <div class="topbar">
-          <h2>Connected banks</h2>
-          <div class="topbar-actions">
-            <button class="secondary btn-xs hidden" id="bankCheckBtn" type="button">Check now</button>
-            <button class="secondary btn-xs" id="bankConnectBtn" type="button" aria-label="Connect a bank">+ Connect</button>
-          </div>
-        </div>
-        <p class="muted" id="banksIntro" style="margin:0 0 12px"></p>
-        <button id="bankReviewBtn" class="hidden" type="button" style="margin-bottom:var(--sp-3)">Look through</button>
-        <div id="bankList"></div>
       </div>
 
       <!-- Accounts = payment methods, used to tag expenses. NOT counted in net
@@ -3471,21 +3482,21 @@
             <rect x="10" y="168" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="192" fill="var(--text)" font-size="14">Quick Add</text>
             <rect x="10" y="212" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="236" fill="var(--text)" font-size="14">Recent History</text>
-            <text x="28" y="280" fill="var(--accent)" font-size="13" font-weight="600">Bills tab</text>
-            <rect x="10" y="300" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="324" fill="var(--text)" font-size="14">Recurring expenses found (only when any are detected)</text>
+            <text x="40" y="236" fill="var(--text)" font-size="14">Connected banks (only on accounts that can use it)</text>
+            <rect x="10" y="256" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="280" fill="var(--text)" font-size="14">Recent History</text>
+            <text x="28" y="324" fill="var(--accent)" font-size="13" font-weight="600">Bills tab</text>
             <rect x="10" y="344" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="368" fill="var(--text)" font-size="14">Savings found</text>
+            <text x="40" y="368" fill="var(--text)" font-size="14">Recurring expenses found (only when any are detected)</text>
             <rect x="10" y="388" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="412" fill="var(--text)" font-size="14">Upcoming renewals (30 days)</text>
+            <text x="40" y="412" fill="var(--text)" font-size="14">Savings found</text>
             <rect x="10" y="432" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="456" fill="var(--text)" font-size="14">All subscriptions</text>
-            <text x="28" y="500" fill="var(--accent)" font-size="13" font-weight="600">Money tab</text>
-            <rect x="10" y="520" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="544" fill="var(--text)" font-size="14">Net worth</text>
+            <text x="40" y="456" fill="var(--text)" font-size="14">Upcoming renewals (30 days)</text>
+            <rect x="10" y="476" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="500" fill="var(--text)" font-size="14">All subscriptions</text>
+            <text x="28" y="544" fill="var(--accent)" font-size="13" font-weight="600">Money tab</text>
             <rect x="10" y="564" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="588" fill="var(--text)" font-size="14">Connected banks (only on accounts that can use it)</text>
+            <text x="40" y="588" fill="var(--text)" font-size="14">Net worth</text>
             <rect x="10" y="608" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="632" fill="var(--text)" font-size="14">Accounts</text>
             <rect x="10" y="652" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
@@ -3527,6 +3538,16 @@
           </div>
         </div>
 
+        <div class="help-topic" id="helpTopic-connected-banks">
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-connected-banks-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Connected banks</button></h3>
+          <div class="help-topic-body hidden" id="helpTopic-connected-banks-body">
+          <p>Reads new purchases from your bank so you don't have to type them in. <strong>Connect a bank or card</strong>, at the top of this page, starts it. Once one is connected, this card takes its place. Only some accounts can use it, because the free plan allows ten connections for the whole app. It can only read: it can't move money.</p>
+          <p>Purchases wait in a list, and nothing counts until you save it. One you already typed in, or a bill the app already wrote down, is matched to it instead of being added twice.</p>
+          <p>They usually appear one to five working days after you make them, once your bank has finished with them. If you typed one in and the final amount is different, say it is the same one and its amount is corrected.</p>
+          <p>Interest on a connected account comes from the bank, so the app stops estimating it.</p>
+          </div>
+        </div>
+
         <div class="help-topic" id="helpTopic-recent-history">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-recent-history-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Recent History</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-recent-history-body">
@@ -3545,16 +3566,6 @@
           <p>A short note appears underneath if part of the figure is less current than it looks, for example a price that has stopped updating.</p>
           <p><strong>Check balances</strong> lists every figure you type in by hand, so once a month you can compare each with your bank. Type a new figure only where one is different. Every change shows in Recent History and can be undone there. Things the app prices for you are left off.</p>
           
-          </div>
-        </div>
-
-        <div class="help-topic" id="helpTopic-connected-banks">
-          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-connected-banks-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Connected banks</button></h3>
-          <div class="help-topic-body hidden" id="helpTopic-connected-banks-body">
-          <p>Reads new purchases from your bank so you don't have to type them in. Only some accounts can use it, because the free plan allows ten connections for the whole app. It can only read: it can't move money.</p>
-          <p>Purchases wait in a list, and nothing counts until you save it. One you already typed in, or a bill the app already wrote down, is matched to it instead of being added twice.</p>
-          <p>They usually appear one to five working days after you make them, once your bank has finished with them. If you typed one in and the final amount is different, say it is the same one and its amount is corrected.</p>
-          <p>Interest on a connected account comes from the bank, so the app stops estimating it.</p>
           </div>
         </div>
 

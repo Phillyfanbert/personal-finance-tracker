@@ -143,3 +143,20 @@ test("when the person changes, the page is reloaded rather than hidden", () => {
   assert.deepEqual(run(null, null), { reloads: 0, inits: 0 }, "the sign-in page must not reload itself for ever");
   assert.deepEqual(run(null, "ben"), { reloads: 0, inits: 1 });
 });
+
+test("a refresh that gets no answer for a symbol keeps the live price already there", () => {
+  const code = slice(APP, "function liveQuoteRows(", "// Best-effort throughout");
+  const run = (assetRows, quotes) => {
+    const box = { assets: assetRows, market: [] };
+    const body = code.replaceAll("assetPriceFindings", "box.assets").replaceAll("marketIndexFindings", "box.market");
+    evaluate(body, { box, mergeFindings: (...l) => l.flat(), ownedPriceSymbols: () => ["ZZA", "ZZB"], indexPriceSymbols: () => [] }, ["applyLiveQuotes"]).applyLiveQuotes(quotes);
+    return box.assets;
+  };
+  const stored = { symbol: "ZZA", price: 10, found_at: "2026-12-22T15:00:00.000Z" };
+  const live = (symbol, price) => ({ symbol, price, found_at: "2026-12-22T15:10:00.000Z", live: true });
+  const busy = run([stored, live("ZZA", 11), live("ZZB", 21)], {});
+  assert.deepEqual(busy.filter((r) => r.live).map((r) => r.price), [11, 21], "nothing answered, so nothing went back to an older price");
+  const part = run([stored, live("ZZA", 11), live("ZZB", 21)], { ZZA: { price: 12, previousClose: 9 } });
+  assert.deepEqual(part.filter((r) => r.live).map((r) => [r.symbol, r.price]), [["ZZB", 21], ["ZZA", 12], ["ZZA", 9]]);
+  assert.ok(part.includes(stored), "a stored price is never dropped");
+});

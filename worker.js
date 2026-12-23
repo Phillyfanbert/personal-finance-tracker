@@ -46,6 +46,15 @@ export default {
         ? handlePriceRequest(url, request, env)
         : handleQuotesRequest(url, request, env);
     }
+    // Whether live prices work, answerable without signing in. A refused key
+    // used to look like a quiet market: the route answered 200 with no
+    // prices, and the app carried on with stored ones that were up to 15
+    // minutes old. Says one word and never anything about the key itself.
+    if (url.pathname === "/api/health") {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      if (!spend(counters.ip, ip, PER_ADDRESS)) return json({ error: "rate limited" }, 429);
+      return json({ prices: await priceKeyState(env) });
+    }
     if (url.pathname.startsWith("/api/bank/")) {
       const ip = request.headers.get("CF-Connecting-IP") || "unknown";
       if (!spend(counters.ip, ip, PER_ADDRESS)) return json({ error: "rate limited" }, 429);
@@ -81,7 +90,9 @@ function withSecurityHeaders(res) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-const SYMBOL_RE = /^[A-Z.\-]{1,10}$/;
+// The database's own rule for a ticker (94). Narrower than that, one symbol
+// with a digit in it had the whole batch refused, and every price with it.
+const SYMBOL_RE = /^[A-Z0-9][A-Z0-9.\-]{0,14}$/;
 
 // One Investments-page refresh asks for the 20-symbol movers watchlist, the
 // 4 index ETF proxies, and whatever tickers the user actually owns. The cap
@@ -199,12 +210,17 @@ async function cachedQuote(symbol, account, env) {
 // here, and the Holdings form already degrades to manual entry on it.
 const MUTUAL_FUND_SYMBOL = /^[A-Z]{4}X$/;
 
+// Trimmed because a key pasted with a space in front of it is refused.
+const askFinnhub = (symbol, env) => fetch(
+  `https://finnhub.io/api/v1/quote?symbol=${symbol}&token=${encodeURIComponent((env.FINNHUB_API_KEY || "").trim())}`
+);
+
 async function fetchQuote(symbol, env) {
-  const res = await fetch(
-    `https://finnhub.io/api/v1/quote?symbol=${symbol}&token=${env.FINNHUB_API_KEY}`
-  );
-  if (!res.ok) return null;
-  const quote = await res.json();
+  // One dropped connection must not fail the whole batch it is part of.
+  const res = await askFinnhub(symbol, env).catch(() => null);
+  if (!res || !res.ok) return null;
+  const quote = await res.json().catch(() => null);
+  if (!quote) return null;
   // Finnhub returns c: 0 (not an HTTP error) for an unknown symbol - the
   // same signal tools/price-agent.js's validateFinnhubQuote() handles
   // server-side.
@@ -218,6 +234,25 @@ async function fetchQuote(symbol, env) {
     changePct: Number.isFinite(quote.dp) ? quote.dp : null,
     previousClose: Number.isFinite(quote.pc) && quote.pc > 0 ? quote.pc : null,
   };
+}
+
+// "ok", "no key", "key refused", "busy" or "not answering". Remembered for
+// five minutes, and counted against the same ceiling as every other lookup, so
+// asking over and over costs the key next to nothing. Setting a secret starts
+// new instances, so a corrected key is asked about afresh.
+const HEALTH_TTL_MS = 5 * 60_000;
+let priceCheck = null;
+async function priceKeyState(env) {
+  if (!(env.FINNHUB_API_KEY || "").trim()) return "no key";
+  if (priceCheck && Date.now() - priceCheck.at < HEALTH_TTL_MS) return priceCheck.state;
+  if (!spend(counters.upstream, "all", UPSTREAM)) return "busy";
+  const res = await askFinnhub("AAPL", env).catch(() => null);
+  const quote = res?.ok ? await res.json().catch(() => null) : null;
+  const state = quote?.c > 0 ? "ok"
+    : res?.status === 401 || res?.status === 403 ? "key refused"
+    : res?.status === 429 ? "busy" : "not answering";
+  if (state !== "busy") priceCheck = { at: Date.now(), state };
+  return state;
 }
 
 // The signed-in account making the request, or null. Confirmed with
@@ -276,6 +311,9 @@ async function handleQuotesRequest(url, request, env) {
   const results = await Promise.all(
     symbols.map(async (symbol) => [symbol, await cachedQuote(symbol, account, env)])
   );
+  // Asked, and not one lookup got through: say so instead of answering with an
+  // empty list, which reads as "nothing new". The app treats both the same.
+  if (results.every(([, quote]) => quote === null)) return json({ error: "upstream error" }, 502);
   const quotes = {};
   for (const [symbol, quote] of results) {
     if (quote && quote.price != null) quotes[symbol] = quote;

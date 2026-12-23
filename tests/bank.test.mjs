@@ -334,3 +334,58 @@ test("the app never asks for the locked key, and nothing from a practice bank re
   const code = read("app/index.html") + APP;
   assert.doesNotMatch(code, /link-initialize|PLAID_SECRET/, "the bank service's own code must not run inside the app");
 });
+
+test("there is always exactly one way in to connecting a bank", () => {
+  const code = slice(APP, "const bankLive = (c)", ";\n") + ";\n" + slice(APP, "const bankPractice =", ";\n") + ";\n" + slice(APP, "function renderBankCard() {", "\n}\n") + "\n}\n";
+  const drawn = (over) => {
+    const els = {};
+    const $ = (id) => (els[id] ||= { hidden: false, textContent: "", innerHTML: "", classList: { toggle: (_, on) => { els[id].hidden = !!on; } } });
+    evaluate(code, {
+      $, bankAllowed: true, bankConnections: [], loadFailedOutright: () => false,
+      bankList: () => ({ fresh: [], changes: [], earlier: [] }), bankConnectionHtml: () => "a bank", location: { hostname: "app.example" }, ...over,
+    }, ["renderBankCard"]).renderBankCard();
+    const list = !els.banksCard.hidden;
+    assert.ok(!(list && !els.bankStartCard.hidden && !els.bankConnectBtn.hidden), "two buttons that do the same thing");
+    return { start: !els.bankStartCard.hidden, list };
+  };
+  const conn = (...status) => ({ bankConnections: status.map((s, i) => ({ id: `c${i}`, status: s, environment: "production" })) });
+  const practice = { id: "p", status: "active", environment: "sandbox" };
+  assert.deepEqual(drawn({}), { start: true, list: false }, "nothing connected");
+  assert.deepEqual(drawn(conn("linking")), { start: true, list: false }, "a sign-in never finished");
+  assert.deepEqual(drawn(conn("active")), { start: false, list: true });
+  assert.deepEqual(drawn(conn("needs_sign_in")), { start: false, list: true });
+  assert.deepEqual(drawn({ bankConnections: [practice] }), { start: true, list: true }, "a practice bank leaves the real one to connect");
+  assert.deepEqual(drawn({ bankConnections: [practice, ...conn("active").bankConnections] }), { start: false, list: true });
+  assert.deepEqual(drawn({ loadFailedOutright: () => true }), { start: false, list: true }, "a failed load offers its retry, not a second connection");
+  assert.deepEqual(drawn({ bankAllowed: false }), { start: false, list: false });
+  assert.deepEqual(drawn({ bankAllowed: false, loadFailedOutright: () => true }), { start: false, list: false });
+});
+
+test("the way in sits on Log above the tabs, and the list on Spending", () => {
+  const html = read("app/index.html");
+  const at = (id) => { const i = html.indexOf(`id="${id}"`); assert.ok(i > 0, id); return i; };
+  assert.ok(at("logTotals") < at("bankStartCard") && at("bankStartCard") < at("setupStrip") && at("setupStrip") < at("logSubTabs"));
+  assert.ok(at("quickAddCard") < at("banksCard") && at("banksCard") < at("recentHistoryCard"));
+});
+
+test("banks that could not be read are a failed load, never no banks", async () => {
+  const track = slice(APP, "const loadProblems = new Map();", "// True when a load left the automatic work undone.");
+  const code = track + slice(APP, "async function loadBanks() {", "\n}\n") + "\n}\n";
+  const load = async ({ access, lists }) => {
+    const shown = [];
+    const t = evaluate(code, {
+      PRICE_FINDINGS_ENABLED: false, dailyPricesLoadError: null, console: { warn() {} },
+      bankAllowed: false, bankConnections: [], bankAccounts: [], bankRows: [], BANK_ROWS_KEPT_DAYS: 1, BANK_CONNECTION_COLUMNS: "id",
+      localDateISO: () => "2026-12-01", sb: { from: () => ({ select: () => ({ limit: async () => access }) }) },
+      fetchAllPages: async () => { if (lists) throw lists; return []; },
+      renderBankCard: () => shown.push("card"), renderBanks: () => shown.push("banks"), renderLoadError: (id) => shown.push(id),
+    }, ["loadBanks", "loadFailedOutright", "loadsGood"]);
+    await t.loadBanks();
+    return { failed: t.loadFailedOutright("banks"), good: t.loadsGood(["banks"]), shown };
+  };
+  const yes = { data: [{ user_id: "u" }], error: null };
+  assert.deepEqual(await load({ access: yes }), { failed: false, good: true, shown: ["banks"] });
+  assert.deepEqual(await load({ access: { data: [], error: null } }), { failed: false, good: true, shown: ["banks"] });
+  assert.deepEqual(await load({ access: yes, lists: new Error("down") }), { failed: true, good: false, shown: ["card", "bankList"] });
+  assert.deepEqual(await load({ access: { data: null, error: { message: "down" } } }), { failed: true, good: false, shown: [] });
+});

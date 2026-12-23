@@ -45,6 +45,14 @@ export const TOUR_STEPS = {
       placement: "bottom",
     },
     {
+      // Dropped once a bank is connected, and for accounts that can't connect
+      // one: the card is hidden for both.
+      target: "bankStartCard",
+      title: "Connecting your bank",
+      body: "Press this to sign in to your bank or card, and the app reads new purchases for you. They wait in a list, and nothing counts until you save it. It can only read, so it can never move your money.",
+      placement: "bottom",
+    },
+    {
       // Dropped by visibleSteps() whenever the strip is hidden, which is the
       // normal state: it only exists while something is set up but not
       // running, so this step is only ever read by someone looking at it.
@@ -67,6 +75,14 @@ export const TOUR_STEPS = {
       placement: "bottom",
     },
     {
+      // The other half of bankStartCard's step: shown once one is connected.
+      target: "banksCard",
+      subtab: "logSubSpending",
+      title: "Purchases from your bank",
+      body: "Your connected banks. New purchases wait in a list, and nothing counts until you save it. Connect adds another bank or card.",
+      placement: "top",
+    },
+    {
       target: "recentHistoryCard",
       subtab: "logSubSpending",
       title: "Everything you have written down",
@@ -85,14 +101,6 @@ export const TOUR_STEPS = {
       subtab: "logSubMoney",
       title: "Net worth, in plain terms",
       body: "Net worth is just everything you have, minus everything you owe. If you have $500 in the bank and owe $200 on a card, your net worth is $300. It can be a negative number, which is normal and very common, especially with student loans. This updates itself from what you enter below. Once a month, press Check balances to compare each figure with your bank and correct any that have drifted.",
-      placement: "top",
-    },
-    {
-      // Dropped for accounts that can't connect a bank, where the card is hidden.
-      target: "banksCard",
-      subtab: "logSubMoney",
-      title: "Reading purchases from your bank",
-      body: "Connect a bank and the app reads new purchases for you. They wait in a list, and nothing counts until you save it. It can only read, so it can never move your money.",
       placement: "top",
     },
     {

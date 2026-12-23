@@ -1748,14 +1748,19 @@ function liveQuoteRows(quotes, symbols, stamp) {
   return rows;
 }
 
+// Only the symbols that got an answer are replaced. Dropping every live price
+// first meant a refresh the price service was too busy to answer put a holding
+// back to its last stored price, up to 15 minutes older than the one already
+// on screen. A newer stored price still wins, because it is dated later.
 function applyLiveQuotes(quotes) {
   const stamp = new Date().toISOString();
+  const keep = (r) => !r.live || quotes[r.symbol]?.price == null;
   assetPriceFindings = mergeFindings(
-    assetPriceFindings.filter((r) => !r.live),
+    assetPriceFindings.filter(keep),
     liveQuoteRows(quotes, ownedPriceSymbols(), stamp)
   );
   marketIndexFindings = mergeFindings(
-    marketIndexFindings.filter((r) => !r.live),
+    marketIndexFindings.filter(keep),
     liveQuoteRows(quotes, indexPriceSymbols(), stamp)
   );
 }
@@ -14538,9 +14543,9 @@ const bankList = () => sortBankRows({ rows: bankRows, bankAccounts: bankInUse(),
 
 async function loadBanks() {
   const access = await sb.from("bank_access").select("user_id").limit(1);
-  if (!noteLoad("banks", access.error)) return;
+  if (access.error) { noteLoad("banks", access.error); return; }
   bankAllowed = access.data.length > 0;
-  if (!bankAllowed) { bankConnections = []; bankAccounts = []; bankRows = []; renderBanks(); return; }
+  if (!bankAllowed) { noteLoad("banks", null); bankConnections = []; bankAccounts = []; bankRows = []; renderBanks(); return; }
   const since = localDateISO(new Date(Date.now() - BANK_ROWS_KEPT_DAYS * 86400000));
   try {
     const [conns, accts, rows] = await Promise.all([
@@ -14550,9 +14555,14 @@ async function loadBanks() {
         .or(`status.eq.new,taken_back.is.true,changed_to.not.is.null,posted_on.gte.${since}`)
         .order("posted_on", { ascending: false }).order("id")),
     ]);
+    // Good only once the lists are in. Noted after the first read alone, a
+    // failure here still counted as loaded, and someone with a bank connected
+    // was offered another, which uses one of the ten for good.
+    noteLoad("banks", null);
     bankConnections = conns; bankAccounts = accts; bankRows = rows;
   } catch (error) {
     noteLoad("banks", error);
+    renderBankCard();
     renderLoadError("bankList", error, loadBanks);
     return;
   }
@@ -14645,13 +14655,18 @@ function renderBanks() {
 // Also drawn with the net worth figure, since each account's line compares the
 // bank's balance with the one here.
 function renderBankCard() {
-  $("banksCard").classList.toggle("hidden", !bankAllowed);
-  if (!bankAllowed || loadFailedOutright("banks")) return;
   const live = bankConnections.filter(bankLive);
-  $("bankCheckBtn").classList.toggle("hidden", !live.length);
-  $("banksIntro").textContent = live.length
-    ? "New purchases on these accounts are read from your bank and wait in a list for you to add. The app can only read, never move money."
-    : "Connect your bank and new purchases are read for you, so you don't have to type them in. The app can only read, never move money.";
+  const failed = loadFailedOutright("banks");
+  // One way in at a time: the card at the top until a bank is connected, then
+  // the list on Spending, which has its own button for another. A list that
+  // could not load shows its own message, never an offer to connect a bank
+  // that may already be connected. A practice bank does not count: the real one
+  // still has to be connected, so the card stays and the list drops its button.
+  const start = bankAllowed && !failed && !live.some((c) => !bankPractice(c));
+  $("bankStartCard").classList.toggle("hidden", !start);
+  $("bankConnectBtn").classList.toggle("hidden", start);
+  $("banksCard").classList.toggle("hidden", !bankAllowed || !(live.length || failed));
+  if (!bankAllowed || failed) return;
   const list = bankList();
   const waiting = list.fresh.length + list.changes.length;
   $("bankReviewBtn").classList.toggle("hidden", !waiting && !list.earlier.length);
@@ -14782,6 +14797,7 @@ async function openBankConnect(againId = null) {
   }
 }
 $("bankConnectBtn").onclick = () => openBankConnect();
+$("bankStartBtn").onclick = () => openBankConnect();
 $("bankConnectClose").onclick = () => closeModal("bankConnectModal");
 $("bankConnectDone").onclick = () => finishBankConnect(true);
 const bankConnectOpen = () => bankLinking && !$("bankConnectModal").classList.contains("hidden");

@@ -35,6 +35,14 @@ Every row is categorised before you confirm, so you can see what you are
 getting rather than finding out afterwards. Correcting a category teaches the
 app that merchant for next time.
 
+**Or connect the bank itself, on accounts allowed to.** New purchases are read
+from the bank and wait in a list to be added with one tap. Each is checked
+against the records first, so a purchase already typed in, a bill the app
+already wrote down, or the two ends of one card payment is never counted twice.
+It can only read, never move money, and the bank password is typed on the
+bank's side, never here. The free plan it uses allows ten connections for the
+whole app, for good, so it is switched on per account rather than for everyone.
+
 **Track what you own and owe.** Around 24 kinds of account, from checking and
 savings through credit cards, mortgages, 401(k)s and HSAs. Net worth is assets
 minus tracked debts, and every balance changes only through a real, dated,
@@ -104,6 +112,7 @@ Every outbound call the project makes, and what it costs. Re-verified
 | Gemini (text extraction, written recaps, tried first) | 20 requests **per day** | No, and deliberately no billing account |
 | Finnhub (share prices, company news) | 60 calls/min | No |
 | Alpha Vantage (market-wide movers) | 25 requests/day | No |
+| Plaid (reading a connected bank, optional) | 10 connections in total | No |
 | Installed as a web app rather than a native one | Yes | No, avoids Apple's $99/yr |
 | Email and password sign-in rather than SMS | Yes | No, texts cost money |
 
@@ -199,6 +208,13 @@ amounts) sent to a price service, and the names of a short, fixed list of
 well-known subscription services looked up against public pricing pages for
 everyone, whatever anyone subscribes to.
 
+The one exception is a connected bank, for an account that has chosen it. Plaid
+then handles that bank's balances and transactions on the way here. The key that
+lets this app read them is encrypted with a secret only the Cloudflare Worker
+holds, and tied to that person and that connection, so a copy of the database,
+or a backup of it, opens nothing. The browser never receives it. Disconnecting
+tells Plaid to stop and erases the key.
+
 There is no analytics, no tracking, and nothing sets a cookie. The app itself
 has a plainer version of all this under **Profile → Your data and privacy**,
 including the part people most need to know: whoever runs the app holds a key
@@ -222,11 +238,10 @@ committed.
 
 ## What it deliberately does not do
 
-- **No bank syncing.** Transactions are typed in or imported from a file. This
-  is a considered decision, not a missing feature: connecting a bank means a
-  third party with continuous read access to every account, and it would break
-  the rule that your financial data stays between your own devices and your own
-  database.
+- **No bank connection by default, and nothing added without you.** Connecting
+  one means a company in between that can read those accounts, so typing in or
+  importing a file stays the normal way, and a connected bank only ever fills a
+  waiting list: no purchase counts until it is saved from there.
 - **No investment advice.** The app shows you your own numbers and general,
   widely published information. It will not tell you what to buy or sell, and
   it will not invent a score to summarise how you are doing.

@@ -83,6 +83,8 @@ const KNOWN_FKS = {
   income: { account_id: "accounts" },
   account_activity: { account_id: "accounts", related_account_id: "accounts", liability_id: "liabilities", asset_id: "assets" },
   holding_sales: { asset_id: "assets", account_id: "accounts" },
+  bank_accounts: { connection_id: "bank_connections", account_id: "accounts" },
+  bank_transactions: { bank_account_id: "bank_accounts", expense_id: "expenses", activity_id: "account_activity" },
 };
 
 const args = process.argv.slice(2);

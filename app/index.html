@@ -848,6 +848,25 @@
     .checkin-item input { flex: 0 1 150px; min-width: 110px; }
     .checkin-item .field-error { flex: 1 1 100%; margin: 0; }
     #checkinList h3 { margin: var(--sp-3) 0 var(--sp-1); font-size: var(--fs-sm); }
+    /* Connected banks: a bank, the accounts behind it, and the list of what it
+       reported. A name and its figure share a line; the name gives way first. */
+    .bank-conn { padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
+    .bank-conn > .caption { margin: var(--sp-1) 0 var(--sp-2); }
+    .bank-conn .setup-actions { margin-top: var(--sp-3); }
+    .bank-accts, .bank-items { list-style: none; margin: 0; padding: 0; }
+    .bank-accts li { padding: var(--sp-2) 0; }
+    .bank-accts p { margin: var(--sp-1) 0 var(--sp-2); }
+    .bank-item { padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
+    .bank-item p { margin: var(--sp-1) 0 0; }
+    .bank-item .setup-actions { margin-top: var(--sp-2); }
+    .bank-line { display: flex; justify-content: space-between; gap: var(--sp-3); }
+    .bank-line > :first-child { min-width: 0; overflow-wrap: anywhere; }
+    .bank-line .amt { font-weight: 700; white-space: nowrap; }
+    .bank-picks { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+    .bank-picks select { flex: 1 1 200px; }
+    a.btn-link { display: flex; align-items: center; justify-content: center; min-height: var(--target-min);
+      border-radius: var(--r-control); background: var(--btn-fill); color: var(--on-solid);
+      font-weight: 700; text-decoration: none; }
     /* Written by flagField(ids, message). Not below --fs-sm: this is the only
        statement of what went wrong that stays on screen after the toast. */
     .field-error { color: var(--err); font-size: var(--fs-sm); margin: var(--sp-1) 0 0; }
@@ -1411,6 +1430,23 @@
           <span id="checkinLastLine" class="muted text-sm"></span>
           <button class="secondary btn-sm" id="checkinOpenBtn" type="button">Check balances</button>
         </div>
+      </div>
+
+      <!-- Connected banks: shown only to accounts listed in bank_access (98),
+           because the free plan's ten connections are shared by the whole
+           app. What a bank reports waits in bankReviewModal until it is
+           added. Drawn by renderBankCard(). -->
+      <div class="card hidden" id="banksCard">
+        <div class="topbar">
+          <h2>Connected banks</h2>
+          <div class="topbar-actions">
+            <button class="secondary btn-xs hidden" id="bankCheckBtn" type="button">Check now</button>
+            <button class="secondary btn-xs" id="bankConnectBtn" type="button" aria-label="Connect a bank">+ Connect</button>
+          </div>
+        </div>
+        <p class="muted" id="banksIntro" style="margin:0 0 12px"></p>
+        <button id="bankReviewBtn" class="hidden" type="button" style="margin-bottom:var(--sp-3)">Look through</button>
+        <div id="bankList"></div>
       </div>
 
       <!-- Accounts = payment methods, used to tag expenses. NOT counted in net
@@ -2996,6 +3032,53 @@
     </div>
   </div>
 
+  <!-- The sign-in itself is on the bank service's own page (Hosted Link), so
+       none of its code runs in here and no password ever passes through. -->
+  <div id="bankConnectModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="bankConnectTitle">
+    <div class="sheet">
+      <div class="topbar"><strong id="bankConnectTitle">Connect a bank</strong><button class="secondary btn-sm" id="bankConnectClose" type="button" aria-label="Close">✕</button></div>
+      <p id="bankConnectLead" class="text-sm" style="margin:var(--sp-2) 0 var(--sp-3)"></p>
+      <p id="bankPracticeNote" class="form-note warn hidden" style="margin:0 0 var(--sp-3)">Practice mode. Only made-up banks work for now, not your real one. Pick any bank there and sign in with the name user_good and the password pass_good.</p>
+      <p id="bankConnectStatus" class="muted" role="status" style="margin:0 0 var(--sp-3)"></p>
+      <a id="bankConnectLink" class="btn-link hidden" target="_blank" rel="noopener noreferrer">Open the sign-in page</a>
+      <button id="bankConnectDone" class="secondary hidden" type="button" style="margin-top:var(--sp-3)">I have signed in</button>
+    </div>
+  </div>
+
+  <div id="bankMatchModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="bankMatchTitle">
+    <div class="sheet">
+      <div class="topbar"><strong id="bankMatchTitle">Where does each one go?</strong><button class="secondary btn-sm" id="bankMatchClose" type="button" aria-label="Close">✕</button></div>
+      <p class="text-sm" style="margin:var(--sp-2) 0 var(--sp-3)">Pick which of your accounts here each bank account is. Saving also sets that account's balance to what the bank says, so new purchases are counted from the right figure.</p>
+      <div id="bankMatchList"></div>
+      <button id="bankMatchSave" type="button" style="margin-top:var(--sp-4)">Save</button>
+    </div>
+  </div>
+
+  <div id="bankReviewModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="bankReviewTitle">
+    <div class="sheet">
+      <div class="topbar"><strong id="bankReviewTitle">From your bank</strong><button class="secondary btn-sm" id="bankReviewClose" type="button" aria-label="Close">✕</button></div>
+      <p id="bankReviewEmpty" class="muted hidden" style="margin:var(--sp-2) 0 0">Nothing is waiting. New purchases appear here a day or so after you make them, once your bank has finished with them.</p>
+      <section id="bankChanges" class="hidden">
+        <h3 class="sect">Your bank changed these</h3>
+        <ul id="bankChangesList" class="bank-items"></ul>
+      </section>
+      <section id="bankFresh" class="hidden">
+        <h3 class="sect">New</h3>
+        <p class="muted" style="margin:0 0 var(--sp-3)">Change anything that looks wrong, then save them all at once. A category you change is remembered for that place.</p>
+        <button id="bankFreshAdd" type="button">Save all</button>
+        <p id="bankFreshLeft" class="text-sm" style="margin:var(--sp-2) 0 0"></p>
+        <ul id="bankFreshList" class="bank-items" style="margin-top:var(--sp-3)"></ul>
+      </section>
+      <section id="bankEarlier" class="hidden">
+        <h3 class="sect">From before you connected</h3>
+        <p class="muted" style="margin:0 0 var(--sp-3)">Your balance already includes these. Saving them fills in your spending history and changes no balance.</p>
+        <button id="bankEarlierAdd" type="button">Save all</button>
+        <button id="bankEarlierSkip" class="secondary" type="button" style="margin-top:var(--sp-2)">Leave these out</button>
+        <ul id="bankEarlierList" class="bank-items" style="margin-top:var(--sp-3)"></ul>
+      </section>
+    </div>
+  </div>
+
   <div id="fundContributeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fundContributeTitle">
     <div class="sheet">
       <div class="topbar"><strong id="fundContributeTitle">Set money aside</strong><button class="secondary btn-sm" id="fundContributeClose"  aria-label="Close">✕</button></div>
@@ -3281,11 +3364,12 @@
       <p class="muted" style="margin:0 0 12px">Your transactions, balances, account names and notes are never given to an AI company, an advertiser or anyone else to use. When you ask the app a question, or it writes you a note, the words come from an AI model on a computer belonging to the person who runs this app. A question it reads is sent there with the names of your accounts and of the places and bills you have paid; the counting is done in the app. A question asking for a written opinion is also sent with your recent spending, balances, debts, bills, pay, goals and budgets. To reach that computer from your phone, the question and figures pass through Cloudflare, the same company that serves this app.</p>
 
       <h3 class="sect">What does get sent out</h3>
-      <p class="muted" style="margin:0 0 8px">Two things leave, and neither includes who you are or what you spend:</p>
+      <p class="muted" style="margin:0 0 8px">Two things leave for everyone, and neither includes who you are or what you spend:</p>
       <ul class="muted" style="font-size:14px;margin:0 0 12px;padding-left:18px">
         <li>Stock and fund symbols you track or own, never how much you hold. They go to a price service for the current price and the day's news, fetched and stored for your account on its own, so nobody else using the app can tell which ones are yours. They are not sent to any AI company: the shared daily market recap and its short written lines are only about 20 well-known companies.</li>
         <li>Your browser loads shared code libraries from public code networks: three from jsDelivr when the page opens, and one from SheetJS, its maker, the first time you use an Excel file. Each is fixed to an exact version and checked before it runs. Loading them is how those networks see your IP address, the same as for any site using a public library.</li>
       </ul>
+      <p class="muted" style="margin:0 0 12px"><strong>If you connect a bank</strong>, which only some accounts can, you sign in through a company called Plaid. Plaid then sees your accounts and purchases at that bank, and passes them to this app. It is not told your name or email by this app, and this app never sees your bank password. The key that lets the app read your bank is kept locked in the database, and it can't be used to move money. Disconnecting tells Plaid to stop.</p>
       <p class="muted" style="margin:0 0 12px">Your subscriptions stay here. The app checks public prices for a short list of well-known services for everyone, whatever anyone subscribes to, and shows you what it found for the ones you record.</p>
 
       <h3 class="sect">What is stored on your device</h3>
@@ -3326,7 +3410,7 @@
       </div>
 
       <h3 class="sect">What this app is</h3>
-      <p class="muted" style="margin:0 0 12px">A private record of money you enter yourself. Anyone can make an account, and each account sees only its own records. It is not a bank and it never moves, holds or transfers real money. Changing a balance here changes a note about your money, not the money.</p>
+      <p class="muted" style="margin:0 0 12px">A private record of money you enter yourself, or read from your own bank if you connect one. Anyone can make an account, and each account sees only its own records. It is not a bank and it never moves, holds or transfers real money. Changing a balance here changes a note about your money, not the money.</p>
 
       <h3 class="sect">It only knows what you tell it</h3>
       <p class="muted" style="margin:0 0 12px">Every total, chart and answer is worked out from what has been recorded. If something was not entered, it is not counted, and figures will read low without saying so. Checking the numbers against your real statements is on you.</p>
@@ -3377,7 +3461,7 @@
 
       <div id="helpContentLog" class="hidden">
         <div class="help-diagram">
-          <svg id="helpDiagramLog" role="group" aria-label="The Log page, card by card, in the order they appear" viewBox="0 0 680 744" xmlns="http://www.w3.org/2000/svg">
+          <svg id="helpDiagramLog" role="group" aria-label="The Log page, card by card, in the order they appear" viewBox="0 0 680 788" xmlns="http://www.w3.org/2000/svg">
             <text x="28" y="24" fill="var(--muted)" font-size="12.5">This month / Entries / Income per year, always shown</text>
             <rect x="10" y="38" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="62" fill="var(--text)" font-size="14">Finish setting up (only when something needs it)</text>
@@ -3401,13 +3485,15 @@
             <rect x="10" y="520" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="544" fill="var(--text)" font-size="14">Net worth</text>
             <rect x="10" y="564" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="588" fill="var(--text)" font-size="14">Accounts</text>
+            <text x="40" y="588" fill="var(--text)" font-size="14">Connected banks (only on accounts that can use it)</text>
             <rect x="10" y="608" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="632" fill="var(--text)" font-size="14">Things you have</text>
+            <text x="40" y="632" fill="var(--text)" font-size="14">Accounts</text>
             <rect x="10" y="652" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="676" fill="var(--text)" font-size="14">Things you owe</text>
+            <text x="40" y="676" fill="var(--text)" font-size="14">Things you have</text>
             <rect x="10" y="696" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="720" fill="var(--text)" font-size="14">Income sources</text>
+            <text x="40" y="720" fill="var(--text)" font-size="14">Things you owe</text>
+            <rect x="10" y="740" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="764" fill="var(--text)" font-size="14">Income sources</text>
           </svg>
         </div>
         <p class="muted" style="margin:0 0 var(--sp-4)">Three tabs, with the totals always on top and anything left to finish just under them. Spending is what you write down, Bills is what charges you on a schedule, Money is what you have and owe. Tap any row above to jump to it.</p>
@@ -3459,6 +3545,16 @@
           <p>A short note appears underneath if part of the figure is less current than it looks, for example a price that has stopped updating.</p>
           <p><strong>Check balances</strong> lists every figure you type in by hand, so once a month you can compare each with your bank. Type a new figure only where one is different. Every change shows in Recent History and can be undone there. Things the app prices for you are left off.</p>
           
+          </div>
+        </div>
+
+        <div class="help-topic" id="helpTopic-connected-banks">
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-connected-banks-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Connected banks</button></h3>
+          <div class="help-topic-body hidden" id="helpTopic-connected-banks-body">
+          <p>Reads new purchases from your bank so you don't have to type them in. Only some accounts can use it, because the free plan allows ten connections for the whole app. It can only read: it can't move money.</p>
+          <p>Purchases wait in a list, and nothing counts until you save it. One you already typed in, or a bill the app already wrote down, is matched to it instead of being added twice.</p>
+          <p>They usually appear one to five working days after you make them, once your bank has finished with them. If you typed one in and the final amount is different, say it is the same one and its amount is corrected.</p>
+          <p>Interest on a connected account comes from the bank, so the app stops estimating it.</p>
           </div>
         </div>
 

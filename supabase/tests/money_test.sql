@@ -33,6 +33,9 @@
 --      follow at most 50 companies outside the public list.
 --   H  one account cannot fill the database (95): rows per account, text
 --      length, the shape of a ticker, and saved earlier versions per day.
+--   J  connected banks (98): only someone on the list can connect one, each
+--      person sees only their own, a check left behind by another device saves
+--      nothing, and a purchase from the bank is added once or not at all.
 --   I  trips (96, 97): a tag on an expense and the amount as paid abroad, a
 --      trip only its owner can see or tag, no mistyped year, and deleting a
 --      trip with its expenses and undoing it, each as one transaction.
@@ -49,6 +52,7 @@ declare
   na uuid; nacc uuid; ncash uuid;
   other uuid; o_acct uuid; o_exp uuid; newcomer uuid := gen_random_uuid();
   dict text[]; n_exp uuid;
+  b_conn uuid; b_acc uuid; b_tx uuid; b_exp uuid := gen_random_uuid(); b_asset uuid; b_mine uuid; slots int;
   o_trip uuid; t1 uuid; t_exp uuid; t_row jsonb; t_exp_row jsonb;
   r jsonb;
   v numeric;
@@ -78,6 +82,8 @@ begin
   -- For H4: the newcomer has already saved as many earlier versions today as
   -- an account may.
   insert into public.history_usage (user_id, day, today, total) values (newcomer, current_date, 15000, 15000);
+  -- For J: only the server can put someone on the list. The newcomer is not.
+  insert into public.bank_access (user_id) values (uid) on conflict do nothing;
 
   perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
@@ -608,6 +614,75 @@ begin
     if sqlerrm = 'money_not_yours' then passed := passed + 1; else failed := failed || format('G4 wrong error %s', sqlerrm); end if;
   end;
 
+  -- ---- J. Connected banks -------------------------------------------------
+
+  -- J1. A connection not finished takes none of the ten; a finished one does,
+  -- and still does after it is removed.
+  slots := bank_slots_used();
+  insert into bank_connections (environment, sealed) values ('production', 'v1.zz') returning id into b_conn;
+  if bank_slots_used() = slots then passed := passed + 1; else failed := failed || 'J1 a sign-in not finished used up a connection'::text; end if;
+  update bank_connections set status = 'active' where id = b_conn;
+  if bank_slots_used() = slots + 1 then passed := passed + 1; else failed := failed || 'J1 a real connection was not counted'::text; end if;
+
+  -- J2. The first check: the last word on a row wins, long names are cut, and
+  -- everything is from before the account was matched.
+  insert into assets (name, type, value) values ('ZZ test bank', 'bank', 1000) returning id into b_asset;
+  insert into accounts (name, type, bank_name, linked_asset_id) values ('Checking', 'debit', 'ZZ test bank', b_asset) returning id into b_mine;
+  n := bank_sync_store(b_conn, null, 'c1', 2, '[{"bank_ref":"zz","name":"ZZ","side":"asset","balance":1000}]', jsonb_build_array(
+    jsonb_build_object('bank_ref', 'one', 'account', 'zz', 'posted_on', current_date - 3, 'name', repeat('z', 900), 'amount', 9),
+    jsonb_build_object('bank_ref', 'one', 'account', 'zz', 'posted_on', current_date - 3, 'name', repeat('z', 900), 'amount', 10),
+    jsonb_build_object('bank_ref', 'none', 'account', 'zz', 'posted_on', current_date, 'name', 'ZZ', 'amount', 0)), '[]');
+  select id into b_acc from bank_accounts where connection_id = b_conn;
+  if n = 1 and exists (select 1 from bank_transactions where bank_account_id = b_acc and bank_ref = 'one' and amount = 10 and history and length(name) = 500)
+    then passed := passed + 1; else failed := failed || 'J2 the first check was not stored as sent'::text; end if;
+
+  -- J3. A check that started from the same place as one already saved.
+  begin
+    perform bank_sync_store(b_conn, null, 'c9', 0, '[]', '[]', '["one"]');
+    failed := failed || 'J3 a check left behind was saved'::text;
+  exception when others then
+    if sqlerrm = 'bank_stale' then passed := passed + 1; else failed := failed || format('J3 wrong error %s', sqlerrm); end if;
+  end;
+
+  -- J4. Matched to another person's account is refused; to your own, fine.
+  begin
+    update bank_accounts set account_id = o_acct where id = b_acc;
+    failed := failed || 'J4 a bank account was matched to another person''s'::text;
+  exception when others then
+    if sqlerrm = 'money_not_yours' then passed := passed + 1; else failed := failed || format('J4 wrong error %s', sqlerrm); end if;
+  end;
+  update bank_accounts set account_id = b_mine, started_on = current_date where id = b_acc;
+
+  -- J5. A purchase from the bank is added once, however many devices try.
+  perform bank_sync_store(b_conn, 'c1', 'c2', 0, '[]', jsonb_build_array(jsonb_build_object('bank_ref', 'two', 'account', 'zz', 'posted_on', current_date, 'name', 'ZZ two', 'amount', 40)), '[]');
+  select id into b_tx from bank_transactions where bank_account_id = b_acc and bank_ref = 'two' and not history;
+  perform apply_money(jsonb_build_array(
+    jsonb_build_object('op', 'insert', 'table', 'expenses', 'row', jsonb_build_object('id', b_exp, 'amount', 40, 'category', 'Food', 'payment_type', 'debit', 'account_id', b_mine, 'description', 'ZZ test bank', 'source', 'bank')),
+    jsonb_build_object('op', 'asset', 'id', b_asset, 'delta', -40),
+    jsonb_build_object('op', 'update', 'table', 'bank_transactions', 'id', b_tx, 'set', jsonb_build_object('status', 'added', 'expense_id', b_exp), 'expect', jsonb_build_object('status', 'new'))));
+  begin
+    perform apply_money(jsonb_build_array(
+      jsonb_build_object('op', 'insert', 'table', 'expenses', 'row', jsonb_build_object('amount', 40, 'category', 'Food', 'payment_type', 'debit', 'account_id', b_mine, 'description', 'ZZ test bank', 'source', 'bank')),
+      jsonb_build_object('op', 'asset', 'id', b_asset, 'delta', -40),
+      jsonb_build_object('op', 'update', 'table', 'bank_transactions', 'id', b_tx, 'set', jsonb_build_object('status', 'added'), 'expect', jsonb_build_object('status', 'new'))));
+    failed := failed || 'J5 one purchase was added twice'::text;
+  exception when others then
+    if sqlerrm = 'money_stale' then passed := passed + 1; else failed := failed || format('J5 wrong error %s', sqlerrm); end if;
+  end;
+  select value into v from assets where id = b_asset;
+  select count(*) into n from expenses where account_id = b_mine;
+  if v = 960 and n = 1 then passed := passed + 1; else failed := failed || format('J5 left %s and %s purchases', v, n); end if;
+  select difference into v from reconcile_balances() where balance_id = b_asset;
+  if v = 0 then passed := passed + 1; else failed := failed || format('J5 the balance is off its records by %s', v); end if;
+
+  -- J6. The bank changing its mind is noted beside what was saved, and a
+  -- deleted purchase lets go of its row.
+  perform bank_sync_store(b_conn, 'c2', 'c3', 0, '[]', jsonb_build_array(jsonb_build_object('bank_ref', 'two', 'account', 'zz', 'posted_on', current_date, 'name', 'ZZ two', 'amount', 44)), '["one"]');
+  perform apply_money(jsonb_build_array(jsonb_build_object('op', 'delete', 'table', 'expenses', 'id', b_exp), jsonb_build_object('op', 'asset', 'id', b_asset, 'delta', 40)));
+  if (select count(*) from bank_transactions where bank_account_id = b_acc) = 1
+    and exists (select 1 from bank_transactions where id = b_tx and amount = 40 and changed_to = 44 and status = 'added' and expense_id is null)
+    then passed := passed + 1; else failed := failed || 'J6 a change by the bank was not kept as it should be'::text; end if;
+
   -- G2. The newcomer, signed in, sees none of anyone else's choices: of the
   -- per-symbol market data only the shared rows for the public list, and no
   -- deals at all. Checked last, because it changes who the test is signed in as.
@@ -619,6 +694,25 @@ begin
   select count(*) into v from deal_findings;
   if n = 0 and v = 0 then passed := passed + 1;
   else failed := failed || format('G2 a new account saw %s rows of other people''s symbols and %s of their deals', n, v); end if;
+
+  -- J7. Not on the list: no connection, no way onto the list, no count of what
+  -- is left, and nothing of anyone else's.
+  begin
+    insert into bank_connections (environment) values ('sandbox');
+    failed := failed || 'J7 an account not on the list connected a bank'::text;
+  exception when insufficient_privilege then passed := passed + 1; end;
+  begin
+    insert into bank_access (user_id) values (newcomer);
+    failed := failed || 'J7 an account put itself on the list'::text;
+  exception when insufficient_privilege then passed := passed + 1; end;
+  begin
+    perform bank_sync_store(b_conn, 'c3', 'c4', 0, '[]', '[]', '[]');
+    failed := failed || 'J7 a check of another person''s bank was saved'::text;
+  exception when others then
+    if sqlerrm = 'bank_not_found' then passed := passed + 1; else failed := failed || format('J7 wrong error %s', sqlerrm); end if;
+  end;
+  if bank_slots_used() is null and (select count(*) from bank_access) + (select count(*) from bank_connections) + (select count(*) from bank_accounts) + (select count(*) from bank_transactions) = 0
+    then passed := passed + 1; else failed := failed || 'J7 an account not on the list saw something of a bank'::text; end if;
 
   -- G5. Listing every symbol that has rows, the attack 93 did not stop, still
   -- shows nothing: a copy belongs to its owner whatever the reader follows.

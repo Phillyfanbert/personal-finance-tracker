@@ -88,6 +88,14 @@ export const TOUR_STEPS = {
       placement: "top",
     },
     {
+      // Dropped for accounts that can't connect a bank, where the card is hidden.
+      target: "banksCard",
+      subtab: "logSubMoney",
+      title: "Reading purchases from your bank",
+      body: "Connect a bank and the app reads new purchases for you. They wait in a list, and nothing counts until you save it. It can only read, so it can never move your money.",
+      placement: "top",
+    },
+    {
       target: "accountsCard",
       subtab: "logSubMoney",
       title: "Accounts: where your money sits",

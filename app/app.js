@@ -52,6 +52,11 @@ import {
   billMissing, incomeMissing,
 } from "./setup.js";
 
+import {
+  sortBankRows, defaultChoice, choicesFor, otherAccounts, possibleAccounts, likelyAccount, newAccountType,
+  expectedBalance, bankAlreadyHas,
+} from "./bank.js";
+
 const { SUPABASE_URL, SUPABASE_ANON_KEY, GEMMA_ENDPOINT, GEMMA_MODEL, GEMMA_EMBED_MODEL, GEMMA_AUTH_KEY, DEAL_FINDINGS_ENABLED, PRICE_FINDINGS_ENABLED } = window.APP_CONFIG || {};
 // Ollama's embeddings endpoint, derived from GEMMA_ENDPOINT (the full
 // /api/generate URL) rather than a second config field for a value that's
@@ -615,6 +620,14 @@ function learnKeyword(row) {
   return tok || null;
 }
 
+// Files the next purchase at the same place under the category picked for this one.
+async function rememberCategory(row, category) {
+  const kw = learnKeyword(row);
+  if (!kw) return;
+  await sb.from("category_rules").upsert({ keyword: kw, category }, { onConflict: "user_id,keyword" });
+  userRules[kw] = category;
+}
+
 let userRules = {};   // keyword -> category
 let accounts = [];
 // How much history is pulled onto the device. Named for the same reason the
@@ -1050,7 +1063,7 @@ async function initInner() {
   // failure leaves budgetPeriodSyncedFor null, so the next Plan or Reports
   // render retries rather than silently losing the month.
   await ensureBudgetPeriodCurrent();
-  await Promise.all([loadExpenses(), loadSubscriptions(), loadIncome()]);
+  await Promise.all([loadExpenses(), loadSubscriptions(), loadIncome(), loadBanks()]);
   // Only with every list these read freshly loaded. Run on a failed one, a due
   // bill was written down and moved on to its next date while the account it
   // comes out of never changed. Skipped work is not lost: the dates do not
@@ -1092,6 +1105,7 @@ async function initInner() {
   // three minutes, and waiting for it held back every dot, the Finish setting
   // up list and the live prices. It draws its own card and dot when it lands.
   // Only writes once the market has closed, at most once per trading day.
+  checkBanksIfDue().catch((err) => console.warn("bank check failed", err));
   buildPortfolioRecapIfNeeded().catch((err) => console.warn("portfolio note failed", err));
 }
 
@@ -5254,6 +5268,7 @@ function renderNetWorthCaveats() {
 }
 
 function renderNetWorth() {
+  renderBankCard();
   // Depreciation-adjusted at the call site, not inside computeNetWorth -
   // networth.js stays pure aggregation with no idea depreciation exists
   // (see its own header comment on scope).
@@ -6436,7 +6451,7 @@ const loadFailedOutright = (name) => loadProblems.has(name) && !loadedOnce.has(n
 const loadsGood = (names) => names.every((n) => loadedOnce.has(n) && !loadProblems.has(n));
 const BALANCE_LOADS = ["accounts", "assets", "debts"];
 // Everything the automatic bills, pay and interest read.
-const MONEY_LOADS = [...BALANCE_LOADS, "expenses", "activity", "bills", "income"];
+const MONEY_LOADS = [...BALANCE_LOADS, "expenses", "activity", "bills", "income", "banks"];
 // With no prices a holding falls back to its stored value, which can be what
 // was paid for it, so nothing worked out from prices is saved without them.
 const pricesGood = () => !PRICE_FINDINGS_ENABLED || (loadsGood(["prices"]) && !dailyPricesLoadError);
@@ -6879,14 +6894,7 @@ $("editSave").onclick = async () => {
 
   // Learning loop: on a category correction, remember keyword->category.
   if (categoryChanged && $("eLearn").checked) {
-    const kw = learnKeyword(patch);
-    if (kw) {
-      await sb.from("category_rules").upsert(
-        { keyword: kw, category: newCategory },
-        { onConflict: "user_id,keyword" }
-      );
-      userRules[kw] = newCategory;
-    }
+    await rememberCategory(patch, newCategory);
   }
   $("editSave").disabled = false;
   closeModal("editModal"); editing = null;
@@ -12818,6 +12826,17 @@ async function autoLogDueSubscriptions() {
       // left alone rather than logged with nowhere for the date to go.
       const next = advanceRenewal(renewal, sub.billing_cycle);
       if (!next || next === renewal) break;
+      // A connected bank already reported this one and it was added from
+      // there, so only the date moves.
+      if (bankAlreadyHas(sub.pays_liability_id ? accountActivity.filter((a) => a.kind === "liability_payment") : allExpenses,
+        { accountId: sub.account_id, amount, date: renewal })) {
+        const { error } = await moneyTx([claimStep("subscriptions", sub.id, "next_renewal", renewal, next)], { reloadActivity: false });
+        if (error) break;
+        renewal = next;
+        sub.next_renewal = next;
+        cycles++;
+        continue;
+      }
       if (sub.pays_liability_id) {
         const plan = payBillTowardDebt(sub, renewal);
         if (plan.blocked || plan.error) { blockedNames.add(sub.name); break; }
@@ -12910,17 +12929,21 @@ async function autoLogDueIncome() {
     // stops that, not just the cap.
     if (src.cadence === "one_time") {
       if (src.next_expected > today) continue;
+      const fromBank = bankAlreadyHas(accountActivity.filter((a) => a.kind === "income"),
+        { accountId: src.account_id, amount, date: src.next_expected });
       // Switched off only while it is still on: the same claim the recurring
       // kinds make on their date, since this one has no date to move. In the
       // same transaction as the deposit, so it is never switched off without
       // the money arriving.
       const { error } = await moneyTx([
         claimStep("income", src.id, "is_active", true, false),
-        assetMove(assetOfAccount(src.account_id), amount),
-        activityStep("income", src.source, amount, src.next_expected, src.account_id),
+        ...(fromBank ? [] : [
+          assetMove(assetOfAccount(src.account_id), amount),
+          activityStep("income", src.source, amount, src.next_expected, src.account_id),
+        ]),
       ], { reloadActivity: false });
       if (error) continue;
-      loggedCount++;
+      if (fromBank) src.is_active = false; else loggedCount++;
       continue;
     }
 
@@ -12932,15 +12955,19 @@ async function autoLogDueIncome() {
       // not move past - which would re-log the same deposit on every load.
       const next = advanceIncomeDate(expected, src.cadence, src.semimonthly_day_1, src.semimonthly_day_2);
       if (next === expected) break;
+      const fromBank = bankAlreadyHas(accountActivity.filter((a) => a.kind === "income"),
+        { accountId: src.account_id, amount, date: expected });
       // The claim, the deposit and its history row are one transaction, for
       // the reason claimStep() gives.
       const { error } = await moneyTx([
         claimStep("income", src.id, "next_expected", expected, next),
-        assetMove(assetOfAccount(src.account_id), amount),
-        activityStep("income", src.source, amount, expected, src.account_id),
+        ...(fromBank ? [] : [
+          assetMove(assetOfAccount(src.account_id), amount),
+          activityStep("income", src.source, amount, expected, src.account_id),
+        ]),
       ], { reloadActivity: false });
       if (error) break;
-      loggedCount++;
+      if (!fromBank) loggedCount++;
       expected = next;
       src.next_expected = next;
       cycles++;
@@ -12990,8 +13017,11 @@ async function autoLogSavingsInterest() {
     // overwrite anything credited here on the next load.
     if (asset.parent_asset_id) continue;
 
-    const { payments, lastPaid, total, capped } = interestPayments(asset, today);
+    let { payments, lastPaid, total, capped } = interestPayments(asset, today);
     if (!lastPaid) continue;
+    // A connected bank reports the interest it really paid. Only the date
+    // moves on, so disconnecting later does not credit these months again.
+    if (bankReports(account.id)) { payments = []; total = 0; capped = false; }
 
     // ONE write, carrying the new balance and the marker together.
     //
@@ -13170,10 +13200,12 @@ async function autoAccrueCardInterest() {
     }
 
     const account = accounts.find((a) => a.linked_liability_id === debt.id) || null;
-    const { charges, lastAccrued, capped } = cardInterestCharges({
+    let { charges, lastAccrued, capped } = cardInterestCharges({
       debt, account, expenses: allExpenses, activity: accountActivity, cardTypes: GRACE_PERIOD_LIABILITY_TYPES,
     });
     if (!lastAccrued) continue;
+    // The same as deposit interest: a connected card's bank reports the charge.
+    if (account && bankReports(account.id)) { charges = []; capped = false; }
 
     const total = Math.round(charges.reduce((sum, c) => sum + c.amount, 0) * 100) / 100;
     const newBalance = Math.round((Number(debt.balance) + total) * 100) / 100;
@@ -14185,6 +14217,8 @@ function setupItems() {
     });
   }
 
+  items.push(...bankSetupItems());
+
   const due = checkinDue({ rows: handTypedBalances(), lastChecked: profile?.balances_checked_at ?? null, today });
   if (due) {
     items.push({
@@ -14462,6 +14496,702 @@ $("checkinSave").onclick = async () => {
   closeModal("checkinModal");
   if (!error) toast(updated ? `Balances checked, ${updated} updated` : "Balances checked, nothing needed changing");
 };
+
+// ---- CONNECTED BANKS --------------------------------------------------------
+// Purchases read from the person's own bank. They sign in on the provider's
+// page, the Worker (server/bank.js) keeps the key that can only READ, and what
+// it brings back waits in a list until it is added here. bank.js decides what
+// each row is and whether it is already written down; this part draws the
+// three sheets and does the writing.
+//
+// Only accounts listed in bank_access see any of it (98): the free plan has
+// ten connections for the whole app.
+const BANK_SERVICE = { name: "Plaid", manage: "https://my.plaid.com/" };
+// Never the sealed key, which nothing in the browser has a use for.
+const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,pending_count,last_synced_at,created_at";
+const BANK_CHECK_EVERY_MS = 60 * 60 * 1000;
+const BANK_ROWS_KEPT_DAYS = 120;
+const BANK_ADD_AT_ONCE = 25;
+let bankAllowed = false;
+let bankConnections = [];
+let bankAccounts = [];
+let bankRows = [];
+let bankLinking = null;           // the sign-in being waited for: { id, again }
+let bankFinishing = false;
+let bankMatching = [];            // the bank accounts the matching sheet is asking about
+const bankPicks = new Map();      // row id -> { choice, other } changed by hand
+const bankRefusals = new Map();   // row id -> why it could not be added
+
+const bankLive = (c) => c.status === "active" || c.status === "needs_sign_in";
+// A made-up bank proves the connection works. Its purchases must never reach
+// real records, so outside a copy running on this computer they stop here.
+const bankPractice = (c) => c.environment === "sandbox" && !["localhost", "127.0.0.1"].includes(location.hostname);
+const bankConnectionOf = (b) => bankConnections.find((c) => c.id === b.connection_id);
+const bankAccountOf = (b) => accounts.find((a) => a.id === b.account_id && !a.archived_at);
+const bankAccountName = (b) => `${b.name || "Account"}${b.mask ? ` ending ${b.mask}` : ""}`;
+const bankInUse = () => bankAccounts.filter((b) => !b.left_out && bankLive(bankConnectionOf(b) || {}) && !bankPractice(bankConnectionOf(b)));
+const bankUnmatched = () => bankInUse().filter((b) => !bankAccountOf(b) && (!b.currency || b.currency === "USD"));
+// Whether a bank reports on this account, so the app must not work out its
+// interest as well.
+const bankReports = (accountId) => bankInUse().some((b) => b.account_id === accountId);
+const bankList = () => sortBankRows({ rows: bankRows, bankAccounts: bankInUse(), accounts, expenses: allExpenses, activity: accountActivity, userRules });
+
+async function loadBanks() {
+  const access = await sb.from("bank_access").select("user_id").limit(1);
+  if (!noteLoad("banks", access.error)) return;
+  bankAllowed = access.data.length > 0;
+  if (!bankAllowed) { bankConnections = []; bankAccounts = []; bankRows = []; renderBanks(); return; }
+  const since = localDateISO(new Date(Date.now() - BANK_ROWS_KEPT_DAYS * 86400000));
+  try {
+    const [conns, accts, rows] = await Promise.all([
+      fetchAllPages(() => sb.from("bank_connections").select(BANK_CONNECTION_COLUMNS).neq("status", "removed").order("created_at").order("id")),
+      fetchAllPages(() => sb.from("bank_accounts").select("*").order("created_at").order("id")),
+      fetchAllPages(() => sb.from("bank_transactions").select("*")
+        .or(`status.eq.new,taken_back.is.true,changed_to.not.is.null,posted_on.gte.${since}`)
+        .order("posted_on", { ascending: false }).order("id")),
+    ]);
+    bankConnections = conns; bankAccounts = accts; bankRows = rows;
+  } catch (error) {
+    noteLoad("banks", error);
+    renderLoadError("bankList", error, loadBanks);
+    return;
+  }
+  renderBanks();
+}
+
+const BANK_PROBLEMS = {
+  setup: "Connecting a bank is not switched on yet on the server.",
+  busy: "The bank service is busy. Try again in a few minutes.",
+  no_slots: "All 10 free connections have been used, so another bank can't be connected.",
+  other_environment: "This was a practice connection. Disconnect it, then connect your real bank.",
+  not_allowed: "This account can't connect a bank.",
+  "rate limited": "That was a lot of tries in a short time. Wait a minute and try again.",
+};
+// Returns { data } or { problem } in plain words. Never throws.
+async function bankApi(action, body) {
+  try {
+    const { data: { session } } = await sb.auth.getSession();
+    const res = await fetch(`/api/bank/${action}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data) return { data };
+    return { problem: BANK_PROBLEMS[data?.error] || "The bank service did not answer properly. Try again in a little while." };
+  } catch {
+    return { problem: "Could not reach the bank service. Check your connection and try again." };
+  }
+}
+
+// ---- Checking for new purchases
+// Reads every connected bank that has not been read in the last hour, then
+// settles what needs no decision. Runs after the app has loaded, and again on
+// each full load; "Check now" passes everything.
+async function checkBanksIfDue() {
+  const due = bankConnections.filter((c) => c.status === "active" && !bankPractice(c)
+    && (!c.last_synced_at || Date.now() - Date.parse(c.last_synced_at) >= BANK_CHECK_EVERY_MS));
+  for (const c of due) await bankApi("sync", { id: c.id });
+  if (due.length) await loadBanks();
+  await settleBankMatches();
+  // A sign-in finished after this page was closed still has to be collected.
+  const open = bankConnections.find((c) => c.status === "linking" && Date.now() - Date.parse(c.created_at) < 6 * 3600_000);
+  if (open && !bankConnectOpen()) {
+    const { data } = await bankApi("finish", { id: open.id });
+    if (data?.state === "connected") { await bankApi("sync", { id: open.id }); await loadBanks(); }
+  }
+}
+
+const bankMark = (row, set) => ({ op: "update", table: "bank_transactions", id: row.id, set, expect: { status: row.status, expense_id: null, activity_id: null } });
+const bankMatchSet = (match) => ({ status: "matched", expense_id: match.type === "expense" ? match.id : null, activity_id: match.type === "activity" ? match.id : null });
+
+// Ties each row that is certainly a record already here to that record, and
+// puts away the ones from before the account was matched that have nothing to
+// add. No money moves. A failure changes nothing and is tried on the next load.
+async function settleBankMatches() {
+  if (!loadsGood(["banks", "accounts", "expenses", "activity"])) return;
+  const { already, passed } = bankList();
+  const steps = [
+    ...already.map((i) => bankMark(i.row, bankMatchSet(i.match))),
+    ...passed.map((i) => bankMark(i.row, { status: "skipped" })),
+  ];
+  for (let i = 0; i < steps.length; i += 200) {
+    const { error } = await moneyTx(steps.slice(i, i + 200), { reloadActivity: false });
+    if (error) break;
+  }
+  if (steps.length) await loadBanks();
+}
+
+$("bankCheckBtn").onclick = async () => {
+  const live = bankConnections.filter(bankLive);
+  const before = bankList().fresh.length;
+  let problem = null;
+  for (const c of live) {
+    const r = await bankApi("sync", { id: c.id });
+    problem = r.problem || problem;
+  }
+  await loadBanks();
+  await settleBankMatches();
+  if (problem) return toast(problem, "error");
+  const now = bankList().fresh.length;
+  toast(now > before ? `${now - before} new to look through` : now ? "Nothing new since last time" : "Nothing new to add");
+};
+
+// ---- The card on Log, and its rows in Finish setting up
+function renderBanks() {
+  renderBankCard();
+  renderSetupStrip();
+}
+// Also drawn with the net worth figure, since each account's line compares the
+// bank's balance with the one here.
+function renderBankCard() {
+  $("banksCard").classList.toggle("hidden", !bankAllowed);
+  if (!bankAllowed || loadFailedOutright("banks")) return;
+  const live = bankConnections.filter(bankLive);
+  $("bankCheckBtn").classList.toggle("hidden", !live.length);
+  $("banksIntro").textContent = live.length
+    ? "New purchases on these accounts are read from your bank and wait in a list for you to add. The app can only read, never move money."
+    : "Connect your bank and new purchases are read for you, so you don't have to type them in. The app can only read, never move money.";
+  const list = bankList();
+  const waiting = list.fresh.length + list.changes.length;
+  $("bankReviewBtn").classList.toggle("hidden", !waiting && !list.earlier.length);
+  $("bankReviewBtn").textContent = waiting ? `Look through ${waiting} new` : `Fill in ${list.earlier.length} from before`;
+  $("bankList").innerHTML = live.map((c) => bankConnectionHtml(c, list)).join("");
+}
+
+function bankConnectionHtml(c, list) {
+  const mine = bankAccounts.filter((b) => b.connection_id === c.id);
+  const practice = bankPractice(c);
+  const state = c.status === "needs_sign_in" ? "Needs you to sign in again before it can be read"
+    : c.last_synced_at ? `Read ${timeAgo(c.last_synced_at)}${c.pending_count ? `, ${c.pending_count} still being processed by the bank` : ""}` : "Not read yet";
+  return `<div class="bank-conn">
+    <h3>${esc(c.institution || "Your bank")}${practice ? " (practice)" : ""}</h3>
+    <p class="muted caption">${esc(state)}</p>
+    ${practice ? `<p class="text-sm">It works: ${mine.length} made-up account${mine.length === 1 ? "" : "s"} came through. Nothing from it is added to your records, so you can disconnect it.</p>`
+      : `<ul class="bank-accts">${mine.map((b) => bankAccountHtml(b, list)).join("")}</ul>`}
+    <div class="setup-actions">
+      ${c.status === "needs_sign_in" ? `<button type="button" class="btn-sm" data-bank-again="${esc(c.id)}">Sign in again</button>` : ""}
+      <button type="button" class="secondary btn-sm" data-bank-remove="${esc(c.id)}" aria-label="Disconnect ${esc(c.institution || "this bank")}">Disconnect</button>
+    </div>
+  </div>`;
+}
+
+function bankAccountHtml(b, list) {
+  const account = bankAccountOf(b);
+  const change = (word) => `<button type="button" class="link-action" data-bank-change="${esc(b.id)}" aria-label="${word} where ${esc(bankAccountName(b))} goes">${word}</button>`;
+  let says, off = "";
+  if (b.currency && b.currency !== "USD") says = "Not in US dollars, so it can't be used here";
+  else if (b.left_out) says = `Not used. ${change("Use it")}`;
+  else if (!account) says = `Not matched to an account yet. ${change("Choose")}`;
+  else {
+    says = `Goes into ${esc(acctLabel(account))}. ${change("Change")}`;
+    const should = bankBalanceShouldBe(b, list);
+    const has = accountCurrentBalance(account);
+    if (should != null && cents(should - has)) {
+      off = `<p class="text-sm">It has ${fmt(has)} here. Going by the bank, with what hasn't reached it yet, it should be ${fmt(should)}.</p>
+        <button type="button" class="secondary btn-sm" data-bank-balance="${esc(b.id)}" aria-label="Set ${esc(acctLabel(account))} to ${fmt(should)}">Use ${fmt(should)}</button>`;
+    } else if (should != null) says += " Matches the bank.";
+  }
+  return `<li><div class="bank-line"><span>${esc(bankAccountName(b))}</span><span class="amt">${b.bank_balance == null ? "" : `${fmt(b.bank_balance)}${b.side === "debt" ? " owed" : ""}`}</span></div>
+    <div class="muted text-sm">${says}</div>${off}</li>`;
+}
+
+// The app cannot hold a card that owes the person money, so that reads as $0.
+function bankBalanceShouldBe(b, list = bankList()) {
+  const should = expectedBalance({ bankAccount: b, rows: bankRows, items: list.all, expenses: allExpenses, activity: accountActivity, today: localDateISO() });
+  return should != null && b.side === "debt" ? Math.max(0, should) : should;
+}
+
+async function setToBankBalance(b) {
+  const account = bankAccountOf(b);
+  const should = account ? bankBalanceShouldBe(b) : null;
+  if (should == null) return null;
+  const debt = b.side === "debt" ? debtOfAccount(account.id) : null;
+  const asset = debt ? null : assetOfAccount(account.id);
+  if (!debt && !asset) return null;
+  const refusal = debt ? owedBalanceRefusal(debt, should) : assetBalanceRefusal(asset, should);
+  return refusal || (debt ? await setOwedBalance(debt, should) : await setAssetBalance(asset, should, account.id)).error || null;
+}
+
+function bankSetupItems() {
+  if (!bankAllowed || !loadedOnce.has("banks")) return [];
+  const items = [];
+  const again = bankConnections.find((c) => c.status === "needs_sign_in" && !bankPractice(c));
+  if (again) {
+    items.push({
+      key: `banksignin:${again.id.slice(0, 8)}:${localDateISO().slice(0, 7)}`,
+      title: `${again.institution || "Your bank"} needs you to sign in again`,
+      detail: "New purchases can't be read until you do. Banks ask for this now and then.",
+      action: "Sign in again",
+      run: () => openBankConnect(again.id),
+    });
+  }
+  const unmatched = bankUnmatched();
+  if (unmatched.length) {
+    items.push({
+      key: setupKey("bankmatch", unmatched),
+      title: unmatched.length === 1 ? "Say where a bank account goes" : `Say where ${unmatched.length} bank accounts go`,
+      detail: `${nameList(unmatched.map(bankAccountName))}. Nothing from ${unmatched.length === 1 ? "it" : "them"} is added until you do.`,
+      action: "Choose",
+      run: () => openBankMatch(unmatched),
+    });
+  }
+  const { fresh, changes } = bankList();
+  const waiting = [...changes, ...fresh];
+  if (waiting.length) {
+    items.push({
+      key: `bank:${waiting.length}:${waiting[0].id.slice(0, 8)}`,
+      title: waiting.length === 1 ? "1 thing from your bank to look at" : `${waiting.length} things from your bank to look at`,
+      detail: `${nameList([...new Set(waiting.map((i) => i.name))])}. Add them all at once, or change any first.`,
+      action: "Look through",
+      run: () => openBankReview(),
+    });
+  }
+  return items;
+}
+
+// ---- Connecting: the sign-in happens on the provider's page
+async function openBankConnect(againId = null) {
+  const c = againId ? bankConnections.find((x) => x.id === againId) : null;
+  bankLinking = null;
+  $("bankConnectTitle").textContent = c ? `Sign in to ${c.institution || "your bank"} again` : "Connect a bank";
+  $("bankConnectLead").textContent = c
+    ? "Your bank asks for this now and then. It uses the same connection, not another one."
+    : `You sign in on a page run by ${BANK_SERVICE.name}, the company that reads the bank for the app, or on your bank's own page. This app never sees your password, and it can only read your transactions. It can't move money.`;
+  $("bankConnectLink").classList.add("hidden");
+  $("bankConnectDone").classList.add("hidden");
+  $("bankPracticeNote").classList.add("hidden");
+  $("bankConnectStatus").textContent = "Getting the sign-in page ready...";
+  openModal("bankConnectModal");
+  const { data, problem } = await bankApi("start", againId ? { id: againId } : {});
+  const href = safeHref(data?.url);
+  if (problem || !href) { $("bankConnectStatus").textContent = problem || BANK_PROBLEMS.busy; return; }
+  bankLinking = { id: data.id, again: !!againId };
+  // A real link, not a window opened from here: a phone blocks a page that
+  // opens after waiting for an answer, and the home-screen app always does.
+  $("bankConnectLink").href = href;
+  $("bankConnectLink").classList.remove("hidden");
+  $("bankConnectDone").classList.remove("hidden");
+  $("bankPracticeNote").classList.toggle("hidden", data.environment !== "sandbox");
+  $("bankConnectStatus").textContent = "Open the page, sign in, then come back here.";
+  if (!againId) {
+    const { data: used } = await sb.rpc("bank_slots_used");
+    if (data.environment === "production" && Number.isFinite(used)) {
+      $("bankConnectStatus").textContent += ` This will be connection ${used + 1} of the 10 the free plan allows, and one can't be got back once used, so connect only banks you mean to keep.`;
+    }
+  }
+}
+$("bankConnectBtn").onclick = () => openBankConnect();
+$("bankConnectClose").onclick = () => closeModal("bankConnectModal");
+$("bankConnectDone").onclick = () => finishBankConnect(true);
+const bankConnectOpen = () => bankLinking && !$("bankConnectModal").classList.contains("hidden");
+document.addEventListener("visibilitychange", () => { if (!document.hidden && bankConnectOpen()) finishBankConnect(false); });
+
+// Asked when the person comes back, and by the button for a phone that never
+// says they left. `asked` is the button, which always gets an answer.
+async function finishBankConnect(asked) {
+  if (!bankLinking || bankFinishing) return;
+  bankFinishing = true;
+  const { id, again } = bankLinking;
+  const say = (text) => { $("bankConnectStatus").textContent = text; };
+  try {
+    if (!again) {
+      const { data, problem } = await bankApi("finish", { id });
+      if (problem) return say(problem);
+      if (data.state === "not_connected") return say("The sign-in ended before a bank was connected. Close this and start again.");
+      if (data.state !== "connected") { if (asked) say("Nothing has come back from the sign-in page yet. Finish there first, then press this again."); return; }
+    }
+    $("bankConnectLink").classList.add("hidden");
+    $("bankConnectDone").classList.add("hidden");
+    say("Signed in. Reading your accounts, which can take a minute the first time...");
+    let state = null, problem = null;
+    for (let i = 0; i < 12; i++) {
+      const r = await bankApi("sync", { id });
+      state = r.data?.state; problem = r.problem;
+      if (state !== "getting_ready") break;
+      await new Promise((done) => setTimeout(done, 5000));
+    }
+    if (again && state === "needs_sign_in") {
+      $("bankConnectLink").classList.remove("hidden");
+      $("bankConnectDone").classList.remove("hidden");
+      return say("Your bank still needs you to sign in. Open the page and finish there.");
+    }
+    bankLinking = null;
+    await loadBanks();
+    if (state !== "done") return say(problem || "Connected. Your bank is still getting your purchases ready, so they will appear here later.");
+    await settleBankMatches();
+    closeModal("bankConnectModal");
+    const unmatched = bankUnmatched().filter((b) => again || b.connection_id === id || !bankAccountOf(b));
+    if (unmatched.length) openBankMatch(unmatched);
+    else toast(again ? "Signed in again" : "Bank connected");
+  } finally {
+    bankFinishing = false;
+  }
+}
+
+// ---- Which of the app's accounts each one at the bank is
+function openBankMatch(list) {
+  bankMatching = list;
+  $("bankMatchList").innerHTML = list.map((b) => {
+    const options = possibleAccounts(b, accounts, bankInUse());
+    const chosen = bankAccountOf(b)?.id || likelyAccount(b, bankConnectionOf(b)?.institution, options)?.id || "new";
+    const opt = (value, label) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(label)}</option>`;
+    return `<div class="checkin-item">
+      <label for="bankmatch-${esc(b.id)}">${esc(bankAccountName(b))}<small>${b.bank_balance == null ? "" : `The bank says ${fmt(b.bank_balance)}${b.side === "debt" ? " owed" : ""}`}</small></label>
+      <select id="bankmatch-${esc(b.id)}">
+        ${options.map((a) => opt(a.id, acctLabel(a))).join("")}
+        ${opt("new", "Add it as a new account")}
+        ${opt("none", "Don't use this one")}
+      </select>
+    </div>`;
+  }).join("");
+  openModal("bankMatchModal");
+}
+$("bankMatchClose").onclick = () => closeModal("bankMatchModal");
+
+// A new account for one at the bank: the same transaction Add account makes.
+async function openAccountForBank(b) {
+  const type = newAccountType(b);
+  const bank_name = bankConnectionOf(b)?.institution || "My bank";
+  const product = type === "credit" ? String(b.name || "").replace(/\s*[-–]?\s*\d{4}$/, "").trim() : "";
+  const id = crypto.randomUUID(), linked = crypto.randomUUID();
+  const debt = AUTO_LIABILITY_TYPE[type];
+  const { message } = await moneyTx([
+    { op: "insert", table: debt ? "liabilities" : "assets", row: debt
+      ? { id: linked, name: bank_name, type: debt, balance: 0 } : { id: linked, name: bank_name, type: AUTO_ASSET_TYPE[type], value: 0 } },
+    { op: "insert", table: "accounts", row: { id, name: ACCOUNT_TYPE_NAME[type], bank_name, type,
+      linked_asset_id: debt ? null : linked, linked_liability_id: debt ? linked : null,
+      card_product: product && !/^(plaid )?credit card$/i.test(product) ? product : null } },
+    activityStep("account_created", `Opened ${bank_name} ${ACCOUNT_TYPE_NAME[type]}`, 0, undefined, id),
+  ]);
+  return message ? { message } : { id };
+}
+
+$("bankMatchSave").onclick = async () => {
+  const picks = bankMatching.map((b) => ({ b, field: `bankmatch-${b.id}`, value: $(`bankmatch-${b.id}`).value }));
+  const twice = picks.find((p, i) => !["new", "none"].includes(p.value) && picks.findIndex((q) => q.value === p.value) !== i);
+  if (twice) {
+    flagField(twice.field, "Two bank accounts can't go into the same account here.");
+    return toast("Pick a different account for each", "error");
+  }
+  const matched = [];
+  for (const { b, field, value } of picks) {
+    let account_id = null;
+    if (value === "new") {
+      const made = await openAccountForBank(b);
+      if (made.message) { flagField(field, made.message); return toast(made.message, "error"); }
+      account_id = made.id;
+      // So that saving again after a later one fails does not open it twice.
+      $(field).add(new Option("The account just added", made.id, true, true));
+    } else if (value !== "none") account_id = value;
+    // Everything read so far is already inside the balance about to be set, so
+    // it is marked as history BEFORE the account can be used.
+    let { error } = await sb.from("bank_transactions").update({ history: true }).eq("bank_account_id", b.id).eq("status", "new");
+    if (!error) {
+      ({ error } = await sb.from("bank_accounts").update({
+        account_id, left_out: value === "none", started_on: account_id ? localDateISO() : null,
+      }).eq("id", b.id));
+    }
+    if (error) {
+      const said = error.code === "23505" ? "That account already gets its purchases from another bank account." : dbMessage(error);
+      flagField(field, said);
+      await Promise.all([loadAccounts(), loadBanks()]);
+      return toast(said, "error");
+    }
+    if (account_id) matched.push(b.id);
+  }
+  await loadAccounts(); await Promise.all([loadAssets(), loadDebts(), loadAccountActivity(), loadBanks()]);
+  await settleBankMatches();
+  const refusals = [];
+  for (const id of matched) {
+    const problem = await setToBankBalance(bankAccounts.find((b) => b.id === id));
+    if (problem) refusals.push(problem);
+  }
+  await Promise.all([loadAssets(), loadDebts(), loadAccountActivity()]);
+  renderRecentTransactions();
+  renderBanks();
+  closeModal("bankMatchModal");
+  if (refusals.length) return toast(`Matched, but a balance could not be set. ${refusals[0]}`, "error");
+  toast(matched.length ? "Matched, and set to what your bank says" : "Saved");
+  if (bankList().earlier.length) openBankReview();
+};
+
+// ---- Looking through what the bank reported
+const bankPick = (item) => bankPicks.get(item.id) || { choice: defaultChoice(item), other: item.other || "" };
+
+function openBankReview() {
+  bankRefusals.clear();
+  renderBankReview();
+  openModal("bankReviewModal");
+}
+$("bankReviewClose").onclick = () => closeModal("bankReviewModal");
+$("bankReviewBtn").onclick = () => openBankReview();
+
+function bankItemHtml(item) {
+  const { choice, other } = bankPick(item);
+  const back = item.amount < 0;
+  const notes = [];
+  if (choice === "same" && item.match) notes.push(`You have it as ${item.match.label}, ${shortDay(item.match.date)}. Nothing will be added.`);
+  if (item.maybe) notes.push(`You already have ${item.maybe.label} for ${fmt(item.maybe.amount)} on ${shortDay(item.maybe.date)}. Is this the same one?`);
+  if (choice === "moved" && item.otherDone) notes.push(`The other side is already counted in ${acctName(item.otherDone)}.`);
+  const refused = bankRefusals.get(item.id);
+  const options = choicesFor(item).map((g) => {
+    const opts = g.options.map((o) => `<option value="${esc(o.value)}"${o.value === choice ? " selected" : ""}>${esc(o.label)}</option>`).join("");
+    return g.label ? `<optgroup label="${esc(g.label)}">${opts}</optgroup>` : opts;
+  }).join("");
+  const others = [`<option value="">${item.otherDone ? "Already counted" : "Somewhere not in this app"}</option>`,
+    ...otherAccounts(item, accounts).map((a) => `<option value="${esc(a.id)}"${a.id === other ? " selected" : ""}>${esc(acctLabel(a))}</option>`)].join("");
+  return `<li class="bank-item">
+    <div class="bank-line"><strong>${esc(item.name)}</strong><span class="amt">${back ? "+" : ""}${fmt(Math.abs(item.amount))}</span></div>
+    <p class="muted caption">${shortDay(item.date)}, ${esc(acctLabel(item.account))}</p>
+    <div class="bank-picks">
+      <select data-bank-choice="${esc(item.id)}" aria-label="What ${esc(item.name)} was">${options}</select>
+      ${choice === "moved" ? `<select data-bank-other="${esc(item.id)}" aria-label="${back ? "Where it came from" : "Where it went"}">${others}</select>` : ""}
+    </div>
+    ${notes.map((n) => `<p class="text-sm">${esc(n)}</p>`).join("")}
+    ${refused ? `<p class="field-error" role="alert">${esc(refused)}</p>` : ""}
+  </li>`;
+}
+
+function bankChangeHtml(ch) {
+  const has = ch.expense ? fmt(ch.expense.amount) : fmt(Math.abs(ch.from));
+  const says = ch.to == null ? `Your bank has taken this back. You have it down as ${has}.`
+    : `Your bank now says ${fmt(Math.abs(ch.to))}. You have it down as ${has}.`;
+  return `<li class="bank-item">
+    <div class="bank-line"><strong>${esc(ch.name)}</strong><span class="amt">${has}</span></div>
+    <p class="muted caption">${shortDay(ch.row.bought_on)}, ${esc(acctLabel(ch.account))}</p>
+    <p class="text-sm">${esc(says)}${ch.expense ? "" : " If yours is wrong, undo it in Recent History."}</p>
+    <div class="setup-actions">
+      ${ch.expense ? `<button type="button" class="btn-sm" data-bank-change-use="${esc(ch.id)}">${ch.to == null ? "Remove it" : `Change to ${fmt(Math.abs(ch.to))}`}</button>` : ""}
+      <button type="button" class="secondary btn-sm" data-bank-change-keep="${esc(ch.id)}">Keep mine</button>
+    </div>
+  </li>`;
+}
+
+function renderBankReview() {
+  const { fresh, earlier, changes } = bankList();
+  const part = (id, items, html) => {
+    $(id).classList.toggle("hidden", !items.length);
+    $(`${id}List`).innerHTML = items.map(html).join("");
+  };
+  part("bankChanges", changes, bankChangeHtml);
+  part("bankFresh", fresh, bankItemHtml);
+  part("bankEarlier", earlier, bankItemHtml);
+  const ready = (items) => items.filter((i) => bankPick(i).choice).length;
+  const label = (n, tail) => (n === 1 ? `Save it${tail}` : `Save all ${n}${tail}`);
+  $("bankFreshAdd").textContent = label(ready(fresh), "");
+  $("bankFreshAdd").disabled = !ready(fresh);
+  $("bankFreshLeft").textContent = ready(fresh) < fresh.length ? `${fresh.length - ready(fresh)} still ${fresh.length - ready(fresh) === 1 ? "needs" : "need"} a choice from you first.` : "";
+  $("bankEarlierAdd").textContent = label(ready(earlier), " to your history");
+  $("bankEarlierAdd").disabled = !ready(earlier);
+  $("bankReviewEmpty").classList.toggle("hidden", !!(fresh.length || earlier.length || changes.length));
+}
+
+$("bankReviewModal").addEventListener("change", (ev) => {
+  const choiceBox = ev.target.closest("[data-bank-choice]");
+  const otherBox = ev.target.closest("[data-bank-other]");
+  const id = choiceBox?.dataset.bankChoice || otherBox?.dataset.bankOther;
+  if (!id) return;
+  const item = bankList().all.find((i) => i.id === id);
+  if (!item) return;
+  const now = bankPick(item);
+  bankPicks.set(id, choiceBox ? { ...now, choice: choiceBox.value } : { ...now, other: otherBox.value });
+  bankRefusals.delete(id);
+  renderBankReview();
+  // The box just used was drawn again; give it its focus back.
+  document.querySelector(`[${choiceBox ? "data-bank-choice" : "data-bank-other"}="${CSS.escape(id)}"]`)?.focus();
+});
+
+// The bank says this happened, so a card's limit has no say in it.
+const asReported = (steps) => steps.flat().filter(Boolean).map(({ ceiling, ...step }) => step);
+
+// Everything one row does when it is saved, as steps of one transaction, the
+// row's own status last. The row is only ever taken while it is still waiting,
+// so saving it on two devices at once adds it once.
+function bankItemSteps(item, { choice, other }) {
+  const { account, amount, date, name, history } = item;
+  if (choice === "skip") return [bankMark(item.row, { status: "skipped" })];
+  if (choice === "same") return [bankMark(item.row, bankMatchSet(item.match || { type: "expense", id: item.maybe.id }))];
+  const id = crypto.randomUUID();
+  const size = Math.abs(amount);
+  const source = history ? "import" : "bank";
+  const move = (steps) => (history ? [] : asReported(steps));
+  if (choice === "fix") {
+    const e = allExpenses.find((x) => x.id === item.maybe.id);
+    if (!e) return null;
+    return [
+      { op: "update", table: "expenses", id: e.id, set: { amount }, expect: { amount: e.amount, account_id: e.account_id } },
+      ...(isImported(e) ? [] : asReported(editChargeSteps(e.account_id, Number(e.amount), e.account_id, amount))),
+      bankMark(item.row, bankMatchSet({ type: "expense", id: e.id })),
+    ];
+  }
+  if (choice.startsWith("cat:")) {
+    return [
+      { op: "insert", table: "expenses", row: { id, amount, description: name, merchant: item.row.merchant || null, category: choice.slice(4),
+        payment_type: account.type, account_id: account.id, occurred_at: date, source } },
+      ...move(chargeSteps(account.id, amount, +1)),
+      bankMark(item.row, { status: "added", expense_id: id }),
+    ];
+  }
+  const asset = assetOfAccount(account.id), debt = debtOfAccount(account.id);
+  const log = (kind, text, value, from = account.id, to = null, debtId = null) => {
+    const step = activityStep(kind, text, value, date, from, to, debtId, null, source);
+    step.row.id = id;
+    return step;
+  };
+  const added = { status: "added", activity_id: id };
+  const done = (rows = [item.row]) => rows.map((row) => bankMark(row, added));
+  if (choice === "income") return [log("income", name, size), ...move([assetMove(asset, size)]), ...done()];
+  if (choice === "interest") {
+    return debt
+      ? [log("owed_adjust", `Interest on ${debt.name} (from your bank)`, amount, account.id, null, debt.id), ...asReported([debtMove(debt, amount)]), ...done()]
+      : [log("income", `Interest from ${asset.name} (from your bank)`, size), ...asReported([assetMove(asset, size)]), ...done()];
+  }
+  // Moved. Both rows are settled when the other end came from a bank as well.
+  const otherAccount = accounts.find((a) => a.id === other);
+  if (!otherAccount) {
+    return debt
+      ? [log("owed_adjust", `Payment to ${debt.name}, from outside this app`, amount, account.id, null, debt.id), ...asReported([debtMove(debt, amount)]), ...done()]
+      : [log("asset_adjust", `${name}, moved ${amount > 0 ? "out of" : "into"} ${asset.name}`, -amount), ...asReported([assetMove(asset, -amount, { floor: spendFloor(asset) })]), ...done()];
+  }
+  const [from, to] = amount > 0 ? [account, otherAccount] : [otherAccount, account];
+  const fromAsset = assetOfAccount(from.id), toAsset = assetOfAccount(to.id), toDebt = debtOfAccount(to.id);
+  if (!fromAsset || (!toAsset && !toDebt)) return null;
+  const both = item.rows.length > 1 && item.other === other ? item.rows.map((r) => bankRows.find((x) => x.id === r)) : [item.row];
+  return [
+    toDebt ? log("liability_payment", `Paid ${fmt(size)} to ${toDebt.name} from ${fromAsset.name}`, size, from.id, to.id, toDebt.id)
+      : log("transfer", `Transferred ${fmt(size)} from ${acctLabel(from)} to ${acctLabel(to)}`, size, from.id, to.id),
+    ...asReported([assetMove(fromAsset, -size, { floor: spendFloor(fromAsset) }), toDebt ? debtMove(toDebt, -size) : assetMove(toAsset, size)]),
+    ...done(both),
+  ];
+}
+
+// Saves every row that has a choice. Oldest first with money in before money
+// out, so an account is never short of what had already arrived. Many go in one
+// transaction; if that is refused they are tried one at a time, so one row that
+// cannot be saved never holds up the rest.
+async function saveBankItems(items) {
+  if (!loadsGood(["banks", ...BALANCE_LOADS, "expenses", "activity"])) return toast("Some of your records have not loaded, so nothing was saved. Try again in a moment.", "error");
+  const todo = items.map((item) => ({ item, pick: bankPick(item) })).filter((t) => t.pick.choice)
+    .sort((a, b) => (a.item.row.posted_on < b.item.row.posted_on ? -1 : a.item.row.posted_on > b.item.row.posted_on ? 1 : a.item.amount - b.item.amount));
+  bankRefusals.clear();
+  const saved = [];
+  let lost = null;
+  const run = async (group) => {
+    const parts = group.map((t) => bankItemSteps(t.item, t.pick));
+    if (parts.some((p) => !p)) return { code: "gone", message: "Something this needs is no longer there. Pick something else for it." };
+    const { error, message } = await moneyTx(parts.flat(), { reloadActivity: false });
+    if (error && !error.code) lost = message;
+    return error ? { code: error.code, message } : null;
+  };
+  for (let i = 0; i < todo.length && !lost; i += BANK_ADD_AT_ONCE) {
+    const group = todo.slice(i, i + BANK_ADD_AT_ONCE);
+    if (!(await run(group))) { saved.push(...group); continue; }
+    for (const t of group) {
+      if (lost) break;
+      const refused = await run([t]);
+      if (refused) bankRefusals.set(t.item.id, refused.message); else saved.push(t);
+    }
+  }
+  for (const { item, pick } of saved) {
+    if (pick.choice.startsWith("cat:") && pick.choice.slice(4) !== item.category) await rememberCategory({ merchant: item.row.merchant, description: item.name }, pick.choice.slice(4));
+    bankPicks.delete(item.id);
+  }
+  await Promise.all([loadAssets(), loadDebts(), loadExpenses(), loadAccountActivity(), loadBanks()]);
+  await settleBankMatches();
+  renderRecentTransactions();
+  // One refused only because another device saved it first is not waiting any
+  // more, and is no failure.
+  const waiting = new Set([...bankList().fresh, ...bankList().earlier].map((i) => i.id));
+  let elsewhere = 0;
+  for (const id of [...bankRefusals.keys()]) if (!waiting.has(id)) { bankRefusals.delete(id); elsewhere++; }
+  // The list just read back says what was really saved, when it could be read.
+  if (lost && loadsGood(["banks"])) {
+    if (!waiting.size) { closeModal("bankReviewModal"); return toast("The connection dropped, but everything was saved."); }
+    lost = "The connection dropped part way. What is still listed was not saved, so save it again.";
+  }
+  if (lost) return toast(lost, "error");
+  if (bankRefusals.size) return toast(`Saved ${saved.length}. ${bankRefusals.size} could not be saved, and each one says why.`, "error");
+  const { fresh, earlier, changes } = bankList();
+  if (!fresh.length && !earlier.length && !changes.length) closeModal("bankReviewModal");
+  toast(elsewhere ? `Saved ${saved.length}. ${elsewhere} ${elsewhere === 1 ? "was" : "were"} already saved on another device.` : `Saved ${saved.length}`);
+}
+async function skipEarlierBankItems() {
+  const { earlier } = bankList();
+  const { message } = await moneyTx(earlier.map((i) => bankMark(i.row, { status: "skipped" })), { reloadActivity: false });
+  if (message) toast(message, "error");
+  await loadBanks();
+  if (!message && !bankList().fresh.length && !bankList().changes.length) closeModal("bankReviewModal");
+}
+// Bound here rather than through onclick: these buttons say how many are left,
+// and the busy spinner puts back the words it found, so the sheet is drawn
+// again once it has let go of them.
+for (const [id, work] of [
+  ["bankFreshAdd", () => saveBankItems(bankList().fresh)],
+  ["bankEarlierAdd", () => saveBankItems(bankList().earlier)],
+  ["bankEarlierSkip", skipEarlierBankItems],
+]) $(id).addEventListener("click", () => trackBusy(work(), $(id)).finally(renderBankReview));
+
+// Something the bank changed after it was added: take its figure, or keep ours.
+async function answerBankChange(id, use) {
+  const ch = bankList().changes.find((x) => x.id === id);
+  if (!ch) return;
+  const e = ch.expense;
+  const noted = (set) => ({ op: "update", table: "bank_transactions", id, set, expect: { changed_to: ch.row.changed_to, taken_back: ch.row.taken_back } });
+  let steps;
+  if (!use) steps = [noted({ changed_to: null, taken_back: false })];
+  else if (ch.to == null) {
+    const refusal = expenseRemovalRefusal([e]);
+    if (refusal) return toast(refusal, "error");
+    steps = [noted({ status: "skipped", taken_back: false, expense_id: null }),
+      { op: "delete", table: "expenses", id: e.id, expect: { amount: e.amount, account_id: e.account_id } },
+      ...(isImported(e) ? [] : chargeSteps(e.account_id, Number(e.amount), -1))];
+  } else {
+    steps = [{ op: "update", table: "expenses", id: e.id, set: { amount: ch.to }, expect: { amount: e.amount, account_id: e.account_id } },
+      ...(isImported(e) ? [] : asReported(editChargeSteps(e.account_id, Number(e.amount), e.account_id, ch.to))),
+      noted({ amount: ch.to, changed_to: null })];
+  }
+  const { message } = await moneyTx(steps);
+  await Promise.all([loadAssets(), loadDebts(), loadExpenses(), loadBanks()]);
+  renderBankReview();
+  toast(message || (use ? "Changed to match your bank" : "Kept yours"), message ? "error" : "info");
+}
+$("bankReviewModal").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-bank-change-use], [data-bank-change-keep]");
+  if (btn) trackBusy(answerBankChange(btn.dataset.bankChangeUse || btn.dataset.bankChangeKeep, !!btn.dataset.bankChangeUse), btn);
+});
+
+$("bankList").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("button");
+  if (!btn) return;
+  const { bankAgain, bankRemove, bankChange, bankBalance } = btn.dataset;
+  if (bankAgain) openBankConnect(bankAgain);
+  else if (bankChange) openBankMatch(bankAccounts.filter((b) => b.id === bankChange));
+  else if (bankBalance) trackBusy(useBankBalance(bankBalance), btn);
+  else if (bankRemove) trackBusy(disconnectBank(bankRemove), btn);
+});
+
+async function useBankBalance(id) {
+  const problem = await setToBankBalance(bankAccounts.find((b) => b.id === id));
+  await Promise.all([loadAssets(), loadDebts()]);
+  renderRecentTransactions();
+  renderBanks();
+  toast(problem || "Set to what your bank says", problem ? "error" : "info");
+}
+
+async function disconnectBank(id) {
+  const c = bankConnections.find((x) => x.id === id);
+  if (!c) return;
+  const name = c.institution || "this bank";
+  const ok = await confirmModal(
+    `The app stops reading ${name}, and anything still waiting to be added goes. Purchases already added stay in your records.${c.environment === "production" ? " This does not give back one of the 10 free connections." : ""}`,
+    { title: `Disconnect ${name}?`, confirmLabel: "Disconnect" });
+  if (!ok) return;
+  const { data, problem } = await bankApi("remove", { id });
+  if (problem) return toast(problem, "error");
+  await loadBanks();
+  toast(data.told_bank ? "Disconnected" : `Disconnected here, but ${BANK_SERVICE.name} could not be told. Remove it at ${BANK_SERVICE.manage} as well.`, data.told_bank ? "info" : "error");
+}
 
 // ---- HELP MODAL --------------------------------------------------------
 // One shared modal (index.html) for all 4 pages' documentation - openHelp
@@ -15210,6 +15940,7 @@ $("exportLogBtn").onclick = () => exportPage(
     // headline in the file is the one on the card rather than a second
     // total summed from the rows below it.
     netWorth: computeNetWorth(netWorthAssets(), countableDebts()),
+    banks: bankInUse().map((b) => ({ bank: bankConnectionOf(b)?.institution, name: bankAccountName(b), account_id: b.account_id, balance: b.bank_balance })),
   }, acctName),
   allExpenses.length || accountActivity.length || subscriptions.length || accounts.length
     || assets.length || debts.length || incomeSources.length,
@@ -15348,7 +16079,10 @@ const USER_DATA_TABLES = [
   "holding_sales", "investment_targets", "category_rules", "watchlist_symbols",
   "net_worth_snapshots", "portfolio_snapshots", "portfolio_recaps",
   "spending_insights", "feedback_tickets", "trips", "record_history",
+  "bank_connections", "bank_accounts", "bank_transactions",
 ];
+// Everything about a bank connection except the locked key that reads it.
+const USER_DATA_COLUMNS = { bank_connections: BANK_CONNECTION_COLUMNS };
 $("downloadDataBtn").onclick = async () => {
   // Confirm first. This writes a file containing every account balance,
   // every transaction and the profile to the device's downloads folder, in
@@ -15367,7 +16101,7 @@ $("downloadDataBtn").onclick = async () => {
   // long history would have been saved short with nothing saying so.
   for (const table of USER_DATA_TABLES) {
     try {
-      dump[table] = await fetchAllPages(() => sb.from(table).select("*").order("id"),
+      dump[table] = await fetchAllPages(() => sb.from(table).select(USER_DATA_COLUMNS[table] || "*").order("id"),
         `There is more in ${table} than one download can hold. Nothing was saved.`);
     } catch (error) {
       $("downloadDataBtn").disabled = false;

@@ -16,10 +16,11 @@ home machine at the end is optional and the app works fully without it.
 ## What is in here
 
 ```
-app/          the whole front end: 25 JavaScript modules, one HTML file, no build step
-supabase/     69 numbered migrations, applied in order, never edited afterwards
+app/          the whole front end: JavaScript modules, one HTML file, no build step
+supabase/     numbered migrations, applied in order, never edited afterwards
 tools/        scripts that run on a home machine, all optional
 worker.js     the Cloudflare Worker: serves the app and proxies live share prices
+server/       the part of that Worker that reads a connected bank, optional
 wrangler.jsonc  how that Worker is configured
 docs/         background research the app was built from
 ```
@@ -173,6 +174,22 @@ commit: `git commit --allow-empty -m "rebuild"` and push. And there is a
 *second* variables panel under **Settings → Runtime** which is a different
 thing: `FINNHUB_API_KEY` goes there, because `worker.js` reads it at request
 time rather than at build time.
+
+**Reading purchases from a bank is optional and off until you set it up.** It
+needs a free [Plaid](https://plaid.com) account and three more values in that
+same Runtime panel, each added as a Secret: `PLAID_CLIENT_ID`, `PLAID_SECRET`,
+and `BANK_TOKEN_KEY`, which you make yourself with `openssl rand -base64 32`.
+Keep that last one safe: it unlocks every connection, and a lost one cannot be
+got back. Then add the account that may use it in the Supabase SQL editor, with
+its id from Authentication, Users:
+
+```sql
+insert into public.bank_access (user_id) values ('the-user-id');
+```
+
+It starts with Plaid's made-up banks. For real ones, apply for the free Trial
+plan (ten connections in total, for good), then change `LIVE_ENVIRONMENT` in
+`server/plaid.js` to `"production"` and `PLAID_SECRET` to the production secret.
 
 Finally, add your new `workers.dev` URL to the Supabase redirect URLs from
 step 5.

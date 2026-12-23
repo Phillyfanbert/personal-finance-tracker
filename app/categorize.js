@@ -141,10 +141,14 @@ export function categorize(text, userRules = {}) {
   // User rules take precedence - a correction you've made should always
   // beat the built-in guess for the same word, which is also why it's
   // checked first rather than after.
-  for (const [kw, cat] of Object.entries(userRules)) {
-    if (matchesKeyword(text, kw)) return cat;
-  }
-  for (const [kw, cat] of Object.entries(DEFAULT_RULES)) {
+  return matchRules(text, userRules) || matchRules(text, DEFAULT_RULES);
+}
+
+// The first of `rules` found in the text. On its own for bank.js, which puts
+// the bank's own category between what the person taught the app and the
+// built-in guesses.
+export function matchRules(text, rules) {
+  for (const [kw, cat] of Object.entries(rules || {})) {
     if (matchesKeyword(text, kw)) return cat;
   }
   return null;

@@ -73,7 +73,7 @@ export function buildSectionedCsv(sections) {
 }
 
 /** Log: what you spent, what charges you on a schedule, and what you hold. */
-export function logSections({ expenses = [], activity = [], subscriptions = [], accounts = [], assets = [], debts = [], income = [], netWorth = null }, accountName = () => "") {
+export function logSections({ expenses = [], activity = [], subscriptions = [], accounts = [], assets = [], debts = [], income = [], netWorth = null, banks = [] }, accountName = () => "") {
   const kind = { asset_adjust: "Balance change", liability_payment: "Payment", transfer: "Transfer", income: "Income", contribution: "Contribution", owed_adjust: "Amount owed changed", holding_sale: "Investment sold" };
   return ([
     { title: "Spending", header: ["Date", "Description", "Category", "Payment Type", "Account", "Amount"],
@@ -95,6 +95,8 @@ export function logSections({ expenses = [], activity = [], subscriptions = [], 
         ["What you owe", money(netWorth.liabilitiesTotal)],
         ["Net worth", money(netWorth.netWorth)],
       ] : [] },
+    ...(banks.length ? [{ title: "Connected banks", header: ["Bank", "Account at the bank", "Goes into", "Balance at the bank"],
+      rows: banks.map((b) => [b.bank || "", b.name || "", accountName(b.account_id) || "", b.balance == null ? "" : money(b.balance)]) }] : []),
     { title: "Accounts", header: ["Bank", "Account", "Type"],
       rows: accounts.map((a) => [a.bank_name || "", a.name || "", a.type || ""]) },
     { title: "Things you have", header: ["Name", "Type", "Value"],

@@ -1,3 +1,5 @@
+import { handleBankRequest } from "./server/bank.js";
+
 // Cloudflare Worker entry point. Everything except /api/* falls through to
 // the static app/ assets, same as before this file existed.
 //
@@ -8,6 +10,8 @@
 // secret, and must be set as a Worker Runtime secret in the Cloudflare
 // dashboard (Settings -> Runtime -> Variables and secrets) - a different
 // panel from the Build-time secrets tools/generate-config.js reads.
+// Connecting a bank (server/bank.js) adds three more in the same panel:
+// PLAID_CLIENT_ID, PLAID_SECRET and BANK_TOKEN_KEY.
 const SUPABASE_URL = "https://ixosipgbikygqilbgvjx.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_5-glVkeUx8LsOOe12x3OPQ_F8x-sa8w";
 
@@ -41,6 +45,16 @@ export default {
       return url.pathname === "/api/price"
         ? handlePriceRequest(url, request, env)
         : handleQuotesRequest(url, request, env);
+    }
+    if (url.pathname.startsWith("/api/bank/")) {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      if (!spend(counters.ip, ip, PER_ADDRESS)) return json({ error: "rate limited" }, 429);
+      const account = await signedInAccount(request);
+      if (!account) return json({ error: "unauthorized" }, 401);
+      if (!spend(counters.bank, account, BANK_PER_ACCOUNT)) return json({ error: "busy" }, 429);
+      const { body, status } = await handleBankRequest(url.pathname.slice("/api/bank/".length), request, env,
+        { account, supabaseUrl: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY });
+      return json(body, status);
     }
     return withSecurityHeaders(await env.ASSETS.fetch(request));
   },
@@ -118,7 +132,10 @@ const PUBLIC_SYMBOLS = new Set([
 const PER_ADDRESS = { max: 30, windowMs: 60_000 };
 const PER_ACCOUNT = { max: 120, windowMs: 5 * 60_000 };
 const UPSTREAM = { max: 40, windowMs: 60_000 };
-const counters = { ip: new Map(), account: new Map(), upstream: new Map() };
+// Bank requests, on top of the per-address limit. The app checks each bank
+// about once an hour, plus whenever the person asks.
+const BANK_PER_ACCOUNT = { max: 40, windowMs: 10 * 60_000 };
+const counters = { ip: new Map(), account: new Map(), upstream: new Map(), bank: new Map() };
 
 // A fixed window: up to `limit.max` in each `limit.windowMs`.
 function spend(map, key, limit, now = Date.now()) {

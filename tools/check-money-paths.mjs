@@ -65,6 +65,11 @@ const PATHS = [
   { dir: "out", event: "Going overdrawn",                  via: "overdraft allowance",             marker: "function overdraftAllowance" },
   { dir: "out", event: "An asset losing value over time",  via: "depreciation",                    marker: 'from "./depreciation.js"' },
 
+  // One list, both directions: purchases, refunds, pay, transfers and
+  // payments a connected bank reported, saved by bankItemSteps().
+  { dir: "in",  event: "Money in, read from a connected bank",  via: "bankItemSteps",              marker: 'log("income", name, size)' },
+  { dir: "out", event: "Spending read from a connected bank",   via: "bankItemSteps",              marker: "move(chargeSteps(account.id, amount, +1))" },
+
   // ---- neither: a plan for money already held ----------------------------
   { dir: "plan", event: "Setting money aside for a known cost", via: "sinking funds",              marker: "sinkingFundStatus" },
 ];

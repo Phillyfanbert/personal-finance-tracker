@@ -30,6 +30,7 @@ function reset() {
     "/link/token/get": () => ({ link_sessions: [{ finished_at: "x", results: { item_add_results: [{ public_token: "public-1", institution: { name: "Made Up Bank" } }] } }] }),
     "/item/public_token/exchange": () => ({ access_token: ACCESS, item_id: "item-1" }),
     "/transactions/sync": () => ({ accounts: [], added: [], modified: [], removed: [], next_cursor: "c1", has_more: false, transactions_update_status: "HISTORICAL_UPDATE_COMPLETE" }),
+    "/accounts/get": () => ({ accounts: [] }),
     "/item/remove": () => ({}),
   };
 }
@@ -186,6 +187,31 @@ test("a check reads every page, keeps only finished US dollar purchases, and say
   plaid["/transactions/sync"] = (asked) => { assert.equal(asked.cursor, "c2"); return { accounts: [], added: [], modified: [], removed: [], next_cursor: "c3", has_more: false }; };
   await ask("sync", { id: row.id });
   assert.equal(calls.filter((c) => c.path.endsWith("bank_sync_store")).at(-1).body.p_from, "c2");
+});
+
+test("every account the person shared is stored, used lately or not", async () => {
+  const acct = (id, type, current) => ({ account_id: id, type, name: id, balances: { current, iso_currency_code: "USD" } });
+  const tx = (id, account_id) => ({ transaction_id: id, account_id, amount: 5, date: "2031-03-04", name: "SHOP", pending: false, iso_currency_code: "USD" });
+  const page = (over) => ({ added: [], modified: [], removed: [], next_cursor: "c", has_more: false, accounts: [], transactions_update_status: "HISTORICAL_UPDATE_COMPLETE", ...over });
+  const read = async (pages, everything) => {
+    reset();
+    const row = await connect();
+    let i = 0;
+    plaid["/transactions/sync"] = () => pages[i++];
+    plaid["/accounts/get"] = everything;
+    const { body } = await ask("sync", { id: row.id });
+    const stored = calls.find((c) => c.path.endsWith("bank_sync_store"))?.body;
+    return { state: body.state, asked: calls.filter((c) => c.path === "/accounts/get").length,
+      accounts: stored?.p_accounts.map((a) => [a.bank_ref, a.balance]), changed: stored?.p_changed.map((c) => c.account) };
+  };
+  // Plaid names only the accounts with something on that page.
+  const pages = [page({ added: [tx("1", "chk")], accounts: [acct("chk", "depository", 10)], has_more: true }), page({ added: [tx("2", "sav")], accounts: [acct("sav", "depository", 20)] })];
+  assert.deepEqual(await read(pages, () => ({ accounts: [acct("chk", "depository", 11), acct("sav", "depository", 20), acct("card", "credit", 0)] })),
+    { state: "done", asked: 1, accounts: [["chk", 11], ["sav", 20], ["card", 0]], changed: ["chk", "sav"] }, "the unused card too, and today's balance");
+  // Failing to get the full list still keeps every purchase and its account.
+  assert.deepEqual(await read(pages, plaidError("INTERNAL_SERVER_ERROR", 500)),
+    { state: "done", asked: 1, accounts: [["chk", 10], ["sav", 20]], changed: ["chk", "sav"] });
+  assert.equal((await read([page({ transactions_update_status: "NOT_READY" })], () => ({ accounts: [] }))).asked, 0);
 });
 
 test("pages that shift while being read are read again from the start", async () => {

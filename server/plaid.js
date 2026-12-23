@@ -114,7 +114,7 @@ export async function fetchChanges(env, key, cursor) {
 
 async function readAll(env, key, start) {
   let cursor = start || null;
-  let accounts = [];
+  const accounts = new Map();
   let status = null;
   const changed = new Map();
   const removed = new Set();
@@ -123,7 +123,10 @@ async function readAll(env, key, start) {
     const body = { access_token: key, count: 500 };
     if (cursor) body.cursor = cursor;
     const data = await call(env, "/transactions/sync", body);
-    if (Array.isArray(data.accounts) && data.accounts.length) accounts = data.accounts;
+    // Each page lists only the accounts with something on THAT page, so they
+    // are gathered. Keeping the last page's alone left out the others, and a
+    // purchase whose account is not known here is not stored.
+    for (const a of data.accounts || []) accounts.set(a.account_id, a);
     status = data.transactions_update_status || status;
     for (const t of [...(data.added || []), ...(data.modified || [])]) {
       // Still being processed by the bank: the amount can change (a tip, a
@@ -135,14 +138,25 @@ async function readAll(env, key, start) {
     for (const t of data.removed || []) { removed.add(t.transaction_id); changed.delete(t.transaction_id); pending.delete(t.transaction_id); }
     cursor = data.next_cursor || cursor;
     if (!data.has_more) {
+      const ready = status !== "NOT_READY";
+      if (ready) for (const a of await everyAccount(env, key)) accounts.set(a.account_id, a);
       return {
         cursor, pending: pending.size, removed: [...removed], changed: [...changed.values()],
-        accounts: accounts.map(account).filter(Boolean),
-        ready: status !== "NOT_READY",
+        accounts: [...accounts.values()].map(account).filter(Boolean),
+        ready,
       };
     }
   }
   throw new ProviderError("other", "TOO_MANY_PAGES");
+}
+
+// Every account the person shared, with its balance now. The purchases above
+// name only accounts that have some, so a card not used in the last 30 days
+// was missing until it was next used, and a balance stood still between
+// purchases. A failure here must not lose the purchases already read.
+async function everyAccount(env, key) {
+  try { return (await call(env, "/accounts/get", { access_token: key })).accounts || []; }
+  catch (err) { console.error(`bank accounts: ${err.code || "error"}`); return []; }
 }
 
 function account(a) {

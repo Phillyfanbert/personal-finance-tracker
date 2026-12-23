@@ -187,9 +187,10 @@ its id from Authentication, Users:
 insert into public.bank_access (user_id) values ('the-user-id');
 ```
 
-It starts with Plaid's made-up banks. For real ones, apply for the free Trial
-plan (ten connections in total, for good), then change `LIVE_ENVIRONMENT` in
-`server/plaid.js` to `"production"` and `PLAID_SECRET` to the production secret.
+It connects real banks, which needs Plaid's free Trial plan (ten connections in
+total, for good), its Production secret, and a data use chosen under Link
+customization in Plaid's dashboard. To try it with made-up banks first, use the
+Sandbox secret and add one more Secret, `PLAID_ENV`, set to `sandbox`.
 
 Finally, add your new `workers.dev` URL to the Supabase redirect URLs from
 step 5.

@@ -10,7 +10,7 @@ import worker from "../worker.js";
 import { seal, unseal } from "../server/bank.js";
 
 const KEY = Buffer.alloc(32, 7).toString("base64");
-const env = { PLAID_CLIENT_ID: "client", PLAID_SECRET: "shh", BANK_TOKEN_KEY: KEY, ASSETS: { fetch: async () => new Response("page") } };
+const env = { PLAID_CLIENT_ID: "client", PLAID_SECRET: "shh", BANK_TOKEN_KEY: KEY, PLAID_ENV: "sandbox", ASSETS: { fetch: async () => new Response("page") } };
 const ACCESS = "access-sandbox-made-up";
 
 // Each test starts an hour after the last, so the per-account limit (its own
@@ -285,6 +285,31 @@ test("a practice connection is never read as a real one", async () => {
   assert.equal((await ask("sync", { id: row.id }, { e: { ...env, PLAID_ENV: "production" } })).body.error, "other_environment");
   assert.ok(!calls.some((c) => c.host.endsWith("plaid.com")));
 });
+
+test("the app connects real banks unless told otherwise", async () => {
+  reset();
+  const r = await ask("start", {}, { e: { ...env, PLAID_ENV: undefined } });
+  assert.equal(r.body.environment, "production");
+  assert.equal(db.bank_connections[0].environment, "production");
+  assert.deepEqual(calls.filter((c) => c.host.endsWith("plaid.com")).map((c) => c.host), ["production.plaid.com"]);
+});
+
+test("a practice connection can still be removed once the app is on real banks", async () => {
+  reset();
+  const row = await connect();
+  calls = [];
+  assert.deepEqual((await ask("remove", { id: row.id }, { e: { ...env, PLAID_ENV: undefined } })).body, { state: "removed", told_bank: true });
+  assert.equal(row.status, "removed");
+  assert.ok(!calls.some((c) => c.host.endsWith("plaid.com")), "the real service is never asked about a made-up bank");
+});
+
+test("a refused key comes back with the provider's own reason, and nothing else from it", quiet(async () => {
+  reset();
+  plaid["/link/token/create"] = plaidError("INVALID_API_KEYS");
+  assert.deepEqual((await ask("start")).body, { error: "setup", reason: "INVALID_API_KEYS" });
+  plaid["/link/token/create"] = plaidError("Account 1234 of <someone>");
+  assert.deepEqual((await ask("start")).body, { error: "other" });
+}));
 
 test("without its secrets it says so before anyone signs in to anything", quiet(async () => {
   reset();

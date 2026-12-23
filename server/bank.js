@@ -174,8 +174,11 @@ async function remove({ db, env, account, body }) {
   // rather than forgotten here and still live there. The one exception is a key
   // that can no longer be used from here at all, where waiting would mean the
   // person could never remove it; they are told to finish it at the provider.
+  // A made-up bank left over from practising has nothing to be told: it is not
+  // a real connection, and the real environment's keys can't reach it.
   let toldBank = true;
-  try { await plaid.forget(env, await unseal(env, row.sealed, account, row.id)); }
+  const practice = row.environment === "sandbox" && plaid.environment(env) === "production";
+  try { if (!practice) await plaid.forget(env, await unseal(env, row.sealed, account, row.id)); }
   catch (err) {
     if (!(err instanceof ProviderError)) throw err;
     if (err.kind === "gone") toldBank = true;
@@ -208,7 +211,11 @@ export async function handleBankRequest(action, request, env, { account, supabas
     if (err instanceof ProviderError) {
       console.error(`bank ${action}: ${err.code}${err.ref ? ` (${err.ref})` : ""}`);
       const status = { setup: 503, busy: 503 }[err.kind] || 502;
-      return refuse(err.kind, status);
+      // Its code goes back too, so a problem can be fixed from what the screen
+      // says. It is one of the provider's fixed words, never anything of theirs
+      // or the person's.
+      const reason = /^[A-Z0-9_]{1,60}$/.test(err.code || "") ? err.code : undefined;
+      return answer({ error: err.kind, reason }, status);
     }
     console.error(`bank ${action}: ${err instanceof DbError ? "the database refused a request" : err?.name || "error"}`);
     return refuse("other", 502);

@@ -13,9 +13,10 @@
 // page that holds the sign-in session: it cannot be pinned to a version and
 // would need the page's script policy loosened.
 
-// The one switch between the made-up banks and real ones. Going to production
-// also means putting the production secret in PLAID_SECRET on Cloudflare.
-const LIVE_ENVIRONMENT = "sandbox";
+// The one switch between real banks and Plaid's made-up ones ("sandbox"). Each
+// has its own secret, so PLAID_SECRET on Cloudflare has to change with it: with
+// the other one's, Plaid refuses everything (INVALID_API_KEYS).
+const LIVE_ENVIRONMENT = "production";
 export const environment = (env) => (env.PLAID_ENV === "production" || env.PLAID_ENV === "sandbox" ? env.PLAID_ENV : LIVE_ENVIRONMENT);
 
 // The free Trial plan's limit, over every account in the app and for good:

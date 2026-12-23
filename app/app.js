@@ -14570,7 +14570,7 @@ async function loadBanks() {
 }
 
 const BANK_PROBLEMS = {
-  setup: "Connecting a bank is not switched on yet on the server.",
+  setup: "The server's bank settings need fixing before this can work.",
   busy: "The bank service is busy. Try again in a few minutes.",
   no_slots: "All 10 free connections have been used, so another bank can't be connected.",
   other_environment: "This was a practice connection. Disconnect it, then connect your real bank.",
@@ -14588,7 +14588,9 @@ async function bankApi(action, body) {
     });
     const data = await res.json().catch(() => null);
     if (res.ok && data) return { data };
-    return { problem: BANK_PROBLEMS[data?.error] || "The bank service did not answer properly. Try again in a little while." };
+    const said = BANK_PROBLEMS[data?.error] || "The bank service did not answer properly. Try again in a little while.";
+    // Waiting fixes "busy". Anything else needs its cause, so it is shown.
+    return { problem: data?.reason && data.error !== "busy" ? `${said} (Reason: ${data.reason})` : said };
   } catch {
     return { problem: "Could not reach the bank service. Check your connection and try again." };
   }

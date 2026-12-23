@@ -420,3 +420,15 @@ test("a practice bank only says it works once something came through", () => {
   assert.doesNotMatch(html(null), /It works/);
   assert.match(html("2026-12-23T00:00:00Z"), /It works/);
 });
+
+test("a bank problem says why, unless waiting is all it needs", async () => {
+  const code = slice(APP, "const BANK_PROBLEMS = {", "\n};\n") + "\n};\n" + slice(APP, "async function bankApi(action, body) {", "\n}\n") + "\n}\n";
+  const said = async (status, body) => (await evaluate(code, {
+    sb: { auth: { getSession: async () => ({ data: { session: { access_token: "t" } } }) } },
+    fetch: async () => new Response(JSON.stringify(body), { status }),
+  }, ["bankApi"]).bankApi("start", {})).problem;
+  assert.match(await said(503, { error: "setup", reason: "INVALID_API_KEYS" }), /settings need fixing.*\(Reason: INVALID_API_KEYS\)$/);
+  assert.match(await said(502, { error: "other", reason: "SOMETHING_NEW" }), /\(Reason: SOMETHING_NEW\)$/);
+  assert.doesNotMatch(await said(503, { error: "busy", reason: "HTTP_500" }), /Reason/);
+  assert.doesNotMatch(await said(502, { error: "other" }), /Reason|undefined/);
+});

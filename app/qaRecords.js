@@ -656,7 +656,7 @@ function contributionsOf(ctx, x) {
   const groups = (book.limits || []).filter((g) => x.set.some((e) => g.types.includes(e.type)));
   const counted = `Money you put into those accounts in ${year}, against the yearly limit the app knows.`;
   if (!groups.length) return { answer: `The app does not track a yearly limit for ${capped(x.set.map((e) => e.label), 6)}.`, counted };
-  return { answer: groups.map((g) => `${g.label}: ${money(g.contributed)} of the ${money(g.limit)} limit for ${year}, ${g.remaining < 0 ? `${money(-g.remaining)} over it` : `${money(g.remaining)} left`}.`).join(" "), counted };
+  return { answer: groups.map((g) => `${g.label}: ${money(g.contributed)} of the ${money(g.limit)} limit for ${g.limitKnown === false ? `${g.limitYear}, the newest one the app has` : year}, ${g.remaining < 0 ? `${money(-g.remaining)} over it` : `${money(g.remaining)} left`}.`).join(" "), counted };
 }
 
 // ---- The shapes ------------------------------------------------------------------

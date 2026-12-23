@@ -4,7 +4,9 @@
 // moment inside market hours so the run is the same every time. Waits are
 // made instant. Every symbol and figure is invented.
 //
-// FAKE_NET_SCENARIO names a JSON file: { assets, watchlist, findings, daily }.
+// FAKE_NET_SCENARIO names a JSON file: { assets, watchlist, findings, daily,
+// movers (Alpha Vantage's answer), quotes (Finnhub's, by symbol), stored
+// (rows already in market_movers) }.
 // FAKE_NET_LOG names the file the requests are written to on exit.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -61,6 +63,7 @@ globalThis.fetch = async (input, opts = {}) => {
   if (url.host === "finnhub.io") {
     const symbol = url.searchParams.get("symbol");
     if (url.pathname.endsWith("/quote")) {
+      if (scenario.quotes) return json(scenario.quotes[symbol] || { c: 0 });
       const h = hash(symbol);
       const c = 50 + (h % 400);
       return json({ c, d: 1, dp: (h % 11) - 5, h: c + 1, l: c - 1, o: c - 0.5, pc: c - 1, t: Math.floor(frozenStart / 1000) });
@@ -72,6 +75,7 @@ globalThis.fetch = async (input, opts = {}) => {
     if (url.pathname.endsWith("/stock/metric")) return json({ metric: { peTTM: 12 } });
     return json({}, 404);
   }
+  if (url.host === "www.alphavantage.co") return json(scenario.movers || {});
   if (url.host === "api.tavily.com") return json({ results: [] });
   if (url.host.includes("googleapis.com")) return json({ error: { message: "not in this test" } }, 400);
 
@@ -80,7 +84,7 @@ globalThis.fetch = async (input, opts = {}) => {
     if (method === "GET") {
       const source = { assets: scenario.assets, watchlist_symbols: scenario.watchlist,
         asset_price_findings: scenario.findings?.asset_price_findings, market_index_findings: scenario.findings?.market_index_findings,
-        daily_prices: scenario.daily, symbol_fundamentals: scenario.fundamentals }[table] || [];
+        daily_prices: scenario.daily, symbol_fundamentals: scenario.fundamentals, market_movers: scenario.stored }[table] || [];
       if (Number(url.searchParams.get("offset") || 0) > 0) return json([]);
       const rows = filterRows(source, url.searchParams);
       const [col, dir] = (url.searchParams.get("order") || "").split(",")[0].split(".");

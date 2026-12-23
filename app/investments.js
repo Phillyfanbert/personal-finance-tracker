@@ -241,6 +241,20 @@ export function allocationVsTarget(assets, holdings, targets) {
  * @param {Object} limitGroups CONTRIBUTION_LIMIT_GROUPS from app.js
  * @param {Date} [today]
  */
+/**
+ * The limit that applies in a year. A group's limit is either one number (a
+ * flat cap that never changes) or { year: amount }. A year with no figure of
+ * its own gets the newest one before it, or the earliest there is, with
+ * `known: false` so nobody states it as that year's.
+ */
+export function limitForYear(limit, year) {
+  if (typeof limit === "number") return { amount: limit, year: Number(year), known: true };
+  if (limit[year] != null) return { amount: limit[year], year: Number(year), known: true };
+  const years = Object.keys(limit).map(Number).sort((a, b) => a - b);
+  const nearest = years.filter((y) => y < Number(year)).pop() ?? years[0];
+  return { amount: limit[nearest], year: nearest, known: false };
+}
+
 export function contributionLimitUsage(assets, contributionActivity, limitGroups, today = new Date()) {
   const year = String(today.getFullYear());
   const typeById = new Map(assets.map((a) => [a.id, a.type]));
@@ -254,13 +268,16 @@ export function contributionLimitUsage(assets, contributionActivity, limitGroups
         .filter((row) => (row.occurred_at || "").startsWith(year))
         .reduce((sum, row) => sum + Number(row.amount || 0), 0)
     );
+    const limit = limitForYear(group.limit, year);
     results.push({
       groupId,
       label: group.label,
-      limit: group.limit,
+      limit: limit.amount,
+      limitYear: limit.year,
+      limitKnown: limit.known,
       contributed,
-      remaining: r2(group.limit - contributed),
-      overLimit: contributed > group.limit,
+      remaining: r2(limit.amount - contributed),
+      overLimit: contributed > limit.amount,
     });
   }
   return results;

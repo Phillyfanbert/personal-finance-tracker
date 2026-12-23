@@ -64,6 +64,19 @@ async function sbGet(path) {
   return res.json();
 }
 
+// Every row, a page at a time. PostgREST stops at its row limit without saying
+// so, and with every account in one table the rows past it belong to whichever
+// people happen to sort last. `order` must be unique, so no row repeats or is
+// skipped between pages. The same helper is in price-agent.js.
+async function sbGetAll(path, order, pageSize = 1000) {
+  const rows = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await sbGet(`${path}${path.includes("?") ? "&" : "?"}order=${order}&limit=${pageSize}&offset=${offset}`);
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
+
 async function sbUpsert(table, rows, conflictCols) {
   if (DRY_RUN) {
     console.log(`[dry-run] would upsert ${rows.length} row(s) into ${table}:`);
@@ -98,13 +111,13 @@ function priorMonth(ym) {
 
 // ---- Per-user data + aggregation ----------------------------------------
 async function loadUserIds() {
-  const rows = await sbGet("expenses?select=user_id");
+  const rows = await sbGetAll("expenses?select=user_id", "id");
   return [...new Set(rows.map((r) => r.user_id).filter(Boolean))];
 }
 
 async function loadUserExpenses(userId, sinceYm) {
-  return sbGet(
-    `expenses?select=amount,category,occurred_at&user_id=eq.${userId}&occurred_at=gte.${sinceYm}-01`
+  return sbGetAll(
+    `expenses?select=amount,category,occurred_at&user_id=eq.${userId}&occurred_at=gte.${sinceYm}-01`, "id"
   );
 }
 
@@ -112,9 +125,13 @@ async function loadUserSubscriptions(userId) {
   return sbGet(`subscriptions?select=name,amount,billing_cycle,is_active&user_id=eq.${userId}&is_active=eq.true`);
 }
 
+// The same four cycles as monthlyAmount() in app/subscriptions.js, which is
+// what the figure beside the report on screen is worked out with. This one
+// only knew yearly bills, so a $300 quarterly bill was written up as $300 a
+// month next to a tile saying $100. tests/report-jobs.test.mjs compares them.
+const MONTHS_PER_CYCLE = { monthly: 1, quarterly: 3, semiannual: 6, annual: 12 };
 function monthlyAmount(sub) {
-  const amt = Number(sub.amount || 0);
-  return sub.billing_cycle === "annual" ? amt / 12 : amt;
+  return Number(sub.amount || 0) / (MONTHS_PER_CYCLE[sub.billing_cycle] ?? 1);
 }
 
 function summarize(expenses, period, prevPeriod) {

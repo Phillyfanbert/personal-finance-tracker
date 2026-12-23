@@ -929,9 +929,10 @@ be worse than showing none at all.
 > whole 2026 tax year on 2025 numbers - `contributionLimitUsage()` derives
 > the comparison YEAR from the real clock but the limit itself was a
 > hardcoded constant, so it understated everyone's real 2026 ceiling by
-> $500-$1,000 depending on the group. **These four numbers need a manual
-> refresh every January** when the IRS announces the next year's COLA
-> adjustment (typically early November for the year ahead) - same
+> $500-$1,000 depending on the group. **These four numbers are kept by
+> year since 2026-12-22, and the next year's are added each November** when
+> the IRS announces them (2027 is in, see 9b.7). A year the app has no figure
+> for uses the newest one before it, says so, and asks rather than refuses. Same
 > recurring-staleness category as `MARKET_INDEXES` needing hand-sync or a
 > rotating `GEMINI_MODEL` alias. ESPP's $25,000 is the one figure in this
 > table that never needs this: it is a flat statutory cap, not COLA-indexed.
@@ -969,7 +970,14 @@ and a Roth 401(k) look different but **do**):
 *Researched and confirmed live against IRS sources on 2026-09-29, when
 contribution tracking stopped being a number someone typed in and started
 being derived from real purchases. Sources are listed under the table. The
-COLA-adjusted figures need the same January refresh 9b.6 already records.*
+COLA-adjusted figures need the same November addition 9b.6 already records.*
+
+**2027 figures, confirmed on irs.gov 2026-12-22 (IR-2026-136, announced
+2026-11-12), and what the app measures against from January 1, 2027:**
+401(k), 403(b), governmental 457(b), TSP and solo 401(k) employee deferral
+**$25,500** (up from $24,500); Traditional and Roth IRA combined **$7,500**
+(unchanged); SIMPLE IRA **$17,500** (up from $17,000); ESPP $25,000 (never
+adjusted). The table below is 2026.
 
 **Every figure here is a BASE limit.** Catch-up amounts are listed separately
 below and are deliberately not applied by the app, which holds only
@@ -1012,7 +1020,11 @@ incomplete.
 
 **How the app now counts a contribution.** For an account type in the
 enforced list, the year's total is DERIVED from purchases: buying inside the
-account records what it cost as a contribution for that year, and a purchase
+account ("Buying now", or anything paid for from another account) records what
+it cost as a contribution for that year. Something entered as "Already own
+this" counts only when the person ticks that the money went in this year: it
+used to count always, so a Roth IRA worth $20,000 could not be entered at all.
+A purchase
 that would take the group past its limit is refused outright rather than
 warned about, because a real custodian rejects it too. Manual entry was
 removed for those accounts in the same change. It remains for accounts with

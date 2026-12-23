@@ -46,16 +46,18 @@ function page({ ready = true, blocked = false } = {}) {
   const store = new Map();
   const nodes = {};
   const $ = (id) => (nodes[id] ??= { hidden: true, classList: { toggle(_c, on) { nodes[id].hidden = on; } } });
-  const state = { recap: "2026-12-21", note: null, period: "2026-11", budgets: [], goals: [], hidden: false };
+  const state = { recap: "2026-12-21", note: null, period: "2026-11", budgets: [], budgetsMonth: "2026-12", month: "2026-12", goals: [], hidden: false };
   const scope = {
-    $, setupReady: ready, userId: "u1", unseenKeys, rememberSeen, budgetKeys, monthKey: () => "2026-12",
+    $, setupReady: ready, userId: "u1", unseenKeys, rememberSeen, budgetKeys, monthKey: () => state.month,
     document: { get hidden() { return state.hidden; } },
     prefGet: (k) => (blocked ? null : store.get(k) ?? null), prefSet: (k, v) => { if (!blocked) store.set(k, v); },
-    get budgetWarnings() { return state.budgets; }, sinkingFunds: [], sinkingFundStatus: () => state.goals, goalKeys,
+    sinkingFunds: [], sinkingFundStatus: () => state.goals, goalKeys,
     dailyRecaps: [], latestRecap: () => (state.recap ? { tradeDate: state.recap } : null),
     shownPortfolioNote: () => (state.note ? { trade_date: state.note } : null),
     monthlyReport: { get period() { return state.period; } },
   };
+  Object.defineProperty(globalThis, "budgetWarningsMonth", { configurable: true, get: () => state.budgetsMonth });
+  Object.defineProperty(globalThis, "budgetWarnings", { configurable: true, get: () => state.budgets });
   const code = slice(APP, "const TAB_NEWS = [", "// The bottom margin leaves out the strip");
   const { renderTabDots, cardsOnScreen } = evaluate(code, scope, ["renderTabDots", "cardsOnScreen"]);
   return { state, store, cardsOnScreen, dots() { renderTabDots(); return Object.keys(nodes).filter((id) => !nodes[id].hidden).sort(); } };
@@ -76,6 +78,35 @@ test("each dot goes only when its own card has been on screen", () => {
   p.state.recap = "2026-12-22";
   p.state.period = "2026-12";
   assert.deepEqual(p.dots(), ["investMarketDot", "navInvestDot", "navReportsDot"], "new ones light it again");
+});
+
+test("a new month starts clean, and going over in it is still news", () => {
+  const p = page();
+  p.state.recap = p.state.period = null;
+  p.state.budgets = [{ category: "Food", warn: true, over: true, pct: 120 }];
+  assert.deepEqual(p.dots(), ["navPlanDot"]);
+  p.cardsOnScreen.add("budgetsCard");
+  assert.deepEqual(p.dots(), []);
+  // Jan 1, app brought back: December's warnings are still the ones on screen
+  // until the new month has loaded.
+  p.state.month = "2027-01";
+  p.cardsOnScreen.clear();
+  assert.deepEqual(p.dots(), [], "last month's warning lit a dot for the new month");
+  p.cardsOnScreen.add("budgetsCard");
+  p.dots();
+  p.cardsOnScreen.clear();
+  p.state.budgetsMonth = "2027-01";
+  assert.deepEqual(p.dots(), ["navPlanDot"], "January really over budget lit nothing");
+});
+
+test("a note nobody can see lights nothing", () => {
+  const held = { rows: [] };
+  const row = { trade_date: "2026-12-21", summary: "Made up.", figures: { positions: [{}] } };
+  const { shownPortfolioNote } = evaluate(slice(APP, "function shownPortfolioNote() {", "function renderPortfolioRecap()"),
+    { allInvestmentAssets: () => held.rows, portfolioRecaps: [row] }, ["shownPortfolioNote"]);
+  assert.equal(shownPortfolioNote(), null, "the note's part of the page is hidden with nothing owned");
+  held.rows = [{}];
+  assert.equal(shownPortfolioNote(), row);
 });
 
 test("nothing counts as seen while the app is in the background", () => {

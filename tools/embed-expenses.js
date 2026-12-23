@@ -98,6 +98,19 @@ async function sbGet(path) {
   return res.json();
 }
 
+// Every row, a page at a time. PostgREST stops at its row limit without saying
+// so, and with every account in one table the rows past it belong to whichever
+// people happen to sort last. `order` must be unique, so no row repeats or is
+// skipped between pages. The same helper is in price-agent.js.
+async function sbGetAll(path, order, pageSize = 1000) {
+  const rows = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await sbGet(`${path}${path.includes("?") ? "&" : "?"}order=${order}&limit=${pageSize}&offset=${offset}`);
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
+
 async function sbUpsert(table, rows, conflictColumn) {
   if (DRY_RUN) {
     console.log(`[dry-run] would upsert ${rows.length} row(s) into ${table} on ${conflictColumn}`);
@@ -157,8 +170,8 @@ async function main() {
     process.exit(1);
   }
 
-  const expenses = await sbGet(
-    "expenses?select=id,user_id,amount,description,merchant,category,payment_type,occurred_at"
+  const expenses = await sbGetAll(
+    "expenses?select=id,user_id,amount,description,merchant,category,payment_type,occurred_at", "id"
   );
   console.log(`Fetched ${expenses.length} expense(s) across all users.`);
   if (!expenses.length) {
@@ -166,7 +179,7 @@ async function main() {
     return;
   }
 
-  const existing = await sbGet("expense_embeddings?select=expense_id,content_hash");
+  const existing = await sbGetAll("expense_embeddings?select=expense_id,content_hash", "expense_id");
   const existingHashes = new Map(existing.map((r) => [r.expense_id, r.content_hash]));
 
   let embedded = 0, skipped = 0, failed = 0;

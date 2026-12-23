@@ -274,7 +274,7 @@ export const TOUR_STEPS = {
       target: "investHoldingsCard",
       subtab: "investTabPortfolio",
       title: "What you own",
-      body: "One row per thing you own, under the account holding it: its short name, what it is worth now, a small picture of the last month, and how much it moved today. Tap a row to see what you have made or lost on it. Drag a row by its handle, or tap the handle and use the arrow keys, to change the order you see them in. In an account with a yearly limit on what you can put in, like an IRA, buying something counts towards that limit on its own and the app stops you going over it. What you have sold, and how much more a retirement account can take this year, appear under this card once there is something to show.",
+      body: "One row per thing you own, under the account holding it: its short name, what it is worth now, a small picture of the last month, and how much it moved today. Tap a row to see what you have made or lost on it. Drag a row by its handle, or tap the handle and use the arrow keys, to change the order you see them in. In an account with a yearly limit on what you can put in, like an IRA, buying something counts towards that limit on its own and the app stops you going over it. Something you already owned only counts if you say the money went in this year. What you have sold, and how much more a retirement account can take this year, appear under this card once there is something to show.",
       placement: "bottom",
     },
     {

@@ -2479,6 +2479,10 @@
                 <div><label id="holdingCostBasisLabel" for="holdingCostBasis">Price per share</label><input id="holdingCostBasis" type="number" step="0.01" inputmode="decimal" placeholder="What you paid per share" /></div>
               </div>
               <p class="muted" id="holdingTotalCost" style="margin:4px 0 8px"></p>
+              <!-- Shown only where a yearly limit applies and neither "Buying
+                   now" nor "Paid from" has already answered it: see
+                   updateHoldingThisYearRow(). -->
+              <label class="hidden" id="holdingThisYearRow" for="holdingThisYear" style="display:flex;align-items:center;min-height:44px;margin:4px 0 8px"><input type="checkbox" id="holdingThisYear" style="width:auto;margin-right:8px" />I put this money in this year, so count it towards the yearly limit</label>
               <label for="holdingFundingAccount">Paid from (optional)</label>
               <select id="holdingFundingAccount"></select>
               <p class="muted" style="margin:4px 0 8px">If selected, this purchase is deducted from and checked against that account's balance, only for money actually being added (buying more shares), never for editing a holding down.</p>
@@ -2522,7 +2526,7 @@
             </div>
             <p class="muted" id="realizedDetail" style="margin:8px 0 0"></p>
           </div>
-  <!-- Base 2026 IRS limits only (no catch-up, no income phase-outs) -
+  <!-- Base IRS limits for the year only (no catch-up, no income phase-outs) -
                see docs/bank-account-types-research.md §9b.6 and §9b.7 for the
                full per-type reasoning, which types share a limit vs. have
                their own, and every limit deliberately left unenforced. The
@@ -2535,9 +2539,9 @@
           <div class="card" id="contributionLimitsCard" style="display:none">
             <div class="card-head">
               <h2>How much more you can put in (this year)</h2>
-              <span class="info-icon" tabindex="0" role="button" data-info="limitsExplainer" title="Worked out from what you bought inside these accounts this year, not from anything you type. Base annual limits only, no catch-up amounts, income phase-outs or filing status. Check against current IRS figures for your own situation.">i</span>
+              <span class="info-icon" tabindex="0" role="button" data-info="limitsExplainer" title="Worked out from what you bought inside these accounts this year. Something you already owned counts only if you said the money went in this year. Base annual limits only, no catch-up amounts, income phase-outs or filing status. Check against current IRS figures for your own situation.">i</span>
             </div>
-            <p class="muted explainer hidden" id="limitsExplainer">Worked out from what you bought inside these accounts this year, not from anything you type. Base annual limits only, no catch-up amounts, income phase-outs or filing status. Check against current IRS figures for your own situation.</p>
+            <p class="muted explainer hidden" id="limitsExplainer">Worked out from what you bought inside these accounts this year. Something you already owned counts only if you said the money went in this year. Base annual limits only, no catch-up amounts, income phase-outs or filing status. Check against current IRS figures for your own situation.</p>
             <div id="contributionLimitsList"></div>
           </div>
   <!-- A calculator, not a recommendation - risk label and targets are
@@ -3819,9 +3823,9 @@
         <div class="help-topic" id="helpTopic-biggest-movers">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-biggest-movers-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Biggest movers</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-biggest-movers-body">
-          <p>The largest single-day moves anywhere in the US market, not just among the companies you track. The line under the title says which day.</p>
+          <p>The largest single-day moves anywhere in the US market, not just among the companies you track. The line under the title says which day. A day&#39;s list comes out late that night, so in the evening this still shows the day before.</p>
           <p>These are usually very small companies, where a big percentage move is far more common and often reverses. A headline is what was being reported, not why a price moved.</p>
-          <p>Stocks under $5, barely traded ones and warrants are left out. On a day when every big move was one of those, the card keeps showing the most recent day that had any.</p>
+          <p>Stocks under $5, barely traded ones and warrants are left out. On a day when every big move was one of those, the card keeps showing the most recent day that had any. If nothing newer has come in for several days, the line under the title says so.</p>
           </div>
         </div>
 
@@ -3847,7 +3851,8 @@
           <p>Everything you own, grouped by account. Each row shows what you hold, its recent shape, what it is worth and today&#39;s move.</p>
           <p>Drag a row by its handle to reorder it, or tap the handle and use the arrow keys. That only changes the order you see.</p>
           <p><strong>+ Add stock</strong> records a holding. You can type a company name instead of a ticker, and optionally pay for it from a real account.</p>
-          <p>Buying inside an account with a yearly limit counts towards that limit on its own, and a purchase that would go over is refused. Money moved in from another retirement account is a rollover and should not count: undo that line in Recent History if it happens.</p>
+          <p><strong>Already own this</strong> is for something you have had for a while, and <strong>Buying now</strong> is for a purchase you are making today.</p>
+          <p>Buying inside an account with a yearly limit counts towards that limit on its own, and a purchase that would go over is refused. Something you already own does not count, unless you tick that the money went in this year. Money moved in from another retirement account is a rollover and should not count: undo that line in Recent History if it happens.</p>
           </div>
         </div>
 
@@ -3863,7 +3868,7 @@
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-contribution-limits-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>How much more you can put in</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-contribution-limits-body">
           <p>Appears under Holdings when you have a retirement account with a yearly limit. It shows how much you have put in this year, and how much can still go in.</p>
-          <p>The total comes from what you actually bought inside those accounts. A Traditional and a Roth IRA share one limit; a 401(k) and a 457(b) each get their own.</p>
+          <p>The total comes from what you bought inside those accounts, plus anything you already owned that you said went in this year. A Traditional and a Roth IRA share one limit; a 401(k) and a 457(b) each get their own.</p>
           <p>These are base figures only, for reference. Check your real numbers with whoever holds the account.</p>
           </div>
         </div>

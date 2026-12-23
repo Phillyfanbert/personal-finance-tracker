@@ -655,6 +655,7 @@ let marketMoverSummary = null; // the optional beginner-friendly paragraph for t
 let agentRunStatus = {}; // { "deal-agent": {...}, "price-agent": {...} } - last-run freshness/health (agent_run_status)
 let budgets = []; // per-category monthly limits (the project notes, Reports & Net Worth #2)
 let budgetWarnings = []; // this month's budgetStatus() rows at/over WARN_THRESHOLD_PCT
+let budgetWarningsMonth = null; // the month they were worked out for, which stops being "now" on an app left open past the 1st
 let sinkingFunds = []; // saving-up-for goals (sinking_funds) - Plan page
 let trips = []; // the person's trips (trips, 96), newest first
 let tripsLoadError = null;
@@ -889,6 +890,7 @@ function renderAuth(session) {
     // app is handled on purpose, by refreshIfDue() below, rather than by
     // whatever the auth library happens to announce.
     if (session.user.id === loadedForUser) return;
+    if (loadedForUser) { location.reload(); return; } // somebody else, see below
     loadedForUser = session.user.id;
     const view = lastView();
     showView(view);
@@ -908,8 +910,13 @@ function renderAuth(session) {
     });
   }
   else {
-    loadedForUser = null;
     $("logView").classList.add("hidden"); $("planView").classList.add("hidden"); $("reportsView").classList.add("hidden"); $("investView").classList.add("hidden");
+    // The session ended with somebody's figures loaded: signed out in another
+    // tab, or expired. Hiding the pages left every one of those figures in
+    // memory and on them, and the next person to sign in here saw them until
+    // each list had been replaced. A reload is the one thing that surely
+    // clears all of it. It cannot repeat, since nothing is loaded after it.
+    if (loadedForUser) { loadedForUser = null; location.reload(); }
   }
 }
 
@@ -1037,24 +1044,30 @@ async function initInner() {
   // Promise.all above (no race) - this is what keeps Net Worth/the Assets
   // card/the net-worth trend chart in sync with live prices on every app
   // open, not just whenever someone happens to manually edit a holding.
-  await syncAllParentAssetValues();
+  if (pricesGood()) await syncAllParentAssetValues();
   // Runs after loadBudgets in the Promise.all above, so this month's record
   // reflects the live limits on every open. Best effort and self-healing: a
   // failure leaves budgetPeriodSyncedFor null, so the next Plan or Reports
   // render retries rather than silently losing the month.
   await ensureBudgetPeriodCurrent();
   await Promise.all([loadExpenses(), loadSubscriptions(), loadIncome()]);
-  await autoLogDueSubscriptions();
-  await autoLogDueIncome();
-  await autoLogSavingsInterest();
-  await autoAccrueLoanInterest();
-  await autoAccrueCardInterest();
+  // Only with every list these read freshly loaded. Run on a failed one, a due
+  // bill was written down and moved on to its next date while the account it
+  // comes out of never changed. Skipped work is not lost: the dates do not
+  // move, so the next load that works catches up.
+  const hadSkipped = automaticWorkSkipped;
+  automaticWorkSkipped = !loadsGood(MONEY_LOADS);
+  if (automaticWorkSkipped) {
+    if (!hadSkipped) toast("Some of your records did not load, so nothing was added automatically. The app will try again by itself.", "error");
+  } else {
+    await autoLogDueSubscriptions();
+    await autoLogDueIncome();
+    await autoLogSavingsInterest();
+    await autoAccrueLoanInterest();
+    await autoAccrueCardInterest();
+  }
   await snapshotNetWorthIfNeeded();
   await snapshotPortfolioIfNeeded();
-  // After the snapshots and after loadDailyPrices/loadInvestmentTargets in
-  // the Promise.all above, since it reads all of them. Only writes once the
-  // market has closed, and at most once per trading day.
-  await buildPortfolioRecapIfNeeded();
   // After loadAssets(), since this reads assets.price_symbol.
   await syncHoldingsIntoWatchlist();
   // Not only when Reports is opened: the dot beside it has to know.
@@ -1075,6 +1088,11 @@ async function initInner() {
   // data that's already rendered, so app startup shouldn't wait on a
   // round-trip to /api/quotes to finish.
   refreshLivePrices();
+  // Not awaited either, and last. A model writes this note and can take up to
+  // three minutes, and waiting for it held back every dot, the Finish setting
+  // up list and the live prices. It draws its own card and dot when it lands.
+  // Only writes once the market has closed, at most once per trading day.
+  buildPortfolioRecapIfNeeded().catch((err) => console.warn("portfolio note failed", err));
 }
 
 // Every user gets exactly one Cash account + linked Cash asset, auto-created
@@ -1303,11 +1321,19 @@ function mergeFindings(...lists) {
 // load would have been a no-op - expires_at (found_at + 2 days) already
 // bounds that history, and the row count comes from the FAST_ONLY run
 // writing all ~24 symbols every 15 minutes, not from a long tail.
+//
+// Paged, newest first. One unpaged request stopped at the server's 1,000 rows
+// with nothing to say so, and in no particular order: once two days of prices
+// passed that, the rows left out were the newest, and after the close the page
+// showed the middle of the afternoon as the day's last price. Throws on a
+// failed read, so a caller keeps the prices it has.
 async function fetchFindings(table, cols, since = null) {
-  let q = sb.from(table).select(cols).gt("expires_at", new Date().toISOString());
-  if (since) q = q.gt("found_at", since);
-  const { data } = await q;
-  return data || [];
+  const now = new Date().toISOString();
+  return fetchAllPages(() => {
+    const q = sb.from(table).select(cols).gt("expires_at", now);
+    return (since ? q.gt("found_at", since) : q)
+      .order("found_at", { ascending: false }).order("id", { ascending: false });
+  }, "There are more prices than can be loaded at once.");
 }
 
 // tools/price-agent.js writes headlines on roughly 1 of every 4 FAST_ONLY
@@ -1334,11 +1360,16 @@ async function fetchLatestHeadlines(table, cols) {
 // renderRecurringCandidates() already uses for its own two parallel loads.
 async function loadAssetPriceFindings() {
   if (!PRICE_FINDINGS_ENABLED) { assetPriceFindings = []; return; }
-  const [prices, headlines] = await Promise.all([
-    fetchFindings("asset_price_findings", ASSET_PRICE_FINDING_COLS),
-    fetchLatestHeadlines("asset_price_findings", ASSET_PRICE_FINDING_COLS),
-  ]);
-  assetPriceFindings = mergeFindings(prices, headlines);
+  try {
+    const [prices, headlines] = await Promise.all([
+      fetchFindings("asset_price_findings", ASSET_PRICE_FINDING_COLS),
+      fetchLatestHeadlines("asset_price_findings", ASSET_PRICE_FINDING_COLS),
+    ]);
+    assetPriceFindings = mergeFindings(prices, headlines);
+    noteLoad("prices", null);
+  } catch (error) {
+    noteLoad("prices", error); // the prices already here stay
+  }
 }
 
 // Same dormant-until-flag shape as loadAssetPriceFindings above, same
@@ -1347,11 +1378,16 @@ async function loadAssetPriceFindings() {
 // pipeline just writing to a different table for a fixed index list).
 async function loadMarketIndexFindings() {
   if (!PRICE_FINDINGS_ENABLED) { marketIndexFindings = []; renderMarketOverview(); return; }
-  const [prices, headlines] = await Promise.all([
-    fetchFindings("market_index_findings", PRICE_FINDING_COLS),
-    fetchLatestHeadlines("market_index_findings", PRICE_FINDING_COLS),
-  ]);
-  marketIndexFindings = mergeFindings(prices, headlines);
+  try {
+    const [prices, headlines] = await Promise.all([
+      fetchFindings("market_index_findings", PRICE_FINDING_COLS),
+      fetchLatestHeadlines("market_index_findings", PRICE_FINDING_COLS),
+    ]);
+    marketIndexFindings = mergeFindings(prices, headlines);
+    noteLoad("market prices", null);
+  } catch (error) {
+    noteLoad("market prices", error); // the prices already here stay
+  }
   renderMarketOverview();
 }
 
@@ -1470,8 +1506,8 @@ async function loadMarketMovers() {
 }
 
 async function loadHoldingSales() {
-  const { data } = await sb.from("holding_sales").select("*").order("sold_on", { ascending: false });
-  holdingSales = data || [];
+  const { data, error } = await sb.from("holding_sales").select("*").order("sold_on", { ascending: false });
+  if (noteLoad("sales", error)) holdingSales = data || [];
   renderRealizedGains();
 }
 
@@ -1479,8 +1515,8 @@ async function loadHoldingSales() {
 // treating "empty" as "use the defaults", which would make removing a
 // default symbol impossible.
 async function ensureWatchlistSymbols() {
-  const { data } = await sb.from("watchlist_symbols").select("id").limit(1);
-  if (data && data.length) return;
+  const { data, error } = await sb.from("watchlist_symbols").select("id").limit(1);
+  if (error || data?.length) return; // a failed check is not an empty list
   const rows = Object.entries(DEFAULT_WATCHLIST).map(([symbol, company_name]) => ({ symbol, company_name }));
   await sb.from("watchlist_symbols").insert(rows);
 }
@@ -1747,7 +1783,7 @@ async function refreshLivePrices() {
     // them. Recomputed from the same findings, then written back (and the
     // day's snapshot refreshed) only when a value actually moved.
     renderNetWorth();
-    if (await syncAllParentAssetValues()) await snapshotNetWorthIfNeeded();
+    if (pricesGood() && await syncAllParentAssetValues()) await snapshotNetWorthIfNeeded();
   } catch {
     // Leave the existing prices and their honest "as of" reading in place.
   }
@@ -1803,7 +1839,10 @@ async function refreshIfDue(returning) {
   const newDay = localDateISO() !== lastFullLoadDay;
   refreshChecking = true;
   try {
-    if (!newDay && !(returning && Date.now() - lastFullLoadAt >= REFRESH_AFTER_AWAY_MS) && !(await newRecapOut())) return false;
+    // Something the automatic work or the day's figures need failed to load,
+    // when the app opened or after a save since.
+    const retry = automaticWorkSkipped || MONEY_LOADS.some((n) => loadProblems.has(n)) || !pricesGood();
+    if (!newDay && !retry && !(returning && Date.now() - lastFullLoadAt >= REFRESH_AFTER_AWAY_MS) && !(await newRecapOut())) return false;
     // One small read first. A phone often comes to the front before its
     // connection does, and several loaders replace their list with nothing
     // when a request fails, so a load started then blanked the page and was
@@ -3221,7 +3260,11 @@ $("archivedAcctToggle").onclick = () => openModal("archivedAcctModal");
 $("archivedAcctClose").onclick = () => closeModal("archivedAcctModal");
 
 async function loadAccounts() {
-  const { data } = await sb.from("accounts").select("*").order("created_at");
+  const { data, error } = await sb.from("accounts").select("*").order("created_at");
+  if (!noteLoad("accounts", error)) {
+    if (loadFailedOutright("accounts")) renderLoadError("acctList", error, retryFullLoad);
+    return;
+  }
   accounts = data || [];
   renderAccountsList();
   // Payment-method pickers (quick-add, edit, subscriptions) only offer
@@ -3695,7 +3738,11 @@ async function syncAllParentAssetValues() {
 }
 
 async function loadAssets() {
-  const { data } = await sb.from("assets").select("*").order("created_at");
+  const { data, error } = await sb.from("assets").select("*").order("created_at");
+  if (!noteLoad("assets", error)) {
+    if (loadFailedOutright("assets")) renderLoadError("assetsList", error, retryFullLoad);
+    return;
+  }
   assets = data || [];
   // An asset a Checking/Cash account points at (linked_asset_id) only
   // exists to track that account's balance - deleting it here would orphan
@@ -3759,9 +3806,11 @@ async function loadAssets() {
   // listedAssets already excludes an archived account's asset (topLevelAssets)
   // - you can't pay a liability down from an account that's been archived.
   const payableAssets = listedAssets.filter((a) => linkedAssetIds.has(a.id));
-  $("payFromAsset").innerHTML = payableAssets.length
+  // Keeps the choice: this runs on every reload, a price update included, and
+  // rebuilding the list used to move an open payment to the first account.
+  setOptionsKeepingChoice($("payFromAsset"), payableAssets.length
     ? payableAssets.map((a) => `<option value="${a.id}">${esc(a.name)} (${fmt(a.value)})</option>`).join("")
-    : `<option value="">No linked account available</option>`;
+    : `<option value="">No linked account available</option>`);
   document.querySelectorAll("[data-del-asset]").forEach((el) => {
     el.onclick = async (ev) => {
       ev.stopPropagation();
@@ -4298,10 +4347,15 @@ const NON_UNDOABLE_ACTIVITY_KINDS = new Set(["account_created"]);
 async function loadAccountActivity() {
   // Same window as loadExpenses, deliberately - see HISTORY_CACHE_MONTHS.
   const since = lastMonths(HISTORY_CACHE_MONTHS)[0] + "-01";
-  const { data } = await sb.from("account_activity").select("*")
-    .gte("occurred_at", since)
-    .order("occurred_at", { ascending: false }).order("created_at", { ascending: false });
-  accountActivity = data || [];
+  try {
+    accountActivity = await fetchAllPages(() => sb.from("account_activity").select("*")
+      .gte("occurred_at", since)
+      .order("occurred_at", { ascending: false }).order("created_at", { ascending: false })
+      .order("id", { ascending: false }), TOO_MANY_HISTORY_ROWS);
+    noteLoad("activity", null);
+  } catch (error) {
+    noteLoad("activity", error);
+  }
 }
 
 // ---- ADJUST AN ACCOUNT'S LINKED ASSET -----------------------------------
@@ -4711,7 +4765,11 @@ function helocPhaseInfo(d, today = new Date()) {
 }
 
 async function loadDebts() {
-  const { data } = await sb.from("liabilities").select("*").order("created_at");
+  const { data, error } = await sb.from("liabilities").select("*").order("created_at");
+  if (!noteLoad("debts", error)) {
+    if (loadFailedOutright("debts")) renderLoadError("debtsList", error, retryFullLoad);
+    return;
+  }
   debts = data || [];
   // A liability that a credit account points at (linked_liability_id) is
   // the same row shown on that account's icon - deleting it here would
@@ -5205,10 +5263,17 @@ function renderNetWorth() {
   // account (archiving now acts like a delete for net-worth purposes).
   const nw = computeNetWorth(netWorthAssets(), countableDebts());
 
-  $("netWorthTotal").textContent = fmt(nw.netWorth);
-  $("assetsTotal").textContent = fmt(nw.assetsTotal);
-  $("liabilitiesTotal").textContent = fmt(nw.liabilitiesTotal);
-  renderNetWorthCaveats();
+  // A dash until every balance has loaded at least once: with one list missing
+  // this would state a confident figure that leaves out half the picture.
+  const known = BALANCE_LOADS.every((n) => loadedOnce.has(n));
+  $("netWorthTotal").textContent = known ? fmt(nw.netWorth) : "-";
+  $("assetsTotal").textContent = known ? fmt(nw.assetsTotal) : "-";
+  $("liabilitiesTotal").textContent = known ? fmt(nw.liabilitiesTotal) : "-";
+  if (known) renderNetWorthCaveats();
+  else if (BALANCE_LOADS.some((n) => loadProblems.has(n))) {
+    $("netWorthNote").textContent = "Some of your balances did not load, so this cannot be worked out yet.";
+    $("netWorthNote").classList.remove("hidden");
+  }
   renderCheckinLine();
 
   // Monthly liabilities is just this month's charges against any
@@ -5235,6 +5300,9 @@ function renderNetWorth() {
 // renderNetWorth() (which runs many times per session) - one write per
 // day is the point, not one per render.
 async function snapshotNetWorthIfNeeded() {
+  // A day's point worked out from a list that did not load is a false record
+  // that stays in the chart for good. No point is an honest gap.
+  if (!loadsGood(BALANCE_LOADS) || !pricesGood()) return;
   // See renderNetWorth's comment - same two exclusions (child holdings,
   // archived-account assets/liabilities) apply to the daily snapshot too.
   const nw = computeNetWorth(netWorthAssets(), countableDebts());
@@ -6342,6 +6410,42 @@ function renderRecentTransactions() {
   updateBulkActionBar();
 }
 
+// ---- WHICH LOADS WORKED ---------------------------------------------------
+// supabase-js RESOLVES on a query error, so `data || []` turned one dropped
+// request into "this person has no accounts", and what ran next believed it:
+// a due bill was written down with no money taken from anywhere, a net worth
+// of nothing owned was saved for the day, the month's budget record was
+// deleted, and saving a profile that had not loaded wiped it. Each loader
+// says here how it went and keeps its last good list when it fails, and
+// anything that writes on its own asks first.
+const loadProblems = new Map(); // name -> the error, for the latest try at it
+const loadedOnce = new Set();   // names that have worked at least once this visit
+// Returns whether the rows can be used.
+function noteLoad(name, error) {
+  if (error) {
+    loadProblems.set(name, error);
+    console.warn(`could not load ${name}`, error);
+    return false;
+  }
+  loadProblems.delete(name);
+  loadedOnce.add(name);
+  return true;
+}
+// Failed, with nothing from earlier to go on showing instead.
+const loadFailedOutright = (name) => loadProblems.has(name) && !loadedOnce.has(name);
+const loadsGood = (names) => names.every((n) => loadedOnce.has(n) && !loadProblems.has(n));
+const BALANCE_LOADS = ["accounts", "assets", "debts"];
+// Everything the automatic bills, pay and interest read.
+const MONEY_LOADS = [...BALANCE_LOADS, "expenses", "activity", "bills", "income"];
+// With no prices a holding falls back to its stored value, which can be what
+// was paid for it, so nothing worked out from prices is saved without them.
+const pricesGood = () => !PRICE_FINDINGS_ENABLED || (loadsGood(["prices"]) && !dailyPricesLoadError);
+// True when a load left the automatic work undone. refreshIfDue() tries again.
+let automaticWorkSkipped = false;
+// "Try again" on a list the automatic work needs runs the whole load, so the
+// bills and pay it skipped are caught up at the same time.
+const retryFullLoad = () => init().then(() => goToView(document.body.dataset.view || lastView()));
+
 // A failed load used to render as `<p class="muted">`, the exact same grey
 // paragraph used for "nothing here yet". Someone whose data failed to load was
 // told, in effect, that they have no data, and would go looking for the wrong
@@ -6363,11 +6467,21 @@ function renderLoadError(containerId, error, retry) {
 async function loadExpenses() {
   // Pulled in one go so Reports can aggregate without a second round-trip.
   const since = lastMonths(HISTORY_CACHE_MONTHS)[0] + "-01";
-  const { data, error } = await sb.from("expenses")
-    .select("*").gte("occurred_at", since)
-    .order("occurred_at", { ascending: false }).order("created_at", { ascending: false });
-  if (error) { renderLoadError("expList", error, loadExpenses); return; }
-  allExpenses = data || [];
+  // A page at a time. One request stopped at the server's 1,000 rows with
+  // nothing to say so, which left the oldest months of a long imported
+  // history short in every total. `id` breaks ties, so no page boundary can
+  // repeat a row or skip one.
+  try {
+    allExpenses = await fetchAllPages(() => sb.from("expenses")
+      .select("*").gte("occurred_at", since)
+      .order("occurred_at", { ascending: false }).order("created_at", { ascending: false })
+      .order("id", { ascending: false }), TOO_MANY_HISTORY_ROWS);
+    noteLoad("expenses", null);
+  } catch (error) {
+    noteLoad("expenses", error);
+    renderLoadError("expList", error, loadExpenses);
+    return;
+  }
   // Any expense write reloads this, so it is the one place that reliably knows
   // the data moved. A year view reads its own query, which would otherwise
   // keep showing a total that no longer includes what was just logged.
@@ -7542,6 +7656,7 @@ function clearYearRowsCache() { yearRowsCache.clear(); }
 // rowsForYear exists to prevent. So ask for explicit pages and stop only when
 // a short one comes back, rather than trusting one unbounded select.
 const TOO_MANY_EXPENSE_ROWS = "That period has more transactions than can be loaded at once. Try one month at a time.";
+const TOO_MANY_HISTORY_ROWS = "There are more transactions in the last 12 months than can be loaded at once.";
 const ROW_PAGE_SIZE = 1000;
 const MAX_ROW_PAGES = 50; // 50,000 rows in one year is not a real personal budget
 async function fetchAllPages(buildQuery, tooManyMessage = TOO_MANY_EXPENSE_ROWS) {
@@ -7701,9 +7816,19 @@ async function loadReports() {
 // Real stored snapshots (net_worth_snapshots), not a live reconstruction
 // - see the card's comment in index.html for why. Not scoped to monthSel,
 // same as the account balance history chart above.
+const NET_WORTH_TREND_EMPTY = $("netWorthTrendEmpty").innerHTML;
 async function renderNetWorthTrend() {
-  const { data } = await sb.from("net_worth_snapshots").select("*").order("snapshot_date", { ascending: true });
-  const rows = data || [];
+  let rows;
+  try {
+    rows = await fetchAllPages(() => sb.from("net_worth_snapshots").select("*").order("snapshot_date", { ascending: true }),
+      "There are more days recorded than can be loaded at once.");
+  } catch (error) {
+    // "Not enough history yet" would be saying something this did not find out.
+    $("netWorthTrendEmpty").classList.remove("hidden");
+    renderLoadError("netWorthTrendEmpty", error, renderNetWorthTrend);
+    return;
+  }
+  $("netWorthTrendEmpty").innerHTML = NET_WORTH_TREND_EMPTY;
   $("netWorthTrendEmpty").classList.toggle("hidden", rows.length >= 2);
   if (rows.length < 2) return; // a single point isn't a "trend"
   const labels = rows.map((r) => shortDay(r.snapshot_date));
@@ -7713,9 +7838,15 @@ async function renderNetWorthTrend() {
 
 // ---- BUDGETS (the project notes, Reports & Net Worth #2) ---------------------
 async function loadBudgets() {
-  const { data } = await sb.from("budgets").select("*").order("category");
-  budgets = data || [];
+  const { data, error } = await sb.from("budgets").select("*").order("category");
+  if (noteLoad("budgets", error)) budgets = data || [];
 }
+const reloadBudgets = async () => {
+  await loadBudgets();
+  await ensureBudgetPeriodCurrent();
+  renderBudgets();
+  renderBudgetWarnings();
+};
 
 // Records what the budget IS this month, so a past month stays comparable to
 // what was actually planned at the time rather than to whatever the limit
@@ -7733,6 +7864,9 @@ async function loadBudgets() {
 let budgetPeriodSyncedFor = null;
 
 async function syncBudgetPeriod() {
+  // Below, a budget missing from the list has its record for this month
+  // deleted. With the list not loaded, that was every one of them.
+  if (!loadsGood(["budgets"])) throw new Error("the budgets have not loaded");
   const period = monthKey();
   // Read first, write only on a real difference. The overwhelmingly common
   // case is opening the app on a day nothing changed, and an unconditional
@@ -7782,7 +7916,7 @@ async function syncBudgetPeriod() {
 // failed earlier, since a failure leaves budgetPeriodSyncedFor null.
 // Costs a string compare in the common case.
 async function ensureBudgetPeriodCurrent() {
-  if (budgetPeriodSyncedFor === monthKey()) return;
+  if (budgetPeriodSyncedFor === monthKey() || !loadsGood(["budgets"])) return;
   try { await syncBudgetPeriod(); } catch (e) { console.warn("budget period sync failed", e); }
 }
 
@@ -7824,6 +7958,7 @@ async function hasAnyBudgetHistory() {
 function renderBudgetWarnings() {
   const byCat = sumBy(allExpenses, "category", monthKey());
   budgetWarnings = budgetStatus(budgets, byCat).filter((s) => s.warn);
+  budgetWarningsMonth = monthKey();
   $("budgetWarningNotice").classList.toggle("hidden", !budgetWarnings.length);
   $("budgetWarningList").innerHTML = budgetWarnings.map((s) =>
     `<div>${esc(s.category)}: ${s.over ? "over budget" : `${s.pct}% of budget`} (${fmt(s.spent)} / ${fmt(s.limit)})</div>`
@@ -7854,6 +7989,12 @@ function renderBudgets(byCat = sumBy(allExpenses, "category", monthKey())) {
   // this only catches the month having rolled over under a long-open tab.
   ensureBudgetPeriodCurrent();
   const statuses = budgetStatus(budgets, byCat);
+  if (loadFailedOutright("budgets")) {
+    renderLoadError("budgetsList", loadProblems.get("budgets"), reloadBudgets);
+    renderBudgetSplit(statuses);
+    renderSafeToSpend(statuses);
+    return;
+  }
   $("budgetsList").innerHTML = statuses.length
     ? statuses.map((s) => budgetRowHtml(s, { removable: true })).join("")
     : `<p class="muted">No budgets set yet. Set one below to cap what you spend on a category each month.</p>`;
@@ -8021,7 +8162,18 @@ function renderBudgetSplit(statuses) {
 // them. See safeToSpend() in budgets.js for what this number does and does
 // not include, and why null (no budgets at all) is a real, distinct state
 // from $0.
+const SAFE_TO_SPEND_EMPTY = $("safeToSpendEmpty").innerHTML;
+// Everything the figure takes something off for. Missing one of these makes it
+// too high, the one way this number must never be wrong.
+const SAFE_TO_SPEND_LOADS = ["budgets", "goals", "bills", "expenses"];
 function renderSafeToSpend(statuses) {
+  if (SAFE_TO_SPEND_LOADS.some(loadFailedOutright)) {
+    $("safeToSpendBody").classList.add("hidden");
+    $("safeToSpendEmpty").classList.remove("hidden");
+    $("safeToSpendEmpty").innerHTML = `<p class="muted" style="margin:8px 0 0">Some of your records did not load, so this cannot be worked out yet.</p>`;
+    return;
+  }
+  $("safeToSpendEmpty").innerHTML = SAFE_TO_SPEND_EMPTY;
   const fundsMonthly = sinkingFundMonthlyTotal(sinkingFundStatus(sinkingFunds));
   const result = safeToSpend(statuses, subscriptions, fundsMonthly);
   $("safeToSpendEmpty").classList.toggle("hidden", !!result);
@@ -8062,11 +8214,16 @@ function renderSafeToSpend(statuses) {
 // see supabase/59_sinking_funds.sql's header for why, and
 // the project notes, section 3 for the design.
 async function loadSinkingFunds() {
-  const { data } = await sb.from("sinking_funds").select("*").order("target_date", { nullsFirst: false });
-  sinkingFunds = data || [];
+  const { data, error } = await sb.from("sinking_funds").select("*").order("target_date", { nullsFirst: false });
+  if (noteLoad("goals", error)) sinkingFunds = data || [];
 }
+const reloadSinkingFunds = async () => { await loadSinkingFunds(); renderSinkingFunds(); renderBudgets(); };
 
 function renderSinkingFunds() {
+  if (loadFailedOutright("goals")) {
+    renderLoadError("sinkingFundsList", loadProblems.get("goals"), reloadSinkingFunds);
+    return;
+  }
   const statuses = sinkingFundStatus(sinkingFunds);
   $("sinkingFundsList").innerHTML = statuses.length
     ? statuses.map((s) => {
@@ -8244,14 +8401,15 @@ $("saveBudgetBtn").onclick = async () => {
 
 // ---- INVESTMENTS TAB --------------------------------------------------------
 async function loadInvestmentTargets() {
-  const { data } = await sb.from("investment_targets").select("*").order("bucket");
-  investmentTargets = data || [];
+  const { data, error } = await sb.from("investment_targets").select("*").order("bucket");
+  if (noteLoad("targets", error)) investmentTargets = data || [];
 }
 
 // One snapshot per calendar day the app was actually opened, same
 // reasoning and shape as snapshotNetWorthIfNeeded above - no cron/server
 // trigger exists for a static PWA.
 async function snapshotPortfolioIfNeeded() {
+  if (!loadsGood(BALANCE_LOADS) || !pricesGood()) return; // same reason as net worth's
   const investmentAssets = countableInvestmentAssets();
   const holdings = investmentHoldings(investmentAssets, pricedAssetFindings());
   const totals = portfolioTotals(holdings, investmentAssets);
@@ -8274,7 +8432,7 @@ async function loadPortfolioRecaps() {
   // supabase-js RESOLVES on a query error rather than rejecting, so this has
   // to be checked explicitly - the class of bug that made syncBudgetPeriod()
   // fail silently and report a month as never budgeted.
-  if (error) { portfolioRecaps = []; renderPortfolioRecap(); return; }
+  if (!noteLoad("notes", error)) { renderPortfolioRecap(); return; }
   portfolioRecaps = data || [];
   renderPortfolioRecap();
 }
@@ -8309,10 +8467,17 @@ function latestTradeDate() {
 // recap, and is never back-filled from a later day's prices. portfolio_
 // snapshots has had exactly this property since migration 35.
 let portfolioRecapBuiltFor = null;
+let portfolioRecapRunning = false; // nothing waits for it, so a second load can start while it runs
 async function buildPortfolioRecapIfNeeded() {
+  if (portfolioRecapRunning) return;
+  portfolioRecapRunning = true;
+  try { await writePortfolioRecap(); } finally { portfolioRecapRunning = false; }
+}
+async function writePortfolioRecap() {
   const tradeDate = latestTradeDate();
   if (!tradeDate || portfolioRecapBuiltFor === tradeDate) return;
   if (marketStatus().open) return;
+  if (!loadsGood([...BALANCE_LOADS, "activity", "sales", "targets", "notes"]) || !pricesGood()) return;
 
   const investmentAssets = countableInvestmentAssets();
   const holdings = investmentHoldings(investmentAssets, pricedAssetFindings());
@@ -8375,9 +8540,18 @@ async function buildPortfolioRecapIfNeeded() {
 // One chart of what everything owned has been worth. There used to be two
 // drawn from these same rows, a full-history card and a 14-day copy inside the
 // health check, which is the same line twice on one page.
+const INVEST_TREND_EMPTY = $("investTrendEmpty").innerHTML;
 async function renderInvestmentsTrend() {
-  const { data } = await sb.from("portfolio_snapshots").select("*").order("snapshot_date", { ascending: true });
-  const rows = data || [];
+  let rows;
+  try {
+    rows = await fetchAllPages(() => sb.from("portfolio_snapshots").select("*").order("snapshot_date", { ascending: true }),
+      "There are more days recorded than can be loaded at once.");
+  } catch (error) {
+    $("investTrendEmpty").classList.remove("hidden");
+    renderLoadError("investTrendEmpty", error, renderInvestmentsTrend);
+    return;
+  }
+  $("investTrendEmpty").innerHTML = INVEST_TREND_EMPTY;
   const dayLabel = (r) => shortDay(r.snapshot_date);
 
   // The box hides with too little history, or the first card on My portfolio
@@ -8616,6 +8790,7 @@ function renderInvestments() {
   const summary = $("investOwnSummary");
   const wasHidden = summary.classList.contains("hidden");
   summary.classList.toggle("hidden", !investmentAssets.length);
+  if (wasHidden !== summary.classList.contains("hidden")) renderPortfolioRecap(); // the note goes with it
   // A chart drawn while its container had no size comes out blank, so the
   // value chart is redrawn when the first investment makes this visible while
   // the page is on screen. Not during a load and not on another page:
@@ -8808,7 +8983,7 @@ function renderInvestments() {
     };
   });
 
-  // Base 2026 IRS limits, factual math only - see CONTRIBUTION_LIMIT_GROUPS'
+  // Base IRS limits for the year, factual math only - see CONTRIBUTION_LIMIT_GROUPS'
   // own comment and docs/bank-account-types-research.md §9b.6. Colored red
   // once over the limit, same as renderBudgets' over-budget styling - this
   // is a real hard legal limit, not the soft "aim for under 30%" utilization
@@ -8833,11 +9008,12 @@ function renderInvestments() {
     // someone is actually deciding against before they buy, and it is the
     // same one contributionRefusalReason() quotes when it turns a buy down,
     // so the bar and the refusal can never appear to disagree.
-    const note = u.overLimit
-      ? `${fmt(Math.abs(left))} over the ${limitYear} limit`
+    const note = (u.overLimit
+      ? `${fmt(Math.abs(left))} over the ${u.limitYear ?? limitYear} limit`
       : left === 0
         ? `nothing left for ${limitYear}`
-        : `${fmt(left)} can still go in this year`;
+        : `${fmt(left)} can still go in this year`)
+      + (u.limitKnown ? "" : `. Measured against the ${u.limitYear} limit, because the ${limitYear} one is not in the app yet`);
     return `
       <div style="margin-bottom:12px">
         <div class="row" style="justify-content:space-between;font-size:14px">
@@ -8858,7 +9034,7 @@ function renderInvestments() {
   // is one button rather than a form, because most people never set one.
   $("investTargetCard").classList.toggle("hidden", !investmentAssets.length);
   const targetOpen = (investTargetOpenedFor != null && investTargetOpenedFor === loadedForUser)
-    || investmentTargets.length > 0 || !!profile?.risk_label;
+    || investmentTargets.length > 0 || !!profile?.risk_label || loadFailedOutright("targets");
   $("investTargetSetBtn").classList.toggle("hidden", targetOpen);
   $("investTargetBody").classList.toggle("hidden", !targetOpen);
 
@@ -8885,6 +9061,10 @@ function renderInvestments() {
         </div>
       </div>`;
   }).join("") : `<p class="muted">No targets set yet. Set one below to compare where your money is against where you want it.</p>`;
+  if (loadFailedOutright("targets")) {
+    renderLoadError("investTargetsList", loadProblems.get("targets"),
+      async () => { await loadInvestmentTargets(); renderInvestments(); });
+  }
 
   // Each target is validated 0-100 on its own, but nothing checked the
   // TOTAL, so a mix adding to 150% was accepted and the card then printed
@@ -9023,6 +9203,9 @@ const recapDateLabel = (iso) => {
 // and its caveats each restated a health line or the Sales card, so on a
 // day with no paragraph there is nothing here the page does not already say.
 function shownPortfolioNote() {
+  // With nothing owned, the part of the page the note sits in is hidden, so a
+  // dot for it could never be cleared.
+  if (!allInvestmentAssets().length) return null;
   const row = portfolioRecaps[0];
   return row?.figures?.positions?.length && row.summary ? row : null;
 }
@@ -9398,6 +9581,20 @@ $("watchlistClose").onclick = () => { flushWatchlistOrder(); closeModal("watchli
 // the summary from one optional Gemini call - so the card is progressively
 // more useful as each stage succeeds, and still worth showing if only the
 // first one did.
+// The heading names no day, because this line does. A day's list is published
+// late that night and fetched after midnight, so every evening the newest one
+// is from the session before, and on some days nothing qualifies. The recap is
+// written each evening, so counting newer recaps says how far behind the list
+// is. One or two behind is ordinary. This card once sat on the same Monday for
+// two weeks with nothing on it saying so.
+const MOVERS_BEHIND_WARN_DAYS = 3;
+function moversDateLine(moversDate, recaps) {
+  const newer = new Set(recaps.map((r) => r.trade_date).filter((d) => d > moversDate)).size;
+  return recapDateLabel(moversDate) + (newer >= MOVERS_BEHIND_WARN_DAYS
+    ? `. No newer list has come in for ${newer} trading days, so this is out of date`
+    : newer ? ", the most recent list there is" : "");
+}
+
 function renderMarketMovers() {
   const card = $("marketMoversCard");
   if (!card) return;
@@ -9415,16 +9612,7 @@ function renderMarketMovers() {
   card.classList.remove("hidden");
   $("emptyMovers").classList.add("hidden");
 
-  // The heading names no day, because this line does. The movers job runs
-  // after the close and keeps only stocks over $5 that are not warrants, so on
-  // some days it keeps nothing and the newest list is from an earlier session.
-  // That used to sit under "Biggest movers today" with "Monday, Dec 7" beneath
-  // it on a Wednesday. The recap is written by the same evening job, so a newer
-  // recap means a newer trading day exists that has no list of its own.
-  const moversDate = marketMovers[0].trade_date;
-  const newestDay = dailyRecaps.reduce((max, r) => (r.trade_date > max ? r.trade_date : max), "");
-  $("marketMoversDate").textContent = recapDateLabel(moversDate) +
-    (newestDay && moversDate && newestDay > moversDate ? ", the most recent day with any to show" : "");
+  $("marketMoversDate").textContent = moversDateLine(marketMovers[0].trade_date, dailyRecaps);
 
   // Same "AI-written" labelling every other generated sentence in this app
   // carries - the reader should never have to guess which lines are measured
@@ -9712,6 +9900,11 @@ $("priceHistorySymbol").addEventListener("change", () => {
 function renderRealizedGains() {
   const card = $("realizedGainCard");
   if (!card) return;
+  if (loadFailedOutright("sales")) {
+    card.classList.remove("hidden");
+    renderLoadError("realizedDetail", loadProblems.get("sales"), loadHoldingSales);
+    return;
+  }
   const summary = realizedGainSummary(holdingSales);
   if (!summary) { card.classList.add("hidden"); return; }
   card.classList.remove("hidden");
@@ -10730,18 +10923,16 @@ const TICKER_ELIGIBLE_ASSET_TYPES = new Set(
 // do NOT share a limit, while a Traditional and a Roth 401(k) look
 // different but DO.
 //
-// **The four COLA-adjusted figures below (elective deferral, 457(b), IRA,
-// SIMPLE IRA) need a manual refresh every January**, when the IRS
-// typically announces the next year's numbers in early November - same
-// "will go stale, needs a manual refresh" category as
-// MARKET_INDEX_ETF_PROXIES or a
-// rotating GEMINI_MODEL alias. Caught live 2026-08-25 running the whole
-// 2026 tax year on 2025 figures: contributionLimitUsage() derives the
-// COMPARISON YEAR from the real clock but the LIMIT ITSELF was a stale
-// constant, so it flagged real 2026 contributions as over/near a ceiling
-// that was already $500-$1,000 too low for every group except ESPP, whose
-// $25,000 is a flat, non-COLA-adjusted statutory cap and carries no such
-// risk. Catch-up amounts (50+, and the larger 60-63 band) are deliberately
+// **The four figures that rise with prices (elective deferral, 457(b), IRA,
+// SIMPLE IRA) are kept BY YEAR, and next year's line is added each November**
+// when the IRS announces it (2027: IR-2026-136, 2026-11-12). The year they
+// are measured against comes from the clock, so one bare number was wrong
+// twice: all of 2026 ran on 2025's until August, and from 2027-01-01 it would
+// have refused 401(k) purchases that are allowed. A year with no line of its
+// own uses the newest one before it, says so on screen, and asks rather than
+// refuses (limitForYear() in investments.js). ESPP's $25,000 is a flat
+// statutory cap, not COLA-adjusted, so it is one number for every year.
+// Catch-up amounts (50+, and the larger 60-63 band) are deliberately
 // still not tracked - this app has no birth-date-precision age or
 // per-account catch-up election, only profiles.birth_year - and
 // CONTRIBUTION_LIMIT_GROUPS remains base-limit-only for that reason. This
@@ -10755,16 +10946,16 @@ const CONTRIBUTION_LIMIT_GROUPS = {
     // limit "untracked", it made it INVISIBLE for exactly the people who have
     // never re-picked their account type.
     types: ["traditional_401k", "roth_401k", "plan_403b", "tsp", "solo_401k", "retirement_employer"],
-    limit: 24500,
+    limit: { 2026: 24500, 2027: 25500 },
     label: "401(k) / 403(b) / TSP",
   },
-  plan_457b: { types: ["plan_457b"], limit: 24500, label: "457(b)" },
+  plan_457b: { types: ["plan_457b"], limit: { 2026: 24500, 2027: 25500 }, label: "457(b)" },
   // "ira" is the legacy coarse bucket, included for the same reason
   // retirement_employer is above: it is still an IRA and still shares the one
   // IRA limit. It was the type on the live account that prompted this.
-  ira: { types: ["traditional_ira", "roth_ira", "ira"], limit: 7500, label: "IRA (Traditional + Roth combined)" },
-  simple_ira: { types: ["simple_ira"], limit: 17000, label: "SIMPLE IRA" },
-  // Unlike the four groups above, $25,000 is a flat statutory cap under
+  ira: { types: ["traditional_ira", "roth_ira", "ira"], limit: { 2026: 7500, 2027: 7500 }, label: "IRA (Traditional + Roth combined)" },
+  simple_ira: { types: ["simple_ira"], limit: { 2026: 17000, 2027: 17500 }, label: "SIMPLE IRA" },
+  // Unlike the four groups above, $25,000 is one flat statutory cap under
   // IRC Section 423(b)(8), not COLA-adjusted - verified live it has been
   // unchanged since the 1960s and carries no annual update risk.
   espp: { types: ["espp"], limit: 25000, label: "ESPP" },
@@ -10995,6 +11186,7 @@ function setHoldingEntryMode(mode) {
   }
   updateHoldingFieldHighlighting();
   updateHoldingTotalCost();
+  updateHoldingThisYearRow();
 }
 document.querySelectorAll("#holdingModePills [data-holding-mode]").forEach((btn) => {
   btn.addEventListener("click", () => setHoldingEntryMode(btn.dataset.holdingMode));
@@ -11041,6 +11233,7 @@ function openHoldingForm(holding) {
   // Always resets to "Already own this" on open (add or edit) - the more
   // common case (entering an existing portfolio) and today's already-shipped
   // default behavior, unaffected by whatever mode was active last time.
+  $("holdingThisYear").checked = false;
   setHoldingEntryMode("own");
   updateHoldingFieldHighlighting();
   updateHoldingTotalCost();
@@ -11102,8 +11295,8 @@ $("saveHoldingBtn").onclick = async () => {
   const previousParentId = editingHolding?.parent_asset_id ?? null;
   const previousCostBasis = editingHolding ? Number(editingHolding.purchase_price) : 0;
   const costBasisDelta = Math.round((totalCostBasis - previousCostBasis) * 100) / 100;
-  // How much money ENTERS this account, which is not the same question as how
-  // much is being SPENT. Re-filing a holding into a different account moves
+  // How much money ENTERED this account this year, which is not the same
+  // question as how much is being SPENT. Re-filing a holding into a different account moves
   // its whole cost basis in while spending nothing, and the delta is zero when
   // shares and price are untouched - so a $50,000 brokerage holding switched
   // to an IRA used to count as no contribution at all and skip the limit
@@ -11119,8 +11312,12 @@ $("saveHoldingBtn").onclick = async () => {
   const groupIdOf = (assetId) => contributionGroupFor(assets.find((a) => a.id === assetId)?.type)?.groupId ?? null;
   const changedGroup = wasEditingHolding && previousParentId && previousParentId !== parentId
     && groupIdOf(previousParentId) !== groupIdOf(parentId);
-  const contributionAmount = changedGroup ? totalCostBasis : costBasisDelta;
   const fundingAccountId = $("holdingFundingAccount").value || null;
+  const contributionAmount = moneyPutInNow({
+    buying: holdingEntryMode === "buying", funded: !!fundingAccountId,
+    ticked: !$("holdingThisYearRow").classList.contains("hidden") && $("holdingThisYear").checked,
+    changedGroup, totalCostBasis, costBasisDelta,
+  });
   // Checked up front, before the async ticker-confirm dialog below - fail
   // fast on insufficient funds rather than making someone confirm an
   // unusual ticker only to then find out they can't afford it.
@@ -11135,6 +11332,7 @@ $("saveHoldingBtn").onclick = async () => {
   // and re-filing one in from outside the group has to fit its whole basis.
   const limitErr = contributionRefusalReason(parentId, contributionAmount);
   if (limitErr) { flagField("holdingAccount", limitErr); return toast(limitErr, "error"); }
+  if (!(await confirmUnknownLimit(parentId, contributionAmount))) return;
 
   const parent = assets.find((a) => a.id === parentId);
   // isKnownTicker() checks a hand-curated, necessarily incomplete list
@@ -11188,12 +11386,11 @@ $("saveHoldingBtn").onclick = async () => {
   // What makes the yearly figure DERIVED rather than self-reported. Written
   // against the PARENT account, which is what contributionLimitUsage() maps to
   // a limit group, and only for an account that actually has a limit - a
-  // brokerage purchase is not a contribution to anything. Recorded whether or
-  // not a funding account was picked: within this app an investment account
-  // holds no uninvested cash (its value IS the sum of its holdings), so a
-  // purchase inside one is always new money arriving, and making it
-  // conditional on "Paid from" would leave the limit bypassable by leaving
-  // that field alone.
+  // brokerage purchase is not a contribution to anything. "Buying now" counts
+  // whether or not a funding account was picked: within this app an investment
+  // account holds no uninvested cash (its value IS the sum of its holdings),
+  // so a purchase inside one is new money arriving. "Already own this" counts
+  // only when the form was told so, see moneyPutInNow().
   //
   // The contribution, the holding and the money that paid for it are ONE
   // transaction. They used to be up to four requests with a hand-written undo
@@ -11243,6 +11440,31 @@ $("saveHoldingBtn").onclick = async () => {
   toast(wasEditing ? "Holding updated" : "Holding added");
 };
 
+// How much of a holding being saved is money that went into its account THIS
+// YEAR, the figure the yearly limit is about.
+//
+// "Already own this" is how someone writes down a position they have had for
+// years. Every save used to count, so a Roth IRA worth $20,000 could not be
+// entered at all ("only $7,500 can still go in") and a smaller one used up
+// the year's allowance. It counts now only when an account is paying for it,
+// or when the box asking whether the money went in this year is ticked.
+//
+// A holding moved in from outside its limit group brings its whole cost, not
+// just what the edit added, so that is the total rather than the difference.
+function moneyPutInNow({ buying, funded, ticked, changedGroup, totalCostBasis, costBasisDelta }) {
+  if (ticked || buying) return changedGroup ? totalCostBasis : costBasisDelta;
+  return funded ? costBasisDelta : 0;
+}
+
+// The box is only a question worth asking where a yearly limit exists and
+// nothing else on the form has already answered it.
+function updateHoldingThisYearRow() {
+  const type = assets.find((a) => a.id === $("holdingAccount").value)?.type;
+  const ask = !!contributionGroupFor(type) && holdingEntryMode === "own" && !$("holdingFundingAccount").value;
+  $("holdingThisYearRow").classList.toggle("hidden", !ask);
+}
+for (const id of ["holdingAccount", "holdingFundingAccount"]) $(id).addEventListener("change", updateHoldingThisYearRow);
+
 // Which limit group an account type falls in, or null for a type with no IRS
 // annual limit (a brokerage, crypto). One lookup so the card, the refusal and
 // the "is this account limit-bearing" question cannot disagree about it.
@@ -11282,10 +11504,27 @@ function contributionRefusalReason(parentAssetId, amount) {
   if (!usage) return `This account is no longer available, so its limit for the year cannot be checked. Reopen the page and try again.`;
   const left = Math.round((usage.limit - usage.contributed) * 100) / 100;
   if (amount <= left) return null;
+  // Last year's figure is not something to turn a purchase down over: limits
+  // rise most years. confirmUnknownLimit() asks instead.
+  if (!usage.limitKnown) return null;
   const year = new Date().getFullYear();
   return left <= 0
     ? `You have already put in the ${fmt(usage.limit)} allowed for ${group.label} in ${year}. You cannot add more this year.`
     : `Only ${fmt(left)} can still go into ${group.label} in ${year}, you have put in ${fmt(usage.contributed)} of ${fmt(usage.limit)}. This costs ${fmt(amount)}.`;
+}
+
+// For a year whose limit is not in the app yet. Resolves false only when the
+// person says no; with the limit known, or room left, there is nothing to ask.
+async function confirmUnknownLimit(parentAssetId, amount) {
+  const group = contributionGroupFor(assets.find((a) => a.id === parentAssetId)?.type);
+  if (!group || !(amount > 0)) return true;
+  const usage = contributionLimitUsage(allInvestmentAssets(),
+    accountActivity.filter((a) => a.kind === "contribution"), { [group.groupId]: group })[0];
+  if (!usage || usage.limitKnown || amount <= usage.limit - usage.contributed) return true;
+  return confirmModal(
+    `This would bring what you put into ${usage.label} this year to ${fmt(usage.contributed + amount)}. The ${usage.limitYear} limit was ${fmt(usage.limit)}, and the one for this year is not in the app yet. Check it before you carry on.`,
+    { title: "Check this year's limit", confirmLabel: "Add it", danger: false }
+  );
 }
 
 // ---- CONTRIBUTIONS (Investments tab) -------------------------------------
@@ -11334,6 +11573,7 @@ $("saveContributionBtn").onclick = async () => {
   // limit-bearing account - the button for those is gone, not the handler.
   const contribLimitErr = contributionRefusalReason(asset.id, amount);
   if (contribLimitErr) { flagField("contributionAmount", contribLimitErr); return toast(contribLimitErr, "error"); }
+  if (!(await confirmUnknownLimit(asset.id, amount))) return;
   const occurred_at = $("contributionDate").value || localDateISO();
   // account_id: the linked account if this asset has one (most investment
   // assets are standalone and won't), purely so Recent History's account
@@ -11851,6 +12091,12 @@ $("qaAskBtn").onclick = async () => {
 
   try {
     if (!allExpenses.length) await loadExpenses();
+    // An answer counted from a list that never loaded would be exact about
+    // nothing: "you have no accounts".
+    if (!MONEY_LOADS.every((n) => loadedOnce.has(n))) {
+      $("qaStatus").textContent = "Some of your records did not load, so there is no answer to give. Try again in a moment.";
+      return;
+    }
 
     // Tier 1: computed outright. Exact by construction and instant, because
     // no model runs at all. Returns null rather than guessing at a question
@@ -12461,7 +12707,7 @@ const SUBSCRIPTION_CATEGORY_SUGGESTIONS = [
 
 async function loadSubscriptions() {
   const { data, error } = await sb.from("subscriptions").select("*").order("next_renewal", { ascending: true });
-  if (error) { renderLoadError("subList", error, loadSubscriptions); return; }
+  if (!noteLoad("bills", error)) { renderLoadError("subList", error, loadSubscriptions); return; }
   subscriptions = data || [];
   renderSubscriptions();
   renderDeals();
@@ -12478,7 +12724,7 @@ async function loadSubscriptions() {
 
 async function loadIncome() {
   const { data, error } = await sb.from("income").select("*").order("next_expected", { ascending: true });
-  if (error) { renderLoadError("incomeList", error, loadIncome); return; }
+  if (!noteLoad("income", error)) { renderLoadError("incomeList", error, loadIncome); return; }
   incomeSources = data || [];
   renderIncomeList();
   renderSetupStrip();
@@ -13735,13 +13981,19 @@ $("pStatus").onchange = toggleStudentFields;
 
 async function loadProfile() {
   // A profile row is auto-created on sign-up by the DB trigger; fetch it.
-  const { data } = await sb.from("profiles").select("*").eq("id", userId).maybeSingle();
-  profile = data || null;
+  const { data, error } = await sb.from("profiles").select("*").eq("id", userId).maybeSingle();
+  if (noteLoad("profile", error)) profile = data || null;
 }
+const PROFILE_NOT_LOADED = "Your details have not loaded, so they cannot be changed yet. Check your connection, then close this and open it again.";
 
 
 
-$("profileBtn").onclick = () => {
+$("profileBtn").onclick = async () => {
+  // Blank boxes for a profile that did not load look like a profile with
+  // nothing in it, and Save then wrote those blanks over everything. The
+  // sheet still opens, because Sign out is in it.
+  if (!loadedOnce.has("profile")) await loadProfile();
+  if (!loadedOnce.has("profile")) toast(PROFILE_NOT_LOADED, "error");
   $("pEmail").value = userEmail ?? "";
   $("pName").value = profile?.display_name ?? "";
   $("pStatus").value = profile?.status ?? "other";
@@ -13958,7 +14210,9 @@ function renderSetupStrip() {
   if (!strip) return;
   // Nothing before init() has finished: half-loaded data reads as "nothing is
   // set up", which is the one thing this must never say by mistake.
-  const items = setupReady ? setupItems().filter((it) => !setupDismissed(it.key)) : [];
+  // The same goes for a list that failed to load.
+  const items = setupReady && MONEY_LOADS.every((n) => loadedOnce.has(n))
+    ? setupItems().filter((it) => !setupDismissed(it.key)) : [];
   setupItemsShown = items;
   strip.classList.toggle("hidden", !items.length);
   $("navLogTodo").classList.toggle("hidden", !items.length);
@@ -13986,7 +14240,7 @@ function renderSetupStrip() {
 // long way down, or on the half of Investments that is not showing. What has
 // been seen is kept on this device, for each person who signs in on it.
 const TAB_NEWS = [
-  { name: "budgets", card: "budgetsCard", dots: ["navPlanDot"], keys: () => budgetKeys(budgetWarnings, monthKey()) },
+  { name: "budgets", card: "budgetsCard", dots: ["navPlanDot"], keys: () => budgetKeys(budgetWarnings, budgetWarningsMonth) },
   { name: "goals", card: "sinkingFundsCard", dots: ["navPlanDot"], keys: () => goalKeys(sinkingFundStatus(sinkingFunds)) },
   { name: "recap", card: "dailyRecapCard", dots: ["navInvestDot", "investMarketDot"], keys: () => [latestRecap(dailyRecaps)?.tradeDate] },
   { name: "note", card: "portfolioRecapCard", dots: ["navInvestDot", "investPortfolioDot"], keys: () => [shownPortfolioNote()?.trade_date] },
@@ -14799,6 +15053,7 @@ function toNullableInt(value) {
 }
 
 $("profileSave").onclick = async () => {
+  if (!loadedOnce.has("profile")) return toast(PROFILE_NOT_LOADED, "error");
   const row = {
     id: userId,
     display_name: $("pName").value.trim() || null,

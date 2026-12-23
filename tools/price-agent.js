@@ -260,6 +260,14 @@ const FAST_ONLY = !!process.env.FAST_ONLY;
 //   3. A fundamentals refresh - skipped entirely if the API tier turns out
 //      not to cover it.
 const RECAP_ONLY = !!process.env.RECAP_ONLY;
+// MOVERS_ONLY=1 fetches the market-wide movers and nothing else. It runs after
+// midnight New York time (run_movers_if_due in sync-server.sh), because Alpha
+// Vantage publishes a day's list at about 22:20 that night. This used to be a
+// step of the evening RECAP_ONLY job, which got the list from the day BEFORE
+// and stored it under today's date. Exit code 3 means "not there yet, or not
+// everything worked: try again later". It writes no agent_run_status row; the
+// evening job reports a list that has fallen behind, see moversDaysBehind().
+const MOVERS_ONLY = !!process.env.MOVERS_ONLY;
 
 // Tavily - real web search, confirmed free tier (1,000 credits/month, no
 // credit card to sign up) as of this writing. https://tavily.com
@@ -385,12 +393,21 @@ const MIN_MOVER_VOLUME = 500000;
 const isDerivativeTicker = (symbol) => symbol.length === 5 && /[WUR]$/.test(symbol);
 
 // Excluded for a stated reason, or null if it belongs on the card.
-function moverRejectReason(m) {
+// `volumeUnknown` is for a list that reports no volume for anything: from
+// 2026-12-08 Alpha Vantage sent 0 for every stock on it, so nothing passed
+// and the card sat on the same day for two weeks. A zero on every row is a
+// missing figure, not a market in which nothing traded. What passes without
+// it still has to be confirmed, see moveConfirmed().
+function moverRejectReason(m, volumeUnknown = false) {
   if (isDerivativeTicker(m.symbol)) return "warrant/unit/rights, not common stock";
   if (m.price == null || m.price < MIN_MOVER_PRICE) return `price under $${MIN_MOVER_PRICE}`;
-  if (m.volume == null || m.volume < MIN_MOVER_VOLUME) return "too thinly traded";
+  if (!volumeUnknown && (m.volume == null || m.volume < MIN_MOVER_VOLUME)) return "too thinly traded";
   return null;
 }
+
+// How many of each category are looked up when the volumes are missing. The
+// list holds 20 of each and five are kept.
+const MAX_MOVER_CHECKS = 12;
 
 const FINNHUB_API_KEY = process.env.FINNHUB_API_KEY;
 const FINNHUB_URL = "https://finnhub.io/api/v1/quote";
@@ -1607,6 +1624,55 @@ const avNum = (raw) => {
   return Number.isFinite(num) ? num : null;
 };
 
+// ---- Which trading day a list or a moment belongs to -----------------------
+const dayBefore = (ymd) => ymdUtc(new Date(Date.parse(`${ymd}T00:00:00Z`) - 86400000));
+function isTradingDay(ymd) {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  return d.getUTCDay() !== 0 && d.getUTCDay() !== 6 && !marketHolidays(d.getUTCFullYear()).has(ymd);
+}
+function tradingDayOnOrBefore(ymd) {
+  let day = ymd;
+  while (!isTradingDay(day)) day = dayBefore(day);
+  return day;
+}
+// The day a list is about, from its own stamp ("2026-12-21 22:20:39
+// US/Eastern"), never from when it was fetched. Stamped before the close it is
+// still the session before. Null when there is no readable stamp: a list with
+// no date is not stored under a guessed one.
+function listTradeDate(lastUpdated) {
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):\d{2}/.exec(String(lastUpdated ?? "").trim());
+  if (!m || Number.isNaN(Date.parse(`${m[1]}T00:00:00Z`))) return null;
+  return tradingDayOnOrBefore(Number(m[2]) >= 16 ? m[1] : dayBefore(m[1]));
+}
+// The latest session that has finished.
+function lastClosedSession(now = new Date()) {
+  const etDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(now);
+  return tradingDayOnOrBefore(marketStatus(now).minutesEt >= 16 * 60 ? etDate : dayBefore(etDate));
+}
+
+// With no volume to go on, a second source has to show the same move on the
+// same day. The Alpha Vantage list holds stale and mistaken prices too, and
+// volume was the only thing keeping them out.
+async function moveConfirmed(m, tradeDate) {
+  queryAttempts++;
+  let raw;
+  try {
+    raw = await fetchFinnhubQuote(m.symbol);
+  } catch (err) {
+    queryFailures++;
+    outcomes.finnhubFail++;
+    console.warn(`[${m.symbol}] could not confirm the move: ${err.message}`);
+    return false;
+  }
+  if (tradeDateFromQuote(raw) !== tradeDate) return false;
+  const pct = Number(raw.dp);
+  // A move the other way is always further off than this allows.
+  return Number.isFinite(pct) && Math.abs(pct - m.change_pct) <= Math.max(2, Math.abs(m.change_pct) * 0.2);
+}
+
+// Returns { tradeDate, movers }. `movers` is empty when nothing qualified.
 async function fetchTopMovers() {
   const res = await fetchWithRetry(
     `${ALPHA_VANTAGE_URL}?function=TOP_GAINERS_LOSERS&apikey=${ALPHA_VANTAGE_API_KEY}`,
@@ -1621,8 +1687,9 @@ async function fetchTopMovers() {
   if (data && (data.Information || data.Note || data["Error Message"])) {
     throw new Error(String(data.Information || data.Note || data["Error Message"]).slice(0, 200));
   }
-  const pick = (list, category) => {
-    const parsed = (Array.isArray(list) ? list : [])
+  const tradeDate = listTradeDate(data?.last_updated);
+  if (!tradeDate) throw new Error("the list does not say which day it is for");
+  const parse = (list, category) => (Array.isArray(list) ? list : [])
       .map((row) => ({
         category,
         symbol: String(row.ticker || "").trim().toUpperCase(),
@@ -1632,22 +1699,35 @@ async function fetchTopMovers() {
         volume: avNum(row.volume),
       }))
       .filter((m) => m.symbol && m.change_pct != null);
+  const gainers = parse(data.top_gainers, "gainer");
+  const losers = parse(data.top_losers, "loser");
+  const volumeUnknown = [...gainers, ...losers].every((m) => !m.volume);
+  if (volumeUnknown) console.warn("  The list reports no volume for anything, so each move is checked against Finnhub instead.");
 
+  const pick = async (parsed, category) => {
     const kept = [];
     const dropped = [];
+    let checks = 0;
     for (const m of parsed) {
-      const reason = moverRejectReason(m);
-      if (reason) dropped.push(`${m.symbol} (${reason})`);
-      else kept.push(m);
+      if (kept.length === MOVERS_PER_CATEGORY) break;
+      const reason = moverRejectReason(m, volumeUnknown);
+      if (reason) { dropped.push(`${m.symbol} (${reason})`); continue; }
+      if (volumeUnknown) {
+        if (checks === MAX_MOVER_CHECKS) break;
+        checks++;
+        if (!(await moveConfirmed(m, tradeDate))) { dropped.push(`${m.symbol} (move not confirmed)`); continue; }
+        m.volume = null; // unknown is not zero
+      }
+      kept.push(m);
     }
     if (dropped.length) {
       console.log(`  ${category}s: skipped ${dropped.length} of ${parsed.length} - ${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? ", ..." : ""}`);
     }
     // Rank is assigned AFTER filtering, so the card's "1" is the biggest
     // move actually shown rather than a gap-riddled original position.
-    return kept.slice(0, MOVERS_PER_CATEGORY).map((m, i) => ({ ...m, rank: i + 1 }));
+    return kept.map((m, i) => ({ ...m, rank: i + 1 }));
   };
-  return [...pick(data.top_gainers, "gainer"), ...pick(data.top_losers, "loser")];
+  return { tradeDate, movers: [...await pick(gainers, "gainer"), ...await pick(losers, "loser")] };
 }
 
 // A discovered mover is usually a small company nobody has heard of, so
@@ -1661,7 +1741,7 @@ async function attachMoverContext(movers) {
 
   let names = {};
   try {
-    const rows = await sbGet(`symbol_fundamentals?select=symbol,company_name&owner=eq.${PUBLIC_OWNER}`);
+    const rows = await sbGet(`symbol_fundamentals?select=symbol,company_name&owner=eq.${PUBLIC_OWNER}&symbol=in.(${symbols.map(encodeURIComponent).join(",")})`);
     for (const row of rows) {
       const symbol = (row.symbol || "").trim().toUpperCase();
       if (symbol && row.company_name) names[symbol] = String(row.company_name).trim();
@@ -1758,23 +1838,52 @@ async function findMoverSummary(tradeDate, movers) {
   }
 }
 
-async function buildMarketMovers(tradeDate) {
+// How many finished sessions the newest stored list is behind, for the evening
+// job's status. On an ordinary evening it is one behind, because tonight's list
+// is not out yet. A list that has stopped coming in used to look exactly like a
+// quiet day: ten sessions went by with every run reported as fine.
+const MOVERS_LATE_SESSIONS = 4;
+async function moversDaysBehind(now = new Date()) {
+  if (!ALPHA_VANTAGE_API_KEY) return 0; // switched off, not broken
+  const [newest] = await sbGet("market_movers?select=trade_date&order=trade_date.desc&limit=1");
+  let behind = 0;
+  for (let day = lastClosedSession(now); behind < 30 && day > (newest?.trade_date ?? ""); day = tradingDayOnOrBefore(dayBefore(day))) behind++;
+  return behind;
+}
+
+// The whole of MOVERS_ONLY. Returns the exit code: 0 when the last finished
+// session is dealt with, 3 to be tried again.
+async function runMoversOnly() {
   if (!ALPHA_VANTAGE_API_KEY) {
     console.log("ALPHA_VANTAGE_API_KEY not set - skipping market-wide movers (everything else is unaffected).");
-    return;
+    return 0;
   }
-  let movers;
+  const stored = async (day) => (await sbGet(`market_movers?select=symbol&trade_date=eq.${day}&limit=1`)).length > 0;
+  const due = lastClosedSession();
+  if (await stored(due)) {
+    console.log(`Market movers for ${due} are already stored.`);
+    return 0;
+  }
+  let list;
   try {
-    movers = await fetchTopMovers();
+    list = await fetchTopMovers();
   } catch (err) {
-    console.warn(`Alpha Vantage movers lookup failed (non-fatal): ${err.message}`);
-    return;
+    console.warn(`Alpha Vantage movers lookup failed: ${err.message}`);
+    return 3;
   }
+  const { tradeDate, movers } = list;
+  const current = tradeDate >= due;
+  if (!current) console.log(`The newest list is for ${tradeDate}, and ${due} is not out yet.`);
   if (!movers.length) {
-    console.warn("Alpha Vantage returned no usable movers this run.");
-    return;
+    console.warn(`Nothing on the list for ${tradeDate} qualified.`);
+    return current && !queryFailures ? 0 : 3;
   }
+  if (!current && await stored(tradeDate)) return 3;
+  return (await buildMarketMovers(tradeDate, movers)) && current ? 0 : 3;
+}
 
+// Returns whether the movers were stored. The written paragraph is optional.
+async function buildMarketMovers(tradeDate, movers) {
   await attachMoverContext(movers);
 
   const rows = movers.map((m) => ({
@@ -1788,8 +1897,8 @@ async function buildMarketMovers(tradeDate) {
     const withNews = rows.filter((r) => r.headline).length;
     console.log(`${DRY_RUN ? "Would have written" : "Wrote"} ${rows.length} market mover(s) for ${tradeDate}, ${withNews} with a headline.`);
   } catch (err) {
-    console.warn(`Market movers write failed (non-fatal): ${err.message}`);
-    return;
+    console.warn(`Market movers write failed: ${err.message}`);
+    return false;
   }
 
   // Same reuse guard as the recap summary: a re-run must not spend a
@@ -1824,6 +1933,7 @@ async function buildMarketMovers(tradeDate) {
   } catch (err) {
     console.warn(`Mover summary write failed (non-fatal): ${err.message}`);
   }
+  return true;
 }
 
 // Stage 1 of the daily recap: the day's biggest movers, each with a real
@@ -2214,7 +2324,9 @@ function crashKind(err) {
   return "an unexpected error";
 }
 
-async function writeRunStatus(crashError) {
+// `problem` is something wrong that no failed call accounts for. Like `detail`
+// it is readable by every account, so it holds counts only.
+async function writeRunStatus(crashError, problem = null) {
   let status, detail;
   if (crashError) {
     status = "failed";
@@ -2228,6 +2340,11 @@ async function writeRunStatus(crashError) {
   } else {
     status = "failed";
     detail = `All ${queryAttempts} calls failed this run (${failureBreakdown()}) - data may be significantly stale.`;
+  }
+  if (problem) {
+    if (status === "ok") status = "degraded";
+    detail = [detail, problem].filter(Boolean).join(" ");
+    console.warn(problem);
   }
   // Always logged, even on an "ok" run: the silent outcomes are exactly the
   // ones that never show up in a status and are the reason a completely
@@ -3357,6 +3474,10 @@ const MARKET_INDEX_ETF_PROXIES = { "S&P 500": "SPY", "Dow Jones Industrial Avera
 // ---- Main ----------------------------------------------------------------
 async function main() {
   requireEnv();
+  if (MOVERS_ONLY) {
+    process.exitCode = await runMoversOnly();
+    return;
+  }
   // Returns before any watchlist loading or outbound call - the recap is
   // built purely from what previous runs already stored.
   if (RECAP_ONLY) {
@@ -3396,15 +3517,13 @@ async function main() {
       console.warn(`News digest failed (non-fatal): ${err.message}`);
     }
 
-    // Market-wide movers: the one part of this app that can see a stock
-    // outside the tracked list. Runs before fundamentals so the movers'
-    // own symbols are included in that refresh.
+    // The market-wide movers are fetched overnight, once their list is out
+    // (MOVERS_ONLY). All this job does is notice when they have stopped.
+    let moversBehind = 0;
     try {
-      const latest = await sbGet("daily_prices?select=trade_date&order=trade_date.desc&limit=1");
-      const tradeDate = latest.length ? latest[0].trade_date : new Date().toISOString().slice(0, 10);
-      await buildMarketMovers(tradeDate);
+      moversBehind = await moversDaysBehind();
     } catch (err) {
-      console.warn(`Market movers step failed (non-fatal): ${err.message}`);
+      console.warn(`Could not check the market movers (non-fatal): ${err.message}`);
     }
 
     // Daily matches FUNDAMENTALS_MAX_AGE_MS - quarterly-filing data has no
@@ -3418,7 +3537,8 @@ async function main() {
       console.warn(`Fundamentals refresh failed (non-fatal): ${err.message}`);
     }
 
-    await writeRunStatus();
+    await writeRunStatus(null, moversBehind >= MOVERS_LATE_SESSIONS
+      ? `The market-wide movers list is ${moversBehind} trading days behind.` : null);
     return;
   }
   if (FAST_ONLY) {
@@ -3537,6 +3657,6 @@ async function main() {
 
 main().catch(async (err) => {
   console.error("Agent run failed:", err);
-  await writeRunStatus(err);
+  if (!MOVERS_ONLY) await writeRunStatus(err); // it has no row of its own to write
   process.exit(1);
 });

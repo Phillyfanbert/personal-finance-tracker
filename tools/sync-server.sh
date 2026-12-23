@@ -213,6 +213,33 @@ run_reconcile_if_due() {
   node "$RUN_DIR/reconcile-balances.mjs" --if-due || say "balance check did not complete, see its status row"
 }
 
+# The market-wide movers (run-market-movers.sh) ride on this job too, for the
+# same reason. Alpha Vantage publishes a day's list at about 22:20 New York
+# time, so it is fetched between midnight and 09:00 the next morning, Tuesday to
+# Saturday. Before the open matters as well: when the list comes without volumes
+# each move is checked against Finnhub's latest quote, which after 09:30 is
+# already about the new day. Once it is stored nothing more is asked that day.
+# Until then it is tried hourly, at most nine of the 25 calls a day allowed.
+MOVERS_DONE="$RUN_DIR/.movers-done-on"
+MOVERS_TRIED="$RUN_DIR/.movers-tried"
+run_movers_if_due() {
+  local now day hour today
+  [ -f "$RUN_DIR/run-market-movers.sh" ] || return 0
+  [ -f "$RUN_DIR/.env.deal-agent" ] || return 0
+  # One reading of the clock, so the parts cannot straddle midnight.
+  now="$(TZ=America/New_York date '+%u %H %Y-%m-%d')"
+  read -r day hour today <<< "$now"
+  [ "$day" -ge 2 ] && [ "$day" -le 6 ] && [ "$hour" -lt 9 ] || return 0
+  [ "$today" = "$(cat "$MOVERS_DONE" 2>/dev/null)" ] && return 0
+  [ -n "$(find "$MOVERS_TRIED" -mmin -55 2>/dev/null)" ] && return 0
+  touch "$MOVERS_TRIED"
+  if /bin/bash "$RUN_DIR/run-market-movers.sh"; then
+    printf '%s\n' "$today" > "$MOVERS_DONE"
+  else
+    say "market movers are not all in yet, will try again in an hour"
+  fi
+}
+
 schedules_note() {
   [ -f "$SCHEDULES_NOTE" ] || return 0
   printf ' setup-server-machine.sh changed in %s: launchd schedules are not applied on their own, see sync-server.sh.' "$(short "$(cat "$SCHEDULES_NOTE" 2>/dev/null)")"
@@ -381,6 +408,7 @@ case "${1:-}" in
     if [ "${HAVE_LOCK:-0}" = "1" ]; then
       run_backup_if_due
       run_reconcile_if_due
+      run_movers_if_due
     fi
     exit "$rc" ;;
   *) echo "Unknown option: $1" >&2; exit 2 ;;

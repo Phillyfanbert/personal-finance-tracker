@@ -3150,9 +3150,10 @@
       <input id="pNewPassword" type="password" autocomplete="new-password" minlength="12" placeholder="At least 12 characters" />
       <button class="secondary" id="setPasswordBtn" style="margin-top:var(--sp-3)">Set / change password</button>
       <p id="passwordSetMsg" class="muted" style="margin-top:8px;"></p>
-      <div style="height:14px"></div>
 
-      <p class="muted" style="margin:0 0 8px">Used to match you to better subscription deals and to give sharper answers in Reports' Q&A. Only you can see this.</p>
+      <!-- Without its own heading this read as the end of Account security. -->
+      <h3 class="sect">About you</h3>
+      <p class="muted" style="margin:0 0 8px">What you fill in below is optional. It helps find cheaper plans for your subscriptions and gives better answers when you ask about your money. Other people using the app cannot see it.</p>
       <label for="pName">Display name</label>
       <input id="pName" maxlength="200" placeholder="Your name" />
       <label for="pStatus">Status</label>

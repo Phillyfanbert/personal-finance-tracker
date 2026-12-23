@@ -54,7 +54,7 @@ import {
 
 import {
   sortBankRows, defaultChoice, choicesFor, otherAccounts, possibleAccounts, likelyAccount, newAccountType,
-  expectedBalance, bankAlreadyHas,
+  expectedBalance, bankAlreadyHas, newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck,
 } from "./bank.js";
 
 const { SUPABASE_URL, SUPABASE_ANON_KEY, GEMMA_ENDPOINT, GEMMA_MODEL, GEMMA_EMBED_MODEL, GEMMA_AUTH_KEY, DEAL_FINDINGS_ENABLED, PRICE_FINDINGS_ENABLED } = window.APP_CONFIG || {};
@@ -8499,11 +8499,7 @@ async function writePortfolioRecap() {
     holdings,
     totals: portfolioTotals(holdings, investmentAssets),
     allocation: allocationVsTarget(investmentAssets, holdings, investmentTargets),
-    limitUsage: contributionLimitUsage(
-      allInvestmentAssets(),
-      accountActivity.filter((a) => a.kind === "contribution"),
-      CONTRIBUTION_LIMIT_GROUPS
-    ),
+    limitUsage: yearlyLimits().filter((g) => !g.unseen),
     realized: realizedGainSummary(holdingSales),
     dailyPrices,
   });
@@ -8841,6 +8837,10 @@ function renderInvestments() {
   // with no holdings still shows its own blended value, which is what a
   // plain 401(k) with no per-ticker detail actually is.
   const parents = investmentAssets.filter((a) => !a.parent_asset_id);
+  const keptBy = (id) => {
+    const c = bankKeeperOf(id);
+    return !c ? "" : ` · ${c.status === "needs_sign_in" ? `waiting for you to sign in to ${esc(c.institution || "it")} again` : `kept up to date by ${esc(c.institution || "your connection")}`}`;
+  };
   // Modelled on a phone's Stocks list: symbol, company name, the recent shape,
   // then the figure and a filled change badge. What differs is deliberate -
   // this is a PORTFOLIO, so the big number on the right is what the position is
@@ -8852,16 +8852,22 @@ function renderInvestments() {
       ? `<button type="button" class="grip" data-grip="${esc(a.id)}" aria-label="${esc(`Reorder ${a.name}, position ${i + 1} of ${all.length}. Use the up and down arrow keys to move it.`)}" aria-describedby="investReorderHint">&#10303;</button>`
       : "";
     const h = holdings.find((x) => x.asset.id === a.id);
+    // Read from a connected account: no deleting or selling by hand, because
+    // the next read would put it back.
+    const keeper = a.bank_ref ? bankKeeperOf(a.parent_asset_id) : null;
+    const theirs = keeper ? esc(keeper.institution || "your account") : "";
+    const gone = keeper ? "" : `<button type="button" class="x" data-del-holding="${a.id}" aria-label="Delete ${esc(a.name)}">✕</button>`;
     if (!h) {
+      const gain = keeper && a.purchase_price != null ? Math.round((Number(a.value) - Number(a.purchase_price)) * 100) / 100 : null;
       return `
         <div class="exp holding-row drag-row${a.id === investJustMovedId ? " just-moved" : ""}" data-reorder-row="${esc(a.id)}">
           ${grip}
           <div class="holding-body" data-edit-holding="${a.id}" style="cursor:pointer">
             <div class="holding-sym">${esc(a.name)}</div>
-            <div class="meta">no symbol set</div>
+            <div class="meta">${keeper ? `${a.quantity ? `${Number(a.quantity)} held, ` : ""}priced by ${theirs}${gain != null ? `. <span style="color:${gainColor(gain)}">${fmt(gain)} all time</span>` : ""}` : "no symbol set"}</div>
           </div>
           <span class="amt">${fmt(effectiveAssetValue(a))}</span>
-          <button type="button" class="x" data-del-holding="${a.id}" aria-label="Delete ${esc(a.name)}">✕</button>
+          ${gone}
         </div>`;
     }
     const company = storableName(h.symbol);
@@ -8878,17 +8884,17 @@ function renderInvestments() {
         ${grip}
         <div class="holding-body">
           <div class="holding-sym sym-link" role="button" tabindex="0" data-price-symbol="${esc(h.symbol)}" title="View price history for ${esc(h.symbol)}">${esc(h.symbol)}</div>
-          <div class="meta holding-name">${company ? esc(company) + " · " : ""}${h.quantity ?? "?"} @ ${h.latestPrice != null ? fmt(h.latestPrice) : "no live price yet"}</div>
+          <div class="meta holding-name">${company ? esc(company) + " · " : ""}${h.quantity ?? "?"} @ ${h.latestPrice != null ? fmt(h.latestPrice) : keeper && h.quantity ? fmt(h.currentValue / h.quantity) : "no live price yet"}</div>
         </div>
         ${sparklineSvg(priceSeries(dailyPrices, h.symbol, SPARK_WINDOW_DAYS))}
         <div class="holding-figs" data-edit-holding="${a.id}" style="cursor:pointer">
           <div class="amt">${fmt(h.currentValue)}</div>
           ${badge}
         </div>
-        <button type="button" class="x" data-del-holding="${a.id}" aria-label="Delete ${esc(h.symbol)}">✕</button>
+        ${gone}
         <div class="holding-extra">
           <span style="color:${gainColor(h.gainLoss)}">${h.gainLoss != null ? `${fmt(h.gainLoss)} (${signedPct(h.gainLossPct)}) all time` : "no cost basis set"}</span>
-          ${h.quantity ? `<button type="button" class="link-action" data-sell-holding="${a.id}" style="color:var(--accent);margin-left:12px" aria-label="Sell ${esc(h.symbol)}">Sell</button><button type="button" class="link-action muted" data-dividend-holding="${a.id}" style="margin-left:var(--sp-6)" aria-label="Record a dividend from ${esc(h.symbol)}">Dividend</button>` : ""}
+          ${h.quantity ? `${keeper ? "" : `<button type="button" class="link-action" data-sell-holding="${a.id}" style="color:var(--accent);margin-left:12px" aria-label="Sell ${esc(h.symbol)}">Sell</button>`}<button type="button" class="link-action muted" data-dividend-holding="${a.id}" style="margin-left:var(--sp-6)" aria-label="Record a dividend from ${esc(h.symbol)}">Dividend</button>` : ""}
           ${h.explanation ? `<div class="muted">${esc(plainDashes(h.explanation))}</div>` : ""}
           ${h.headlines && h.headlines.length ? `<div class="muted">${extLink(h.headlines[0].url, esc(h.headlines[0].title), "color:var(--accent)")}${h.headlines[0].source ? " · " + esc(h.headlines[0].source) : ""}</div>` : ""}
         </div>
@@ -8921,7 +8927,7 @@ function renderInvestments() {
         <div class="exp" style="cursor:default">
           <div>
             <div><strong>${esc(p.name)}</strong></div>
-            <div class="meta">${assetTypeLabel(p.type)}${children.length ? ` · ${children.length} holding${children.length === 1 ? "" : "s"}` : ""}</div>
+            <div class="meta">${assetTypeLabel(p.type)}${children.length ? ` · ${children.length} holding${children.length === 1 ? "" : "s"}` : ""}${keptBy(p.id)}</div>
             ${contributionAffordance}
           </div>
           <span class="amt">${fmt(effectiveAssetValue(p))}</span>
@@ -9002,14 +9008,13 @@ function renderInvestments() {
   // is a real hard legal limit, not the soft "aim for under 30%" utilization
   // guideline the Liabilities card's credit-utilization line deliberately
   // leaves uncolored, so a color here is stating a fact, not nudging advice.
-  const contributions = accountActivity.filter((a) => a.kind === "contribution");
   // allInvestmentAssets(), not the raw `assets` array: this card is a listing,
   // and archiving acts like deleting for every listing. Passing everything
   // meant an archived 401(k) still put its whole limit group on this card,
   // stating a retirement account the rest of the app treats as gone. Dropping
   // it from the type map drops its contributions with it, so unarchiving
   // restores the group and its figures exactly.
-  const limitUsage = contributionLimitUsage(allInvestmentAssets(), contributions, CONTRIBUTION_LIMIT_GROUPS);
+  const limitUsage = yearlyLimits();
   // No placeholder: with no account that has a yearly limit, this card simply
   // is not there, the same as Sales below Holdings.
   $("contributionLimitsCard").style.display = limitUsage.length ? "" : "none";
@@ -9021,7 +9026,9 @@ function renderInvestments() {
     // someone is actually deciding against before they buy, and it is the
     // same one contributionRefusalReason() quotes when it turns a buy down,
     // so the bar and the refusal can never appear to disagree.
-    const note = (u.overLimit
+    const note = u.unseen
+      ? `What goes into ${u.unseen} isn't read yet, so this only counts what you recorded here yourself. Check there before you put more in.`
+      : (u.overLimit
       ? `${fmt(Math.abs(left))} over the ${u.limitYear ?? limitYear} limit`
       : left === 0
         ? `nothing left for ${limitYear}`
@@ -9108,7 +9115,7 @@ function renderInvestments() {
     };
   });
 
-  renderInvestmentHealth(totals, allocation, limitUsage, holdings);
+  renderInvestmentHealth(totals, allocation, limitUsage.filter((g) => !g.unseen), holdings);
 }
 
 // Daily health check card (index.html, top of investView) - a short
@@ -10974,6 +10981,18 @@ const CONTRIBUTION_LIMIT_GROUPS = {
   espp: { types: ["espp"], limit: 25000, label: "ESPP" },
 };
 
+// How much of each yearly limit is used. `unseen` names the accounts in a group
+// that a connection keeps up to date: it says what they hold, never what was
+// put in, so the figure beside it is too low and nothing may state it alone.
+function yearlyLimits(todayISO) {
+  const mine = allInvestmentAssets();
+  return contributionLimitUsage(mine, accountActivity.filter((a) => a.kind === "contribution"), CONTRIBUTION_LIMIT_GROUPS, ...(todayISO ? [todayISO] : []))
+    .map((g) => {
+      const kept = mine.filter((a) => !a.parent_asset_id && CONTRIBUTION_LIMIT_GROUPS[g.groupId].types.includes(a.type) && bankKeeperOf(a.id));
+      return { ...g, unseen: kept.length ? nameList(kept.map((a) => a.name)) : null };
+    });
+}
+
 // Only accounts that can actually contain positions. An investment account
 // created from the Accounts card has a linked asset; a standalone investment
 // asset added from the Assets card can hold tickers too, so both are offered
@@ -10986,8 +11005,10 @@ function holdingParentAssets() {
   // has holdings, for double-counting reasons in totals - the wrong list
   // here, since an account with existing positions must still be offered
   // as somewhere to add another one.
+  // Nor one a connection keeps up to date: anything typed in there would be
+  // taken out again by the next read.
   return allInvestmentAssets().filter(
-    (a) => !a.parent_asset_id && TICKER_ELIGIBLE_ASSET_TYPES.has(a.type)
+    (a) => !a.parent_asset_id && TICKER_ELIGIBLE_ASSET_TYPES.has(a.type) && !bankKeeperOf(a.id)
   );
 }
 
@@ -11213,7 +11234,12 @@ function openHoldingForm(holding) {
   editingHolding = holding || null;
   holdingSymbolOverrideConfirmedFor = null;
   const parents = holdingParentAssets();
-  if (!parents.length) {
+  const keeper = holding?.bank_ref ? bankKeeperOf(holding.parent_asset_id) : null;
+  $("holdingForm").classList.toggle("kept", !!keeper);
+  $("holdingKeptNote").textContent = keeper ? `${holding.name} is kept up to date by ${keeper.institution || "your connected account"}. The group is the one thing you choose here.` : "";
+  if (!keeper && !parents.length) {
+    const kept = allInvestmentAssets().find((a) => !a.parent_asset_id && bankKeeperOf(a.id));
+    if (kept) return toast(`${kept.name} is kept up to date for you, so there is nothing to type in.`);
     return toast("Add an investment account first, from Accounts or Things you have on the Log page. A pension cannot hold individual tickers.");
   }
   const opts = parents
@@ -11265,6 +11291,14 @@ $("addHoldingBtn").onclick = () => {
 $("cancelHoldingBtn").onclick = closeHoldingForm;
 
 $("saveHoldingBtn").onclick = async () => {
+  if ($("holdingForm").classList.contains("kept") && editingHolding) {
+    const { error } = await sb.from("assets").update({ investment_bucket: $("holdingBucket").value || null }).eq("id", editingHolding.id);
+    if (error) { flagField("holdingBucket"); return toast(dbMessage(error), "error"); }
+    closeHoldingForm();
+    await loadAssets();
+    renderInvestments();
+    return toast("Group saved");
+  }
   // Guaranteed-fresh red borders right as Save is attempted - both halves,
   // since updateHoldingSymbolTickerHighlight is otherwise never wired to
   // fire on its own (deliberately not live, see its own comment).
@@ -12045,7 +12079,7 @@ function qaBook(today = new Date()) {
     })),
     tracked: moverSymbols().map((sym) => ({ ...named(sym), price: followed.find((f) => f.label === sym)?.price ?? null })),
     trips: trips.map((t) => ({ id: t.id, name: t.name, range: tripDateRange(t), start: t.start_date, end: t.end_date })),
-    limits: contributionLimitUsage(allInvestmentAssets(), accountActivity.filter((a) => a.kind === "contribution"), CONTRIBUTION_LIMIT_GROUPS, today).map((g) => ({ ...g, types: CONTRIBUTION_LIMIT_GROUPS[g.groupId].types })),
+    limits: yearlyLimits(today).map((g) => ({ ...g, types: CONTRIBUTION_LIMIT_GROUPS[g.groupId].types })),
     split: allocationVsTarget(countable, holdings, [...investmentTargets, ...untargeted.map((bucket) => ({ bucket, target_percent: 0 }))])
       .map((x) => ({ bucket: x.bucket, value: x.currentValue, target: targeted.has(x.bucket) ? x.targetPercent : null })),
     sales: holdingSales.map((x) => ({ symbol: (x.symbol || "").toUpperCase(), quantity: Number(x.quantity || 0), proceeds: Number(x.proceeds || 0), gain: Number(x.realized_gain || 0), date: x.sold_on })),
@@ -14513,7 +14547,7 @@ $("checkinSave").onclick = async () => {
 // ten connections for the whole app.
 const BANK_SERVICE = { name: "Plaid", manage: "https://my.plaid.com/" };
 // Never the sealed key, which nothing in the browser has a use for.
-const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,pending_count,last_synced_at,created_at";
+const BANK_CONNECTION_COLUMNS = "id,environment,kind,status,institution,pending_count,last_synced_at,created_at";
 const BANK_CHECK_EVERY_MS = 60 * 60 * 1000;
 const BANK_ROWS_KEPT_DAYS = 120;
 const BANK_ADD_AT_ONCE = 25;
@@ -14537,7 +14571,16 @@ const bankConnectionOf = (b) => bankConnections.find((c) => c.id === b.connectio
 const bankAccountOf = (b) => accounts.find((a) => a.id === b.account_id && !a.archived_at);
 const bankAccountName = (b) => `${b.name || "Account"}${b.mask ? ` ending ${b.mask}` : ""}`;
 const bankInUse = () => bankAccounts.filter((b) => !b.left_out && bankLive(bankConnectionOf(b) || {}) && !bankPractice(bankConnectionOf(b)));
-const bankUnmatched = () => bankInUse().filter((b) => !bankAccountOf(b) && !bankStillReading(b) && (!b.currency || b.currency === "USD"));
+// An investment account feeds an asset, everything else an account.
+const bankAssetOf = (b) => (b.asset_id && !hiddenAssetIds().has(b.asset_id) ? assets.find((a) => a.id === b.asset_id) : undefined);
+const bankPlaceOf = (b) => (b.side === "invest" ? bankAssetOf(b) : bankAccountOf(b));
+// The connection that keeps this investment account's holdings up to date, or
+// undefined when they are the person's own to edit.
+const bankKeeperOf = (assetId) => {
+  const b = assetId && bankInUse().find((x) => x.side === "invest" && x.asset_id === assetId);
+  return b && assets.some((a) => a.parent_asset_id === assetId && a.bank_ref) ? bankConnectionOf(b) : undefined;
+};
+const bankUnmatched = () => bankInUse().filter((b) => !bankPlaceOf(b) && !bankStillReading(b) && (!b.currency || b.currency === "USD"));
 // An account added to a connection already in use arrives before its purchases
 // do. Matching it sets its balance to the bank's figure, which includes them,
 // so matched too early the last week's would be counted again when they land.
@@ -14545,7 +14588,8 @@ const bankUnmatched = () => bankInUse().filter((b) => !bankAccountOf(b) && !bank
 // there are still none, which is a card that has not been used lately.
 const BANK_ADDED_WAIT_MS = 15 * 60 * 1000;
 function bankStillReading(b) {
-  if (b.account_id || bankRows.some((r) => r.bank_account_id === b.id)) return false;
+  // What an investment account holds comes with the account itself.
+  if (b.side === "invest" || b.account_id || bankRows.some((r) => r.bank_account_id === b.id)) return false;
   const came = Date.parse(b.created_at);
   const first = Math.min(...bankAccounts.filter((x) => x.connection_id === b.connection_id).map((x) => Date.parse(x.created_at)));
   // Everything in one read is stored at the same moment, so any later is added.
@@ -14623,20 +14667,31 @@ async function checkBanksIfDue() {
     && c.last_synced_at && (Date.now() - Date.parse(c.last_synced_at) >= BANK_CHECK_EVERY_MS
       || bankAccounts.some((b) => b.connection_id === c.id && !b.left_out && bankStillReading(b))));
   for (const c of due) await bankApi("sync", { id: c.id });
-  if (due.length) await loadBanks();
+  if (due.length) await Promise.all([loadBanks(), loadBankHoldings(due)]);
   await settleBankMatches();
   // Connected but never read, because the page went away during the first read,
   // which takes up to a minute. Practice banks too: left out, one that was cut
   // short stayed empty for good while its card said it worked.
   const unread = bankConnections.filter((c) => c.status === "active" && !c.last_synced_at);
   for (const c of unread) await firstBankRead(c.id);
-  if (unread.length) { await loadBanks(); await settleBankMatches(); }
+  if (unread.length) { await loadBanks(); await settleBankMatches(); await loadBankHoldings(unread); }
   // A sign-in finished after this page was closed still has to be collected.
   const open = bankConnections.find((c) => c.status === "linking" && Date.now() - Date.parse(c.created_at) < 6 * 3600_000);
   if (open && !bankConnectOpen()) {
     const { data } = await bankApi("finish", { id: open.id });
-    if (data?.state === "connected") { await bankApi("sync", { id: open.id }); await loadBanks(); }
+    if (data?.state === "connected") { await bankApi("sync", { id: open.id }); await loadBanks(); await loadBankHoldings([open]); }
   }
+}
+
+// The database has already made each matched investment account the same as
+// the institution's list. This is the app catching up with it.
+async function loadBankHoldings(read) {
+  if (!read.some((c) => c.kind === "investments")) return;
+  await loadAssets();
+  await syncHoldingsIntoWatchlist();
+  if (pricesGood()) await syncAllParentAssetValues();
+  renderInvestments();
+  renderNetWorth();
 }
 
 // The first read of a new connection. The provider needs up to a minute to
@@ -14679,9 +14734,10 @@ $("bankCheckBtn").onclick = async () => {
     notReady ||= r.data?.state === "getting_ready";
   }
   await loadBanks();
+  await loadBankHoldings(live);
   await settleBankMatches();
   if (problem) return toast(problem, "error");
-  if (notReady) return toast("Your bank is still getting your purchases ready. Try again in a few minutes.");
+  if (notReady) return toast("Your bank is still getting your accounts ready. Try again in a few minutes.");
   const now = bankList().fresh.length;
   toast(now > before ? `${now - before} new to look through` : now ? "Nothing new since last time" : "Nothing new to add");
 };
@@ -14689,6 +14745,8 @@ $("bankCheckBtn").onclick = async () => {
 // ---- The card on Log, and its rows in Finish setting up
 function renderBanks() {
   renderBankCard();
+  // Holdings are drawn differently once a connection keeps them.
+  if (bankAccounts.some((b) => b.asset_id)) renderInvestments();
   renderSetupStrip();
 }
 // Also drawn with the net worth figure, since each account's line compares the
@@ -14705,6 +14763,7 @@ function renderBankCard() {
   $("bankStartCard").classList.toggle("hidden", !start);
   $("bankConnectBtn").classList.toggle("hidden", start);
   $("banksCard").classList.toggle("hidden", !bankAllowed || !(live.length || failed));
+  $("investConnectBtn").classList.toggle("hidden", !bankAllowed || failed);
   if (!bankAllowed || failed) return;
   const list = bankList();
   const waiting = list.fresh.length + list.changes.length;
@@ -14736,12 +14795,27 @@ function bankConnectionHtml(c, list) {
   </div>`;
 }
 
+// An investment account's line: which one here it keeps, and anything its list
+// has that this app can't hold, or its total has that the list does not.
+function bankInvestmentSays(b, change) {
+  const asset = bankAssetOf(b);
+  if (!asset) return { says: `Not matched to an account yet. ${change("Choose")}`, off: "" };
+  const { left, short } = holdingsCheck(b);
+  const where = esc(bankConnectionOf(b)?.institution || "it");
+  const notes = [];
+  if (left.length) notes.push(`${left.length === 1 ? "One thing" : `${left.length} things`} on its list can't be kept here (${esc(nameList(left.map((h) => h.name || "unnamed")))}), because ${left.length === 1 ? "it is" : "they are"} owed or not in US dollars.`);
+  else if (short != null) notes.push(short > 0 ? `${where} says it is worth ${fmt(short)} more than the things it lists add up to. What you see here is only what it lists.` : `The things ${where} lists add up to ${fmt(-short)} more than the total it gives.`);
+  if (!bankKeeperOf(asset.id)) notes.push("Its holdings have not come through, so what you have here is unchanged.");
+  return { says: `Keeps ${esc(asset.name)} up to date. ${change("Change")}`, off: notes.map((n) => `<p class="text-sm">${n}</p>`).join("") };
+}
+
 function bankAccountHtml(b, list) {
   const account = bankAccountOf(b);
   const change = (word) => `<button type="button" class="link-action" data-bank-change="${esc(b.id)}" aria-label="${word} where ${esc(bankAccountName(b))} goes">${word}</button>`;
   let says, off = "";
   if (b.currency && b.currency !== "USD") says = "Not in US dollars, so it can't be used here";
   else if (b.left_out) says = `Not used. ${change("Use it")}`;
+  else if (b.side === "invest") ({ says, off } = bankInvestmentSays(b, change));
   else if (!account && bankStillReading(b)) says = "Added. Its purchases are still being fetched, which can take a few minutes.";
   else if (!account) says = `Not matched to an account yet. ${change("Choose")}`;
   else {
@@ -14782,7 +14856,7 @@ function bankSetupItems() {
     items.push({
       key: `banksignin:${again.id.slice(0, 8)}:${localDateISO().slice(0, 7)}`,
       title: `${again.institution || "Your bank"} needs you to sign in again`,
-      detail: "New purchases can't be read until you do. Banks ask for this now and then.",
+      detail: `${again.kind === "investments" ? "What you hold" : "New purchases"} can't be read until you do. Banks ask for this now and then.`,
       action: "Sign in again",
       run: () => openBankConnect(again.id),
     });
@@ -14813,22 +14887,34 @@ function bankSetupItems() {
 
 // ---- Connecting: the sign-in happens on the provider's page
 // `pick` with a connection adds an account to it instead of just signing in.
-async function openBankConnect(againId = null, pick = false) {
+async function openBankConnect(againId = null, pick = false, kind = null) {
+  // What is asked for decides which companies are listed on the sign-in page,
+  // so a new connection starts by asking.
+  const choosing = !againId && !kind;
+  $("bankKindChoice").classList.toggle("hidden", !choosing);
+  $("bankConnectStatus").classList.toggle("hidden", choosing);
+  if (choosing) {
+    bankLinking = null;
+    $("bankConnectTitle").textContent = "Connect an account";
+    $("bankConnectLead").textContent = "What do you want to connect?";
+    for (const id of ["bankConnectLink", "bankConnectDone", "bankPracticeNote"]) $(id).classList.add("hidden");
+    return openModal("bankConnectModal");
+  }
   const c = againId ? bankConnections.find((x) => x.id === againId) : null;
   const have = c ? [] : bankConnections.filter((x) => bankLive(x) && !bankPractice(x) && x.institution).map((x) => x.institution);
   bankLinking = null;
-  $("bankConnectTitle").textContent = pick ? `Add an account at ${c?.institution || "your bank"}` : c ? `Sign in to ${c.institution || "your bank"} again` : "Connect a bank";
+  $("bankConnectTitle").textContent = pick ? `Add an account at ${c?.institution || "your bank"}` : c ? `Sign in to ${c.institution || "your bank"} again` : kind === "investments" ? "Connect investments" : "Connect a bank or card";
   $("bankConnectLead").textContent = pick
     ? "Sign in and tick the card or account to add. Leave the ones you already use ticked, or the app stops getting them. This uses the same connection, not another one."
     : c
     ? "Your bank asks for this now and then. It uses the same connection, not another one."
-    : `You sign in on a page run by ${BANK_SERVICE.name}, the company that reads the bank for the app, or on your bank's own page. This app never sees your password, and it can only read your transactions. It can't move money.${have.length ? ` For another card or account at ${nameList(have)}, close this and press Add an account instead, which doesn't use up a connection.` : ""}`;
+    : `You sign in on a page run by ${BANK_SERVICE.name}, the company that reads the bank for the app, or on your bank's own page. This app never sees your password, and it can only read ${kind === "investments" ? "what you hold and spend. It can't buy, sell or move money. If your card or cash account is there too, tick those as well." : "your transactions. It can't move money."}${have.length ? ` For another card or account at ${nameList(have)}, close this and press Add an account instead, which doesn't use up a connection.` : ""}`;
   $("bankConnectLink").classList.add("hidden");
   $("bankConnectDone").classList.add("hidden");
   $("bankPracticeNote").classList.add("hidden");
   $("bankConnectStatus").textContent = "Getting the sign-in page ready...";
   openModal("bankConnectModal");
-  const { data, problem } = await bankApi("start", againId ? { id: againId, pick } : {});
+  const { data, problem } = await bankApi("start", againId ? { id: againId, pick } : { kind });
   const href = safeHref(data?.url);
   if (problem || !href) { $("bankConnectStatus").textContent = problem || BANK_PROBLEMS.busy; return; }
   bankLinking = { id: data.id, again: !!againId, pick, had: new Set(bankAccounts.filter((b) => b.connection_id === data.id).map((b) => b.id)) };
@@ -14848,6 +14934,9 @@ async function openBankConnect(againId = null, pick = false) {
 }
 $("bankConnectBtn").onclick = () => openBankConnect();
 $("bankStartBtn").onclick = () => openBankConnect();
+$("investConnectBtn").onclick = () => openBankConnect(null, false, "investments");
+$("bankKindBank").onclick = () => openBankConnect(null, false, "bank");
+$("bankKindInvest").onclick = () => openBankConnect(null, false, "investments");
 $("bankConnectClose").onclick = () => closeModal("bankConnectModal");
 $("bankConnectDone").onclick = () => finishBankConnect(true);
 const bankConnectOpen = () => bankLinking && !$("bankConnectModal").classList.contains("hidden");
@@ -14879,10 +14968,11 @@ async function finishBankConnect(asked) {
     }
     bankLinking = null;
     await loadBanks();
-    if (state !== "done") return say(problem || "Connected. Your bank is still getting your purchases ready, so they will appear here later.");
+    if (state !== "done") return say(problem || "Connected. Your accounts are still being got ready, so they will appear here later.");
     await settleBankMatches();
+    if (again) await loadBankHoldings(bankConnections.filter((c) => c.id === id));
     closeModal("bankConnectModal");
-    const unmatched = bankUnmatched().filter((b) => again || b.connection_id === id || !bankAccountOf(b));
+    const unmatched = bankUnmatched().filter((b) => again || b.connection_id === id || !bankPlaceOf(b));
     if (unmatched.length) openBankMatch(unmatched);
     else toast(again ? "Signed in again" : "Bank connected");
   } finally {
@@ -14906,7 +14996,7 @@ async function finishBankAdd(say) {
     added = bankAccounts.filter((b) => b.connection_id === id && !had.has(b.id));
     if (added.length ? !added.some(bankStillReading) : i >= 2) break;
   }
-  const gone = shared ? bankAccounts.filter((b) => b.connection_id === id && b.account_id && !shared.includes(b.bank_ref)) : [];
+  const gone = shared ? bankAccounts.filter((b) => b.connection_id === id && (b.account_id || b.asset_id) && !shared.includes(b.bank_ref)) : [];
   if (gone.length) return say(`${nameList(gone.map(bankAccountName))} was unticked, so the app no longer gets it. Open the page again and tick it as well.`);
   if (!bankConnectOpen()) return;
   if (!added.length) return say("No new account has come through yet. If you have ticked it on the sign-in page, wait a minute, then press I have signed in.");
@@ -14922,13 +15012,15 @@ async function finishBankAdd(say) {
 function openBankMatch(list) {
   bankMatching = list;
   $("bankMatchList").innerHTML = list.map((b) => {
-    const options = possibleAccounts(b, accounts, bankInUse());
-    const chosen = bankAccountOf(b)?.id || likelyAccount(b, bankConnectionOf(b)?.institution, options)?.id || "new";
+    const invest = b.side === "invest", from = bankConnectionOf(b)?.institution;
+    const options = invest ? possibleInvestments(b, allInvestmentAssets().filter((a) => !a.parent_asset_id), bankInUse()) : possibleAccounts(b, accounts, bankInUse());
+    const chosen = bankPlaceOf(b)?.id ?? (invest ? suggestInvestment(b, from, options) : likelyAccount(b, from, options)?.id ?? "new");
     const opt = (value, label) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(label)}</option>`;
     return `<div class="checkin-item">
       <label for="bankmatch-${esc(b.id)}">${esc(bankAccountName(b))}<small>${b.bank_balance == null ? "" : `The bank says ${fmt(b.bank_balance)}${b.side === "debt" ? " owed" : ""}`}</small></label>
       <select id="bankmatch-${esc(b.id)}">
-        ${options.map((a) => opt(a.id, acctLabel(a))).join("")}
+        ${chosen ? "" : opt("", "Is it one of these?")}
+        ${options.map((a) => opt(a.id, invest ? `${a.name} (${ASSET_TYPE_LABEL[a.type] || a.type})` : acctLabel(a))).join("")}
         ${opt("new", "Add it as a new account")}
         ${opt("none", "Don't use this one")}
       </select>
@@ -14937,6 +15029,15 @@ function openBankMatch(list) {
   openModal("bankMatchModal");
 }
 $("bankMatchClose").onclick = () => closeModal("bankMatchModal");
+
+// A new investment account: one asset, which its holdings then go under.
+async function openInvestmentForBank(b) {
+  const type = newInvestmentType(b), id = crypto.randomUUID();
+  let name = `${String(bankConnectionOf(b)?.institution || "").replace(/ Investments$/i, "") || "My"} ${ASSET_TYPE_LABEL[type]}`;
+  if (assets.some((a) => !a.parent_asset_id && a.name === name)) name += ` ${b.mask || assets.length}`;
+  const { message } = await moneyTx([{ op: "insert", table: "assets", row: { id, name: name.slice(0, 200), type, value: 0 } }]);
+  return message ? { message } : { id };
+}
 
 // A new account for one at the bank: the same transaction Add account makes.
 async function openAccountForBank(b) {
@@ -14958,13 +15059,43 @@ async function openAccountForBank(b) {
 
 $("bankMatchSave").onclick = async () => {
   const picks = bankMatching.map((b) => ({ b, field: `bankmatch-${b.id}`, value: $(`bankmatch-${b.id}`).value }));
-  const twice = picks.find((p, i) => !["new", "none"].includes(p.value) && picks.findIndex((q) => q.value === p.value) !== i);
+  const twice = picks.find((p, i) => p.value && !["new", "none"].includes(p.value) && picks.findIndex((q) => q.value === p.value) !== i);
   if (twice) {
     flagField(twice.field, "Two bank accounts can't go into the same account here.");
     return toast("Pick a different account for each", "error");
   }
+  const unsaid = picks.filter((p) => !p.value).map((p) => p.field);
+  if (unsaid.length) {
+    flagField(unsaid, "Say whether it is one you already have here. Adding it again would count the money twice.");
+    return toast("Choose where each one goes", "error");
+  }
+  // Said first, because what someone typed in goes when its place is taken by
+  // the institution's own list.
+  for (const { b, value } of picks) {
+    if (b.side !== "invest" || ["new", "none"].includes(value) || value === b.asset_id) continue;
+    const going = typedInOnly(b, assets.filter((a) => a.parent_asset_id === value));
+    if (!going.length) continue;
+    const from = bankConnectionOf(b)?.institution || "The company";
+    const why = b.holdings.length ? `${from} doesn't list ${nameList(going.map((a) => a.name))} in ${bankAccountName(b)}` : `${from} only gives one total for ${bankAccountName(b)}, not what is in it`;
+    if (!(await confirmModal(`${why}, so ${going.length === 1 ? "it comes" : `those ${going.length} come`} out of ${assets.find((a) => a.id === value)?.name}. After that it always shows what ${from} says.`,
+      { title: "Replace what you typed in?", confirmLabel: "Replace" }))) return;
+  }
   const matched = [];
   for (const { b, field, value } of picks) {
+    if (b.side === "invest") {
+      const made = value === "new" ? await openInvestmentForBank(b) : { id: value === "none" ? null : value };
+      if (made.message) { flagField(field, made.message); return toast(made.message, "error"); }
+      if (value === "new") $(field).add(new Option("The account just added", made.id, true, true));
+      let { error } = await sb.from("bank_accounts").update({ asset_id: made.id, left_out: value === "none" }).eq("id", b.id);
+      if (!error && made.id) ({ error } = await sb.rpc("bank_apply_holdings", { p_bank_account: b.id }));
+      if (error) {
+        const said = error.code === "23505" ? "That account is already kept up to date by another one." : dbMessage(error);
+        flagField(field, said);
+        await Promise.all([loadAssets(), loadBanks()]);
+        return toast(said, "error");
+      }
+      continue;
+    }
     let account_id = null;
     if (value === "new") {
       const made = await openAccountForBank(b);
@@ -14990,6 +15121,7 @@ $("bankMatchSave").onclick = async () => {
     if (account_id) matched.push(b.id);
   }
   await loadAccounts(); await Promise.all([loadAssets(), loadDebts(), loadAccountActivity(), loadBanks()]);
+  if (picks.some(({ b }) => b.side === "invest")) await loadBankHoldings([{ kind: "investments" }]);
   await settleBankMatches();
   const refusals = [];
   for (const id of matched) {
@@ -15001,7 +15133,7 @@ $("bankMatchSave").onclick = async () => {
   renderBanks();
   closeModal("bankMatchModal");
   if (refusals.length) return toast(`Matched, but a balance could not be set. ${refusals[0]}`, "error");
-  toast(matched.length ? "Matched, and set to what your bank says" : "Saved");
+  toast(matched.length || picks.some(({ b, value }) => b.side === "invest" && value !== "none") ? "Matched, and set to what your bank says" : "Saved");
   if (bankList().earlier.length) openBankReview();
 };
 
@@ -15274,12 +15406,13 @@ async function disconnectBank(id) {
   if (!c) return;
   const name = c.institution || "this bank";
   const ok = await confirmModal(
-    `The app stops reading ${name}, and anything still waiting to be added goes. Purchases already added stay in your records.${c.environment === "production" ? " This does not give back one of the 10 free connections." : ""}`,
+    `The app stops reading ${name}, and anything still waiting to be added goes. ${c.kind === "investments" ? "Your holdings stay as they are now, and are yours to update from then on." : "Purchases already added stay in your records."}${c.environment === "production" ? " This does not give back one of the 10 free connections." : ""}`,
     { title: `Disconnect ${name}?`, confirmLabel: "Disconnect" });
   if (!ok) return;
   const { data, problem } = await bankApi("remove", { id });
   if (problem) return toast(problem, "error");
   await loadBanks();
+  await loadBankHoldings([c]);
   toast(data.told_bank ? "Disconnected" : `Disconnected here, but ${BANK_SERVICE.name} could not be told. Remove it at ${BANK_SERVICE.manage} as well.`, data.told_bank ? "info" : "error");
 }
 
@@ -16030,7 +16163,7 @@ $("exportLogBtn").onclick = () => exportPage(
     // headline in the file is the one on the card rather than a second
     // total summed from the rows below it.
     netWorth: computeNetWorth(netWorthAssets(), countableDebts()),
-    banks: bankInUse().map((b) => ({ bank: bankConnectionOf(b)?.institution, name: bankAccountName(b), account_id: b.account_id, balance: b.bank_balance })),
+    banks: bankInUse().map((b) => ({ bank: bankConnectionOf(b)?.institution, name: bankAccountName(b), account_id: b.account_id, keeps: bankAssetOf(b)?.name, balance: b.bank_balance })),
   }, acctName),
   allExpenses.length || accountActivity.length || subscriptions.length || accounts.length
     || assets.length || debts.length || incomeSources.length,
@@ -16079,7 +16212,14 @@ $("exportInvestBtn").onclick = async () => {
       // its ticker, so without this the file's Account column read "AAPL"
       // beside a Symbol column that also read "AAPL", and never said where
       // the position is held.
-      const holdings = exportOrderedHoldings(investmentHoldings(allInvestmentAssets(), pricedAssetFindings()))
+      // Cash, a bond or a whole plan read from a connected account has no
+      // ticker, and the file has to add up to the total above it all the same.
+      const mine = allInvestmentAssets();
+      const noTicker = mine.filter((a) => a.bank_ref && !a.price_symbol).map((a) => {
+        const costBasis = a.purchase_price == null ? null : Number(a.purchase_price), currentValue = Number(a.value);
+        return { asset: a, symbol: a.name, quantity: a.quantity, latestPrice: null, currentValue, costBasis, gainLoss: costBasis == null ? null : Math.round((currentValue - costBasis) * 100) / 100 };
+      });
+      const holdings = exportOrderedHoldings([...investmentHoldings(mine, pricedAssetFindings()), ...noTicker])
         .map((h) => {
           const parent = h.asset?.parent_asset_id ? assets.find((a) => a.id === h.asset.parent_asset_id) : null;
           return { ...h, accountName: (parent || h.asset || {}).name || "" };
@@ -16093,7 +16233,9 @@ $("exportInvestBtn").onclick = async () => {
         // card's own call got on 2026-09-09 and this one was missed by. Raw
         // assets puts an archived account's whole limit group in the file,
         // stating a retirement account the card treats as gone.
-        limits: contributionLimitUsage(allInvestmentAssets(), accountActivity.filter((a) => a.kind === "contribution"), CONTRIBUTION_LIMIT_GROUPS),
+        // One with an account whose payments in aren't read is left out: the
+        // card says why its figure is short, and a cell in a file can't.
+        limits: yearlyLimits().filter((g) => !g.unseen),
         targets: allocationVsTarget(countable, holdings, investmentTargets),
         dayRecaps: portfolioRecaps,
       });

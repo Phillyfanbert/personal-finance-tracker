@@ -36,6 +36,9 @@
 --   J  connected banks (98): only someone on the list can connect one, each
 --      person sees only their own, a check left behind by another device saves
 --      nothing, and a purchase from the bank is added once or not at all.
+--   K  investments from a connected account (99): the account becomes what the
+--      institution lists, all of it or none, and an answer that says nothing
+--      changes nothing.
 --   I  trips (96, 97): a tag on an expense and the amount as paid abroad, a
 --      trip only its owner can see or tag, no mistyped year, and deleting a
 --      trip with its expenses and undoing it, each as one transaction.
@@ -53,6 +56,7 @@ declare
   other uuid; o_acct uuid; o_exp uuid; newcomer uuid := gen_random_uuid();
   dict text[]; n_exp uuid;
   b_conn uuid; b_acc uuid; b_tx uuid; b_exp uuid := gen_random_uuid(); b_asset uuid; b_mine uuid; slots int;
+  k_top uuid; k_old uuid; k_plan uuid; k_list jsonb; o_asset uuid;
   o_trip uuid; t1 uuid; t_exp uuid; t_row jsonb; t_exp_row jsonb;
   r jsonb;
   v numeric;
@@ -70,6 +74,7 @@ begin
   if n = 1 then passed := passed + 1; else failed := failed || 'G1 a new sign-in account did not get a profile'::text; end if;
   -- Another person's account and purchase, for G3 and G4 below.
   other := newcomer;
+  insert into public.assets (user_id, name, type, value) values (other, 'Theirs', 'brokerage', 1) returning id into o_asset;
   insert into public.accounts (user_id, name, type, bank_name) values (other, 'Theirs', 'debit', 'ZZ test') returning id into o_acct;
   insert into public.expenses (user_id, amount, category, payment_type, description) values (other, 50, 'Food', 'cash', 'ZZ test theirs') returning id into o_exp;
   insert into public.trips (user_id, name, start_date) values (other, 'ZZ test their trip', current_date) returning id into o_trip;
@@ -682,6 +687,81 @@ begin
   if (select count(*) from bank_transactions where bank_account_id = b_acc) = 1
     and exists (select 1 from bank_transactions where id = b_tx and amount = 40 and changed_to = 44 and status = 'added' and expense_id is null)
     then passed := passed + 1; else failed := failed || 'J6 a change by the bank was not kept as it should be'::text; end if;
+
+  -- ---- K. Investments from a connected account (99) ------------------------
+
+  insert into bank_connections (environment, kind, sealed, status) values ('sandbox', 'investments', 'v1.zz', 'active') returning id into b_conn;
+  insert into assets (name, type, value) values ('ZZ test brokerage', 'brokerage', 900) returning id into k_top;
+  insert into assets (name, type, value, price_symbol, quantity, purchase_price, parent_asset_id, investment_bucket) values
+    ('ZZKA', 'brokerage', 500, 'ZZKA', 10, 450, k_top, 'Other') returning id into k_old;
+  insert into assets (name, type, value, price_symbol, quantity, purchase_price, parent_asset_id) values ('ZZKGONE', 'brokerage', 400, 'ZZKGONE', 1, 400, k_top);
+  k_list := '[{"ref":"s1","symbol":"zzka","name":"ZZ A Inc","kind":"stock","quantity":10,"cost":null,"value":620,"currency":"USD"},
+              {"ref":"s2","symbol":"ZZKB","name":"ZZ B Fund","kind":"fund","quantity":2.5,"cost":100,"value":110.456,"currency":"USD"},
+              {"ref":"s3","symbol":null,"name":"ZZ Cash","kind":"cash","quantity":null,"cost":null,"value":75,"currency":"USD"},
+              {"ref":"s4","symbol":null,"name":"ZZ Margin","kind":"cash","quantity":null,"cost":null,"value":-300,"currency":"USD"},
+              {"ref":"s5","symbol":"ZZKE","name":"ZZ Euro","kind":"stock","quantity":1,"cost":1,"value":50,"currency":"EUR"}]';
+  -- K1. Nothing is touched until the account is matched to one here.
+  perform bank_sync_store(b_conn, null, null, 0, jsonb_build_array(jsonb_build_object('bank_ref', 'inv', 'name', 'ZZ', 'side', 'invest', 'subtype', 'brokerage', 'balance', 505.46, 'holdings', k_list)), '[]', '[]');
+  select id into b_acc from bank_accounts where connection_id = b_conn;
+  if (select count(*) from assets where parent_asset_id = k_top and bank_ref is null) = 2 then passed := passed + 1; else failed := failed || 'K1 holdings changed before the account was matched'::text; end if;
+  -- K2. Matched, it becomes the institution's list: a row already here keeps
+  -- its place, its group and a cost the institution does not give.
+  update bank_accounts set asset_id = k_top where id = b_acc;
+  n := bank_apply_holdings(b_acc);
+  if n = 4 and (select count(*) from assets where parent_asset_id = k_top) = 3
+    and exists (select 1 from assets where id = k_old and bank_ref = 's1' and value = 620 and purchase_price = 450 and investment_bucket = 'Other' and price_symbol = 'ZZKA')
+    and exists (select 1 from assets where parent_asset_id = k_top and bank_ref = 's2' and value = 110.46 and quantity = 2.5 and purchase_price = 100 and type = 'brokerage')
+    and exists (select 1 from assets where parent_asset_id = k_top and bank_ref = 's3' and name = 'ZZ Cash' and price_symbol is null and investment_bucket = 'Cash')
+    then passed := passed + 1; else failed := failed || format('K2 the account does not match the institution''s list (%s changes)', n); end if;
+  if bank_apply_holdings(b_acc) = 0 then passed := passed + 1; else failed := failed || 'K2 the same list again changed something'::text; end if;
+  -- K3. A list that could not be read, or came back empty while there is still
+  -- money in the account, changes nothing.
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"inv","side":"invest","balance":600}]', '[]', '[]');
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"inv","side":"invest","balance":600,"holdings":[]}]', '[]', '[]');
+  if (select count(*) from assets where parent_asset_id = k_top) = 3 then passed := passed + 1; else failed := failed || 'K3 an empty answer emptied the account'::text; end if;
+  -- K4. A new value for something with no price symbol is not history; a new
+  -- number of shares is, and a cost for the old number is not kept for it.
+  select count(*) into n from record_history where user_id = uid;
+  perform bank_sync_store(b_conn, null, null, 0, jsonb_build_array(jsonb_build_object('bank_ref', 'inv', 'side', 'invest', 'balance', 600, 'holdings', jsonb_set(k_list, '{2,value}', '80'))), '[]', '[]');
+  if (select value from assets where parent_asset_id = k_top and bank_ref = 's3') = 80 and (select count(*) from record_history where user_id = uid) = n
+    then passed := passed + 1; else failed := failed || 'K4 a value the institution keeps up to date was saved as history'::text; end if;
+  perform bank_sync_store(b_conn, null, null, 0, jsonb_build_array(jsonb_build_object('bank_ref', 'inv', 'side', 'invest', 'balance', 600, 'holdings', jsonb_set(k_list, '{0,quantity}', '11'))), '[]', '[]');
+  if exists (select 1 from assets where id = k_old and quantity = 11 and purchase_price is null) and (select count(*) from record_history where user_id = uid) > n
+    then passed := passed + 1; else failed := failed || 'K4 a changed number of shares was not kept as it should be'::text; end if;
+  -- K5. More tickers than an account may follow: every position is still
+  -- there, and the ones past the limit simply have no live price.
+  begin
+    perform bank_sync_store(b_conn, null, null, 0, jsonb_build_array(jsonb_build_object('bank_ref', 'inv', 'side', 'invest', 'balance', 600, 'holdings',
+      (select jsonb_agg(jsonb_build_object('ref', 'm' || g, 'symbol', 'ZZM' || g, 'name', 'ZZ many', 'kind', 'stock', 'quantity', 1, 'cost', 1, 'value', g)) from generate_series(1, 70) g))), '[]', '[]');
+    if (select count(*) from assets where parent_asset_id = k_top) = 70 and (select count(price_symbol) from assets where parent_asset_id = k_top) between 1 and 50
+      and (select price_symbol from assets where parent_asset_id = k_top and bank_ref = 'm70') = 'ZZM70'
+      then passed := passed + 1; else failed := failed || 'K5 a large account was not stored as it should be'::text; end if;
+  exception when others then failed := failed || format('K5 a large account was refused: %s', sqlerrm); end;
+  -- K6. An investment account feeds an asset, one only, and never another
+  -- person's.
+  begin
+    update bank_accounts set account_id = b_mine where id = b_acc;
+    failed := failed || 'K6 an investment account was matched to a spending account'::text;
+  exception when check_violation then passed := passed + 1; end;
+  begin
+    update bank_accounts set asset_id = o_asset where id = b_acc;
+    failed := failed || 'K6 a connected account was matched to another person''s asset'::text;
+  exception when others then
+    if sqlerrm = 'money_not_yours' then passed := passed + 1; else failed := failed || format('K6 wrong error %s', sqlerrm); end if;
+  end;
+  -- K7. A plan that gives only a total is one line worth that total, and the
+  -- balance check has nothing to say about it.
+  insert into assets (name, type, value) values ('ZZ test plan', 'traditional_401k', 100) returning id into k_plan;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","name":"ZZ plan","side":"invest","subtype":"401k","balance":5000,"holdings":[]}]', '[]', '[]');
+  update bank_accounts set asset_id = k_plan where bank_ref = 'plan' and connection_id = b_conn;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","name":"ZZ plan","side":"invest","subtype":"401k","balance":5200,"holdings":[]}]', '[]', '[]');
+  if (select count(*) from assets where parent_asset_id = k_plan and bank_ref = 'whole' and value = 5200) = 1
+    and not exists (select 1 from reconcile_balances() where balance_id in (k_plan, k_top))
+    then passed := passed + 1; else failed := failed || 'K7 a plan with only a total was not kept as one line'::text; end if;
+  -- K8. Letting go of the connection leaves everything it brought, and leaves
+  -- it the person's own.
+  delete from bank_connections where id = b_conn;
+  if (select count(*) from assets where parent_asset_id = k_top and bank_ref is null) = 70 then passed := passed + 1; else failed := failed || 'K8 disconnecting removed holdings'::text; end if;
 
   -- G2. The newcomer, signed in, sees none of anyone else's choices: of the
   -- per-symbol market data only the shared rows for the public list, and no

@@ -48,8 +48,8 @@ export const TOUR_STEPS = {
       // Dropped once a bank is connected, and for accounts that can't connect
       // one: the card is hidden for both.
       target: "bankStartCard",
-      title: "Connecting your bank",
-      body: "Press this to sign in to your bank or card, and the app reads new purchases for you. They wait in a list, and nothing counts until you save it. It can only read, so it can never move your money.",
+      title: "Connecting your accounts",
+      body: "Press this to sign in to your bank, card or investments, and the app reads them for you. New purchases wait in a list, and nothing counts until you save it. What you have invested updates by itself. It can only read, so it can never move your money.",
       placement: "bottom",
     },
     {
@@ -78,8 +78,8 @@ export const TOUR_STEPS = {
       // The other half of bankStartCard's step: shown once one is connected.
       target: "banksCard",
       subtab: "logSubSpending",
-      title: "Purchases from your bank",
-      body: "Your connected banks. New purchases wait in a list, and nothing counts until you save it. Connect adds another bank or card.",
+      title: "Your connected accounts",
+      body: "The banks, cards and investments the app reads for you. New purchases wait in a list, and nothing counts until you save it. Connect adds another.",
       placement: "top",
     },
     {

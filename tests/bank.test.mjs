@@ -4,10 +4,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { investmentHoldings, portfolioTotals } from "../app/investments.js";
 import { APP, read, slice, evaluate } from "./source.mjs";
 import {
   kindOf, suggestCategory, sameName, possibleAccounts, likelyAccount, newAccountType, sortBankRows,
   otherAccounts, defaultChoice, choicesFor, expectedBalance, bankAlreadyHas,
+  newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck,
 } from "../app/bank.js";
 
 const CHK = { id: "chk", name: "Checking", bank_name: "Oakline Bank", type: "debit", linked_asset_id: "a1" };
@@ -323,7 +325,7 @@ test("98 keeps each person's bank to themselves, and only the server decides who
 });
 
 test("the app never asks for the locked key, and nothing from a practice bank reaches real records", () => {
-  assert.match(APP, /const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,pending_count,last_synced_at,created_at";/);
+  assert.match(APP, /const BANK_CONNECTION_COLUMNS = "id,environment,kind,status,institution,pending_count,last_synced_at,created_at";/);
   assert.match(APP, /const USER_DATA_COLUMNS = \{ bank_connections: BANK_CONNECTION_COLUMNS \};/);
   assert.doesNotMatch(APP, /sealed["',]/);
   assert.match(APP, /const bankInUse = \(\) => bankAccounts\.filter\(\(b\) => !b\.left_out && [^;]*!bankPractice\(/);
@@ -399,7 +401,7 @@ test("a connection whose first read was cut short is read on the next load, prac
     const asked = [];
     await evaluate(code, {
       bankConnections: conns, BANK_CHECK_EVERY_MS: 3600_000, location: { hostname: "app.example" },
-      setTimeout: (fn) => fn(), loadBanks: async () => {}, settleBankMatches: async () => {}, bankConnectOpen: () => false,
+      setTimeout: (fn) => fn(), loadBanks: async () => {}, loadBankHoldings: async () => {}, settleBankMatches: async () => {}, bankConnectOpen: () => false,
       bankApi: async (_, { id }) => { asked.push(id); return { data: { state: answers[id]?.shift() || "done" } }; },
     }, ["checkBanksIfDue"]).checkBanksIfDue();
     return asked;
@@ -492,4 +494,87 @@ test("adding an account finds it, says when there is none, and says when one was
   assert.equal(none.reads, 3);
   assert.match((await run([{ accounts: [card(false)], shared: ["card"] }])).said, /Checking was unticked/);
   assert.equal((await run([{ problem: "It broke" }])).said, "It broke");
+});
+
+// ---- investment accounts ----------------------------------------------------------
+
+const H = (over = {}) => ({ ref: "s1", symbol: "ZZA", name: "Made Up Co", kind: "stock", quantity: 2, cost: 50, value: 100, currency: "USD", ...over });
+
+test("an investment account goes to one of the same kind at the same company, or a new one", () => {
+  const tops = [{ id: "a", type: "brokerage", name: "Fidelity Brokerage" }, { id: "b", type: "roth_ira", name: "Fidelity Roth IRA" }, { id: "c", type: "brokerage", name: "Northstar" }];
+  const roth = { id: "x", side: "invest", subtype: "roth" };
+  assert.equal(suggestInvestment(roth, "Fidelity", tops), "b");
+  assert.equal(suggestInvestment({ subtype: "401k" }, "Fidelity", tops), "new", "none of that kind here");
+  assert.equal(suggestInvestment({ subtype: "brokerage" }, "Oakline", tops), "", "it may be one of those under another name, and a second one would count twice");
+  assert.equal(suggestInvestment({ subtype: "brokerage" }, "Fidelity", [...tops, { id: "d", type: "brokerage", name: "Fidelity Other" }]), "", "two could be it, so it is asked");
+  assert.equal(suggestInvestment(roth, "Fidelity", [{ id: "old", type: "ira", name: "My IRA" }]), "", "an IRA from before the kinds were split");
+  assert.deepEqual(possibleInvestments(roth, tops, [{ id: "y", asset_id: "a" }, { id: "x", asset_id: "b" }]).map((a) => a.id), ["b", "c"]);
+  for (const [subtype, type] of [["403B", "plan_403b"], ["529", "plan_529"], ["401k", "traditional_401k"], ["something new", "brokerage"], [null, "brokerage"]]) assert.equal(newInvestmentType({ subtype }), type);
+  // Every type it can open has to be one the app knows.
+  const types = new Set([...slice(APP, "const ACCOUNT_TYPES = {", "\n};\n").matchAll(/^\s+(\w+):\s+\{ label/gm)].map((m) => m[1]));
+  for (const type of Object.values(evaluate(slice(read("app/bank.js"), "const INVESTMENT_TYPE = {", "\n};\n") + "\n};\n", {}, ["INVESTMENT_TYPE"]).INVESTMENT_TYPE)) assert.ok(types.has(type), type);
+});
+
+test("what someone typed in is named before their own list is replaced", () => {
+  const typed = [{ name: "ZZA", price_symbol: "zza" }, { name: "ZZOLD", price_symbol: "ZZOLD" }, { name: "Cash", bank_ref: "s9" }];
+  assert.deepEqual(typedInOnly({ holdings: [H()] }, typed).map((a) => a.name), ["ZZOLD"]);
+  assert.equal(typedInOnly({ holdings: [] }, typed).length, 2, "a plan that gives only a total replaces them all");
+  assert.equal(typedInOnly({ holdings: null }, typed).length, 0, "nothing came through, so nothing is replaced");
+  assert.equal(typedInOnly({ holdings: [H({ currency: "EUR" })] }, typed).length, 0);
+});
+
+test("a total the list does not add up to is said, and so is what can't be kept", () => {
+  assert.equal(holdingsCheck({ bank_balance: 100.4, holdings: [H()] }).short, null, "pennies apart is the same");
+  assert.equal(holdingsCheck({ bank_balance: 350, holdings: [H()] }).short, 250);
+  assert.equal(holdingsCheck({ bank_balance: 60, holdings: [H()] }).short, -40);
+  assert.equal(holdingsCheck({ bank_balance: 60, holdings: [] }).short, null);
+  assert.deepEqual(holdingsCheck({ bank_balance: 100, holdings: [H(), H({ ref: "m", name: "Margin", value: -40 }), H({ ref: "e", name: "Euro", currency: "EUR" })] }).left.map((h) => h.name), ["Margin", "Euro"]);
+});
+
+test("a market price that can't be the same share gives way to the institution's own", () => {
+  const at = (price, day = "2031-03-10") => ({ symbol: "ZZA", price, found_at: `${day}T18:00:00Z` });
+  const row = { id: "h", price_symbol: "ZZA", quantity: 10, value: 1000, purchase_price: 900, bank_ref: "s1" };
+  const worth = (asset, ...found) => investmentHoldings([asset], found)[0];
+  assert.equal(worth(row, at(104)).currentValue, 1040);
+  assert.equal(worth(row, at(49)).currentValue, 1000, "a share that split overnight is not half the money");
+  assert.equal(worth(row, at(4100)).currentValue, 1000);
+  assert.equal(worth(row, at(50, "2031-03-09"), at(49)).dayChange, null);
+  assert.equal(worth({ ...row, bank_ref: null }, at(49)).currentValue, 490, "one typed in has no second figure to trust");
+  // Something with no ticker still counts in the gain, and cash has none.
+  const list = [row, { id: "b", quantity: 5, value: 475.5, purchase_price: 480, bank_ref: "s2", type: "brokerage" }, { id: "c", value: 350, purchase_price: null, bank_ref: "s3", type: "brokerage" }];
+  const t = portfolioTotals(investmentHoldings(list, [at(104)]), list);
+  assert.deepEqual([t.totalValue, t.totalGainLoss], [1865.5, 135.5]);
+});
+
+test("a connected account's holdings are not the person's to edit, and nothing else is locked", () => {
+  const code = ["const bankKeeperOf =", "const bankAssetOf ="].map((s) => slice(APP, s, s.includes("Keeper") ? "\n};\n" : ";\n") + (s.includes("Keeper") ? "\n};\n" : ";\n")).join("");
+  const keeper = (over) => evaluate(code, {
+    bankInUse: () => [{ side: "invest", asset_id: "top", connection_id: "c" }], bankConnectionOf: () => ({ id: "c" }), hiddenAssetIds: () => new Set(),
+    assets: [{ id: "top" }, { id: "kid", parent_asset_id: "top", bank_ref: "s1" }], ...over }, ["bankKeeperOf"]).bankKeeperOf;
+  assert.equal(keeper({})("top").id, "c");
+  assert.equal(keeper({})("other"), undefined);
+  assert.equal(keeper({ assets: [{ id: "top" }, { id: "kid", parent_asset_id: "top" }] })("top"), undefined, "matched, but its list never came through");
+  assert.equal(keeper({ bankInUse: () => [] })("top"), undefined, "disconnected");
+  assert.match(slice(APP, "function holdingParentAssets() {", "\n}\n"), /!bankKeeperOf\(a\.id\)/);
+});
+
+test("a yearly limit is never stated for an account whose payments in are not read", () => {
+  const code = slice(APP, "function yearlyLimits(todayISO) {", "\n}\n") + "\n}\n";
+  const run = (kept) => evaluate(code, {
+    allInvestmentAssets: () => [{ id: "t", name: "Made Up Roth", type: "roth_ira" }], accountActivity: [], CONTRIBUTION_LIMIT_GROUPS: { ira: { types: ["roth_ira"] } },
+    contributionLimitUsage: () => [{ groupId: "ira", contributed: 0, limit: 7500 }], bankKeeperOf: () => kept, nameList: (n) => n.join(", ") }, ["yearlyLimits"]).yearlyLimits()[0].unseen;
+  assert.equal(run({ id: "c" }), "Made Up Roth");
+  assert.equal(run(undefined), null);
+  assert.equal(APP.split("contributionLimitUsage(").length - 1, 3 + APP.split("contributionLimitUsage()").length - 1, "one place works it out for showing, two for refusing");
+});
+
+test("99 changes only what it says in the functions it replaces", () => {
+  const sql = read("supabase/99_bank_investments.sql");
+  const fn = (text, name) => text.slice(text.indexOf(`create or replace function public.${name}(`), text.indexOf(`revoke all on function public.${name}(`));
+  const lines = (text) => text.split("\n");
+  const added = (name, from) => { const old = new Set(lines(fn(read(from), name))); return lines(fn(sql, name)).filter((l) => l.trim() && !old.has(l)); };
+  assert.deepEqual(added("record_history_write", "supabase/95_storage_limits.sql"), ["              or (new_doc ->> 'bank_ref') is not null"]);
+  assert.ok(added("bank_sync_store", "supabase/98_bank_connections.sql").every((l) => /holdings|asset_id|Only what this|left as it was|bank_balance = excluded|round\(a\.balance, 2\), now/.test(l)));
+  assert.match(sql, /function public\.bank_apply_holdings\(p_bank_account uuid\)\s+returns integer\s+language plpgsql\s+set search_path = public/, "it must run as the person asking");
+  assert.match(sql, /revoke all on function public\.bank_apply_holdings\(uuid\) from public, anon;/);
 });

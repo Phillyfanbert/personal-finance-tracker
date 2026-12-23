@@ -110,8 +110,15 @@ export function investmentHoldings(assets, priceFindings) {
       const symbol = a.price_symbol.trim().toUpperCase();
       const quantity = a.quantity != null ? Number(a.quantity) : null;
       const days = dailyFindingsForSymbol(priceFindings, symbol);
-      const latest = days.length ? days[days.length - 1][1] : null;
-      const prior = days.length > 1 ? days[days.length - 2][1] : null;
+      const found = days.length ? days[days.length - 1][1] : null;
+      // A connected account also says what it is worth there. A market price
+      // half as much again, or a third less, is not the same share: either the
+      // ticker means something else on the market, or the share has split and
+      // only one of the two knows yet. The institution's own figure stands.
+      const stated = a.bank_ref && quantity > 0 ? Number(a.value) / quantity : null;
+      const sameShare = !(stated > 0) || !found || (Number(found.price) < stated * 1.5 && Number(found.price) > stated / 1.5);
+      const latest = sameShare ? found : null;
+      const prior = sameShare && days.length > 1 ? days[days.length - 2][1] : null;
 
       const latestPrice = latest ? Number(latest.price) : null;
       // Falls back to the asset's own stored value with no live finding yet
@@ -159,7 +166,11 @@ export function portfolioTotals(holdings, investmentAssets) {
   const holdingsValue = holdings.reduce((s, h) => s + h.currentValue, 0);
   const totalValue = r2(holdingsValue + symbolLessValue);
 
-  const withCostBasis = holdings.filter((h) => h.costBasis != null);
+  // A connected account gives the cost of things with no ticker too (a bond, a
+  // fund only a workplace plan sells), so those count here as well.
+  const withCostBasis = [...holdings, ...investmentAssets
+    .filter((a) => a.bank_ref && a.purchase_price != null && !bySymbolAssetId.has(a.id))
+    .map((a) => ({ currentValue: effectiveAssetValue(a), costBasis: Number(a.purchase_price) }))].filter((h) => h.costBasis != null);
   const totalCostBasis = r2(withCostBasis.reduce((s, h) => s + h.costBasis, 0));
   const totalGainLoss = withCostBasis.length
     ? r2(withCostBasis.reduce((s, h) => s + h.currentValue, 0) - totalCostBasis)

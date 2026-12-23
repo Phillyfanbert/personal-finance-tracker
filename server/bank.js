@@ -84,10 +84,11 @@ async function start({ db, env, account, body, returnTo }) {
     const row = await connection(db, body.id);
     if (!row || !["active", "needs_sign_in"].includes(row.status)) return refuse("not_found", 404);
     if (row.environment !== plaid.environment(env)) return refuse("other_environment", 409);
-    const { url } = await plaid.startLink(env, { returnTo, key: await unseal(env, row.sealed, account, row.id), pick: body.pick === true });
+    const { url } = await plaid.startLink(env, { returnTo, key: await unseal(env, row.sealed, account, row.id), pick: body.pick === true, kind: row.kind });
     return answer({ id: row.id, url });
   }
   const environment = plaid.environment(env);
+  const kind = body.kind === "investments" ? "investments" : "bank";
   if (environment === "production" && (await db("POST", "rpc/bank_slots_used", {})) >= plaid.MAX_CONNECTIONS) return refuse("no_slots", 409);
   // A sign-in page left open is only good for half an hour, so one from
   // yesterday can never finish.
@@ -96,8 +97,8 @@ async function start({ db, env, account, body, returnTo }) {
   // Sealed before the provider is asked, so a missing secret stops here
   // rather than after the person has signed in to their bank.
   await sealingKey(env);
-  const link = await plaid.startLink(env, { returnTo });
-  await db("POST", "bank_connections", { id, environment, status: "linking", sealed: await seal(env, link.session, account, id) });
+  const link = await plaid.startLink(env, { returnTo, kind });
+  await db("POST", "bank_connections", { id, environment, kind, status: "linking", sealed: await seal(env, link.session, account, id) });
   return answer({ id, url: link.url, environment });
 }
 
@@ -127,7 +128,7 @@ async function finish({ db, env, account, body }) {
     const id = crypto.randomUUID();
     const kept = await seal(env, extra.key, account, id);
     await save(() => db("POST", "bank_connections",
-      { id, environment: row.environment, status: "active", sealed: kept, institution: extra.institution, bank_ref: extra.ref }));
+      { id, environment: row.environment, kind: row.kind, status: "active", sealed: kept, institution: extra.institution, bank_ref: extra.ref }));
   }
   return answer({ state: "connected", id: row.id });
 }
@@ -138,7 +139,7 @@ async function sync({ db, env, account, body }) {
   if (row.environment !== plaid.environment(env)) return refuse("other_environment", 409);
   let got;
   try {
-    got = await plaid.fetchChanges(env, await unseal(env, row.sealed, account, row.id), row.sync_cursor);
+    got = await plaid.fetchChanges(env, await unseal(env, row.sealed, account, row.id), row.sync_cursor, row.kind);
   } catch (err) {
     if (err instanceof ProviderError && (err.kind === "sign_in_needed" || err.kind === "gone")) {
       if (row.status !== "needs_sign_in") await db("PATCH", `bank_connections?id=eq.${row.id}`, { status: "needs_sign_in" });
@@ -153,7 +154,7 @@ async function sync({ db, env, account, body }) {
   try {
     const waiting = await db("POST", "rpc/bank_sync_store", {
       p_connection: row.id, p_from: row.sync_cursor, p_to: got.cursor, p_pending: got.pending,
-      p_accounts: got.accounts, p_changed: got.changed, p_removed: got.removed,
+      p_accounts: got.accounts.map((a) => (a.holdings ? { ...a, holdings: fewEnough(a.holdings) } : a)), p_changed: got.changed, p_removed: got.removed,
     });
     return answer({ state: "done", waiting, shared: got.shared });
   } catch (err) {
@@ -161,6 +162,22 @@ async function sync({ db, env, account, body }) {
     if (err instanceof DbError && err.said === "bank_stale") return answer({ state: "done" });
     throw err;
   }
+}
+
+// An account can hold more things than are worth a line each (one that buys a
+// whole index share by share has hundreds). Past this many, the smallest become
+// one line, so the total is still right.
+const MOST_HOLDINGS = 200;
+export function fewEnough(holdings) {
+  if (holdings.length <= MOST_HOLDINGS) return holdings;
+  const plain = (h) => h.value >= 0 && h.currency === "USD";
+  const odd = holdings.filter((h) => !plain(h)).slice(0, 50);
+  const sorted = holdings.filter(plain).sort((a, b) => b.value - a.value);
+  const rest = sorted.slice(MOST_HOLDINGS - 1);
+  if (rest.length < 2) return [...sorted, ...odd];
+  const total = (k) => (rest.some((h) => h[k] == null) ? null : rest.reduce((s, h) => s + h[k], 0));
+  return [...sorted.slice(0, MOST_HOLDINGS - 1), ...odd,
+    { ref: "rest", symbol: null, name: `${rest.length} smaller holdings`, kind: "other", quantity: null, cost: total("cost"), value: total("value"), currency: "USD" }];
 }
 
 async function remove({ db, env, account, body }) {

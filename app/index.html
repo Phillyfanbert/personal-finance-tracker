@@ -848,6 +848,8 @@
     .checkin-item input { flex: 0 1 150px; min-width: 110px; }
     .checkin-item .field-error { flex: 1 1 100%; margin: 0; }
     #checkinList h3 { margin: var(--sp-3) 0 var(--sp-1); font-size: var(--fs-sm); }
+    #holdingForm.kept > :not(.keep) { display: none !important; }
+    #holdingKeptNote:empty { display: none; }
     /* Connected banks: a bank, the accounts behind it, and the list of what it
        reported. A name and its figure share a line; the name gives way first. */
     .bank-conn { padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
@@ -924,7 +926,7 @@
     .holding-sym { font-weight: 700; }
     /* The name column is the only one allowed to give way, so a long company
        name truncates instead of squeezing the figure or the badge. */
-    .holding-name { white-space: nowrap; }
+    .holding-name { overflow-wrap: anywhere; }
     .holding-figs { text-align: right; display: flex; flex-direction: column;
       align-items: flex-end; gap: var(--sp-1); }
     .holding-extra { grid-column: 1 / -1; font-size: var(--fs-xs); color: var(--muted); }
@@ -1132,9 +1134,9 @@
            bank_access (98) see it, because the free plan's ten connections are
            shared by the whole app. Drawn by renderBankCard(). -->
       <div class="card hidden" id="bankStartCard">
-        <h2>Connect your bank</h2>
-        <p class="muted" style="margin:var(--sp-2) 0 var(--sp-3)">Sign in to your bank through Plaid, and the app reads your new purchases so you don't have to type them in. It can only read, never move money.</p>
-        <button id="bankStartBtn" type="button">Connect a bank or card</button>
+        <h2>Connect your accounts</h2>
+        <p class="muted" style="margin:var(--sp-2) 0 var(--sp-3)">Sign in to your bank, card or investments through Plaid, and the app reads what you spend and what you hold so you don't have to type it in. It can only read, never move money.</p>
+        <button id="bankStartBtn" type="button">Connect an account</button>
       </div>
 
       <!-- Shown only while a trip is under way (today within its dates, or
@@ -1223,13 +1225,13 @@
            until it is added. Drawn by renderBankCard(). -->
       <div class="card hidden" id="banksCard">
         <div class="topbar" style="flex-wrap:wrap;gap:var(--sp-2)">
-          <h2>Connected banks</h2>
+          <h2>Connected accounts</h2>
           <div class="topbar-actions">
             <button class="secondary btn-xs" id="bankCheckBtn" type="button">Check now</button>
-            <button class="secondary btn-xs" id="bankConnectBtn" type="button" aria-label="Connect another bank">+ Connect</button>
+            <button class="secondary btn-xs" id="bankConnectBtn" type="button" aria-label="Connect another account">+ Connect</button>
           </div>
         </div>
-        <p class="muted" style="margin:0 0 12px">New purchases on these accounts are read from your bank and wait in a list for you to add. The app can only read, never move money.</p>
+        <p class="muted" style="margin:0 0 12px">New purchases are read from your bank and wait in a list for you to add. Investments update by themselves. The app can only read, never move money.</p>
         <button id="bankReviewBtn" class="hidden" type="button" style="margin-bottom:var(--sp-3)">Look through</button>
         <div id="bankList"></div>
         <p class="muted caption" id="bankSlots" style="margin:var(--sp-3) 0 0"></p>
@@ -2471,12 +2473,16 @@
                one (a blended 401(k), say) just shows its value. Explanation
                text (if tools/price-agent.js found one) shows under the row. -->
           <div class="card" id="investHoldingsCard">
-            <div class="topbar">
+            <div class="topbar" style="flex-wrap:wrap;gap:var(--sp-2)">
               <div class="card-head">
                 <h2>Holdings</h2>
                 <span class="info-icon" tabindex="0" role="button" data-info="holdingsExplainer" title="Record the specific stocks, funds or coins you bought. An account's value is the total of its holdings.">i</span>
               </div>
-              <button class="secondary btn-xs" id="addHoldingBtn">+ Add stock</button>
+              <div class="topbar-actions">
+                <!-- Only for accounts that may connect one: renderBankCard(). -->
+                <button class="secondary btn-xs hidden" id="investConnectBtn" type="button" aria-label="Connect an investment account">Connect</button>
+                <button class="secondary btn-xs" id="addHoldingBtn">+ Add stock</button>
+              </div>
             </div>
             <p class="muted explainer hidden" id="holdingsExplainer">Record the specific stocks, funds or coins you bought. An account's value is the total of its holdings.</p>
             <!-- A holding is an `assets` row pointing at its account's asset via
@@ -2497,6 +2503,9 @@
                  new holding and buying more shares of one you already have,
                  while never "charging" an edit that lowers quantity/price. -->
             <div id="holdingForm" class="hidden" style="margin-bottom:12px;padding:12px;background:var(--panel-2);border-radius:10px">
+              <!-- Only for a holding a connected account keeps up to date, when
+                   everything but its group is hidden (#holdingForm.kept). -->
+              <p class="keep text-sm" id="holdingKeptNote" style="margin:0 0 var(--sp-3)"></p>
               <!-- "Already own this" (default) is exactly the original per-share
                    form, unchanged - findLivePrice() below is a courtesy default
                    from the weekly price-agent.js findings, not a live lookup.
@@ -2534,11 +2543,11 @@
               <label for="holdingFundingAccount">Paid from (optional)</label>
               <select id="holdingFundingAccount"></select>
               <p class="muted" style="margin:4px 0 8px">If selected, this purchase is deducted from and checked against that account's balance, only for money actually being added (buying more shares), never for editing a holding down.</p>
-              <label for="holdingBucket">Group it belongs to (optional)</label>
-              <select id="holdingBucket"></select>
+              <label class="keep" for="holdingBucket">Group it belongs to (optional)</label>
+              <select class="keep" id="holdingBucket"></select>
               <p class="muted" style="margin:8px 0 0">Price per share fills in automatically once a live price is available for the ticker, edit it if you paid a different amount. Once priced, shares x live price is what actually shows as this holding's value.</p>
-              <div style="height:8px"></div>
-              <div class="row">
+              <div class="keep" style="height:8px"></div>
+              <div class="row keep">
                 <button id="saveHoldingBtn">Save holding</button>
                 <button class="secondary" id="cancelHoldingBtn">Cancel</button>
               </div>
@@ -3050,6 +3059,11 @@
     <div class="sheet">
       <div class="topbar"><strong id="bankConnectTitle">Connect a bank</strong><button class="secondary btn-sm" id="bankConnectClose" type="button" aria-label="Close">✕</button></div>
       <p id="bankConnectLead" class="text-sm" style="margin:var(--sp-2) 0 var(--sp-3)"></p>
+      <div id="bankKindChoice" class="hidden">
+        <button id="bankKindBank" type="button">A bank or credit card</button>
+        <button id="bankKindInvest" type="button" class="secondary" style="margin-top:var(--sp-3)">Investments or retirement</button>
+        <p class="muted" style="margin:var(--sp-3) 0 0">If one company has both, like Fidelity, choose investments and tick everything you want when you sign in.</p>
+      </div>
       <p id="bankPracticeNote" class="form-note warn hidden" style="margin:0 0 var(--sp-3)">Practice mode. Only made-up banks work for now, not your real one. Pick any bank there and sign in with the name user_good and the password pass_good.</p>
       <p id="bankConnectStatus" class="muted" role="status" style="margin:0 0 var(--sp-3)"></p>
       <a id="bankConnectLink" class="btn-link hidden" target="_blank" rel="noopener noreferrer">Open the sign-in page</a>
@@ -3060,7 +3074,7 @@
   <div id="bankMatchModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="bankMatchTitle">
     <div class="sheet">
       <div class="topbar"><strong id="bankMatchTitle">Where does each one go?</strong><button class="secondary btn-sm" id="bankMatchClose" type="button" aria-label="Close">✕</button></div>
-      <p class="text-sm" style="margin:var(--sp-2) 0 var(--sp-3)">Pick which of your accounts here each bank account is. Saving also sets that account's balance to what the bank says, so new purchases are counted from the right figure.</p>
+      <p class="text-sm" style="margin:var(--sp-2) 0 var(--sp-3)">Pick which of your accounts here each bank account is. Saving also sets that account to what the bank says, so everything after is counted from the right figure.</p>
       <div id="bankMatchList"></div>
       <button id="bankMatchSave" type="button" style="margin-top:var(--sp-4)">Save</button>
     </div>
@@ -3381,7 +3395,7 @@
         <li>Stock and fund symbols you track or own, never how much you hold. They go to a price service for the current price and the day's news, fetched and stored for your account on its own, so nobody else using the app can tell which ones are yours. They are not sent to any AI company: the shared daily market recap and its short written lines are only about 20 well-known companies.</li>
         <li>Your browser loads shared code libraries from public code networks: three from jsDelivr when the page opens, and one from SheetJS, its maker, the first time you use an Excel file. Each is fixed to an exact version and checked before it runs. Loading them is how those networks see your IP address, the same as for any site using a public library.</li>
       </ul>
-      <p class="muted" style="margin:0 0 12px"><strong>If you connect a bank</strong>, which only some accounts can, you sign in through a company called Plaid. Plaid then sees your accounts and purchases at that bank, and passes them to this app. It is not told your name or email by this app, and this app never sees your bank password. The key that lets the app read your bank is kept locked in the database, and it can't be used to move money. Disconnecting tells Plaid to stop.</p>
+      <p class="muted" style="margin:0 0 12px"><strong>If you connect a bank or an investment account</strong>, which only some accounts can, you sign in through a company called Plaid. Plaid then sees the accounts you tick there, with their purchases or what they hold, and passes them to this app. It is not told your name or email by this app, and this app never sees your bank password. The key that lets the app read your bank is kept locked in the database, and it can't be used to move money. Disconnecting tells Plaid to stop.</p>
       <p class="muted" style="margin:0 0 12px">Your subscriptions stay here. The app checks public prices for a short list of well-known services for everyone, whatever anyone subscribes to, and shows you what it found for the ones you record.</p>
 
       <h3 class="sect">What is stored on your device</h3>
@@ -3483,7 +3497,7 @@
             <rect x="10" y="168" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="192" fill="var(--text)" font-size="14">Quick Add</text>
             <rect x="10" y="212" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="236" fill="var(--text)" font-size="14">Connected banks (only on accounts that can use it)</text>
+            <text x="40" y="236" fill="var(--text)" font-size="14">Connected accounts (only for people who can use it)</text>
             <rect x="10" y="256" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="280" fill="var(--text)" font-size="14">Recent History</text>
             <text x="28" y="324" fill="var(--accent)" font-size="13" font-weight="600">Bills tab</text>
@@ -3540,12 +3554,13 @@
         </div>
 
         <div class="help-topic" id="helpTopic-connected-banks">
-          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-connected-banks-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Connected banks</button></h3>
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-connected-banks-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Connected accounts</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-connected-banks-body">
-          <p>Reads new purchases from your bank so you don't have to type them in. <strong>Connect a bank or card</strong>, at the top of this page, starts it. Once one is connected, this card takes its place. Only some accounts can use it, because the free plan allows ten connections for the whole app. The card shows how many are used. <strong>Add an account</strong> adds another card or account at the same bank without using one. It can only read: it can't move money.</p>
+          <p>Reads new purchases from your bank so you don't have to type them in. <strong>Connect an account</strong>, at the top of this page, starts it. Once one is connected, this card takes its place. Only some accounts can use it, because the free plan allows ten connections for the whole app. The card shows how many are used. <strong>Add an account</strong> adds another card or account at the same bank without using one. It can only read: it can't move money.</p>
           <p>Purchases wait in a list, and nothing counts until you save it. One you already typed in, or a bill the app already wrote down, is matched to it instead of being added twice.</p>
           <p>They usually appear one to five working days after you make them, once your bank has finished with them. If you typed one in and the final amount is different, say it is the same one and its amount is corrected.</p>
           <p>Interest on a connected account comes from the bank, so the app stops estimating it.</p>
+          <p>An investment or retirement account is different: there is nothing to save. What it holds is copied from the company each time it is read, and what you had typed in there is replaced.</p>
           </div>
         </div>
 
@@ -3961,6 +3976,7 @@
           <p>Drag a row by its handle to reorder it, or tap the handle and use the arrow keys. That only changes the order you see.</p>
           <p><strong>+ Add stock</strong> records a holding. You can type a company name instead of a ticker, and optionally pay for it from a real account.</p>
           <p><strong>Already own this</strong> is for something you have had for a while, and <strong>Buying now</strong> is for a purchase you are making today.</p>
+          <p>An account you have <strong>connected</strong> fills itself in and stays up to date, so there is nothing to add, sell or delete in it here. Tap a holding to choose its group. If the market price and the company's own figure are far apart, the company's is used.</p>
           <p>Buying inside an account with a yearly limit counts towards that limit on its own, and a purchase that would go over is refused. Something you already own does not count, unless you tick that the money went in this year. Money moved in from another retirement account is a rollover and should not count: undo that line in Recent History if it happens.</p>
           </div>
         </div>
@@ -3969,7 +3985,7 @@
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-realized-gain-loss-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>What you made on sales</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-realized-gain-loss-body">
           <p>Appears under Holdings once you have sold something. It is what you made or lost on holdings you have <em>sold</em>, which is different from the gain shown for what you still own.</p>
-          <p>To record one, tap <strong>Sell</strong> on a holding. This uses an average cost and is not a tax document.</p>
+          <p>To record one, tap <strong>Sell</strong> on a holding. This uses an average cost and is not a tax document. A sale in an account you have connected isn't recorded here yet.</p>
           </div>
         </div>
 

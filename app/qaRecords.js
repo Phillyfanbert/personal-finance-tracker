@@ -656,6 +656,12 @@ function contributionsOf(ctx, x) {
   const groups = (book.limits || []).filter((g) => x.set.some((e) => g.types.includes(e.type)));
   const counted = `Money you put into those accounts in ${year}, against the yearly limit the app knows.`;
   if (!groups.length) return { answer: `The app does not track a yearly limit for ${capped(x.set.map((e) => e.label), 6)}.`, counted };
+  // A connected account says what it holds, not what was put in, so there is no
+  // total for the year to give.
+  if (groups.some((g) => g.unseen)) {
+    const unseen = [...new Set(groups.map((g) => g.unseen).filter(Boolean))].join(" and ");
+    return { answer: `The app can't tell what you have put into ${unseen} this year. It is connected, and the connection says what is in it, not what went in.`, counted: "Whether each account is connected." };
+  }
   return { answer: groups.map((g) => `${g.label}: ${money(g.contributed)} of the ${money(g.limit)} limit for ${g.limitKnown === false ? `${g.limitYear}, the newest one the app has` : year}, ${g.remaining < 0 ? `${money(-g.remaining)} over it` : `${money(g.remaining)} left`}.`).join(" "), counted };
 }
 

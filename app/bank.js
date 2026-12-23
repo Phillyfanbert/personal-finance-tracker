@@ -341,3 +341,52 @@ export function bankAlreadyHas(records, { accountId, amount, date }, withinDays 
   return records.some((r) => r.source === "bank" && r.account_id === accountId && r.occurred_at
     && cents(r.amount) === cents(amount) && daysApart(r.occurred_at, date) <= withinDays);
 }
+
+// ---- Investment accounts ---------------------------------------------------
+// One of these feeds an investment account here (an asset with its holdings
+// under it), and the database makes the two lists the same (99). Nothing in
+// one is ever reviewed: what someone holds is a fact, not a purchase to sort.
+
+const INVESTMENT_TYPE = {
+  "401k": "traditional_401k", "roth 401k": "roth_401k", "403b": "plan_403b", "roth 403b": "plan_403b", "457b": "plan_457b", "roth 457b": "plan_457b",
+  "401a": "retirement_employer", "profit sharing plan": "retirement_employer", "roth profit sharing plan": "retirement_employer", retirement: "retirement_employer",
+  ira: "traditional_ira", roth: "roth_ira", "sep ira": "sep_ira", sarsep: "sep_ira", "simple ira": "simple_ira", keogh: "solo_401k",
+  "thrift savings plan": "tsp", "roth thrift savings plan": "tsp", pension: "pension", "roth pension": "pension", 529: "plan_529", ugma: "custodial_utma", utma: "custodial_utma",
+  "variable annuity": "annuity", "fixed annuity": "annuity", "other annuity": "annuity", "crypto exchange": "crypto", "non-custodial wallet": "crypto", hsa: "hsa",
+};
+export const newInvestmentType = (bankAccount) => INVESTMENT_TYPE[String(bankAccount.subtype || "").toLowerCase()] || "brokerage";
+
+// Investment accounts here that nothing else keeps up to date.
+export function possibleInvestments(bankAccount, investments, bankAccounts) {
+  const taken = new Set(bankAccounts.filter((b) => b.id !== bankAccount.id && b.asset_id).map((b) => b.asset_id));
+  return investments.filter((a) => !taken.has(a.id));
+}
+// Which one to suggest: the only one of the same type whose name says the same
+// company, "new" when there is none of that type here, and otherwise "" so the
+// person says. Opening a new one beside an account that is really the same
+// would count that money twice.
+export function suggestInvestment(bankAccount, institution, options) {
+  const type = newInvestmentType(bankAccount);
+  const same = options.filter((a) => a.type === type || (a.type === "ira" && type.endsWith("_ira")) || (a.type === "investment" && type === "brokerage"));
+  const named = same.filter((a) => sameName(a.name, institution));
+  return named.length === 1 ? named[0].id : same.length ? "" : "new";
+}
+
+const canHold = (h) => Number(h.value) >= 0 && Number(h.quantity ?? 0) >= 0 && (h.currency || "USD") === "USD";
+// What matching this one would take away: typed in here, and not on its list.
+export function typedInOnly(bankAccount, children) {
+  const listed = new Set((bankAccount.holdings || []).filter(canHold).map((h) => h.symbol).filter(Boolean));
+  if (!bankAccount.holdings || (bankAccount.holdings.length && !bankAccount.holdings.some(canHold))) return [];
+  return children.filter((a) => !a.bank_ref && !listed.has(String(a.price_symbol || "").trim().toUpperCase()));
+}
+// How the list compares with the total the institution gives for the account.
+// `short` is what its total has that the list does not, null when they agree
+// closely enough or there is nothing to compare. `left` are the entries that
+// can't be kept here: something owed, or not in US dollars.
+export function holdingsCheck(bankAccount) {
+  const list = bankAccount.holdings || [];
+  const left = list.filter((h) => !canHold(h));
+  if (!list.length || bankAccount.bank_balance == null) return { left, short: null };
+  const gap = (cents(bankAccount.bank_balance) - list.filter(canHold).reduce((sum, h) => sum + cents(h.value), 0)) / 100;
+  return { left, short: Math.abs(gap) > Math.max(1, Math.abs(Number(bankAccount.bank_balance)) * 0.005) ? gap : null };
+}

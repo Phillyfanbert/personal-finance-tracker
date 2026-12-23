@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker.js";
-import { seal, unseal } from "../server/bank.js";
+import { seal, unseal, fewEnough } from "../server/bank.js";
 
 const KEY = Buffer.alloc(32, 7).toString("base64");
 const env = { PLAID_CLIENT_ID: "client", PLAID_SECRET: "shh", BANK_TOKEN_KEY: KEY, PLAID_ENV: "sandbox", ASSETS: { fetch: async () => new Response("page") } };
@@ -32,6 +32,7 @@ function reset() {
     "/transactions/sync": () => ({ accounts: [], added: [], modified: [], removed: [], next_cursor: "c1", has_more: false, transactions_update_status: "HISTORICAL_UPDATE_COMPLETE" }),
     "/accounts/get": () => ({ accounts: [] }),
     "/item/remove": () => ({}),
+    "/investments/holdings/get": () => ({ accounts: [], holdings: [], securities: [] }),
   };
 }
 const plaidError = (code, status = 400) => () => { throw { code, status }; };
@@ -232,6 +233,100 @@ test("adding an account uses the connection already there, and asks to choose ac
   assert.deepEqual((await ask("sync", { id: row.id })).body.shared, ["card"]);
   plaid["/accounts/get"] = plaidError("INTERNAL_SERVER_ERROR", 500);
   assert.equal((await ask("sync", { id: row.id })).body.shared, null, "not known is not nothing");
+});
+
+const INV = (id, over = {}) => ({ account_id: id, type: "investment", subtype: "brokerage", name: "Individual", mask: "77", balances: { current: 900, iso_currency_code: "USD" }, ...over });
+const stored = () => calls.filter((c) => c.path.endsWith("bank_sync_store")).at(-1).body;
+async function connectInvestments() {
+  const { body } = await ask("start", { kind: "investments" });
+  const asked = calls.find((c) => c.path === "/link/token/create").body;
+  await ask("finish", { id: body.id });
+  calls = [];
+  return { row: db.bank_connections[0], asked };
+}
+
+test("connecting investments asks for them first, and for purchases only if there are any", async () => {
+  reset();
+  const { row, asked } = await connectInvestments();
+  assert.deepEqual([asked.products, asked.optional_products], [["investments"], ["transactions"]]);
+  assert.equal(asked.account_filters, undefined, "naming some kinds of account would leave out the rest");
+  assert.equal(row.kind, "investments");
+  // Only a retirement plan behind it: asking for purchases would be refused.
+  plaid["/accounts/get"] = () => ({ accounts: [INV("k", { subtype: "401k" })], item: { products: ["investments"] } });
+  plaid["/transactions/sync"] = plaidError("PRODUCTS_NOT_SUPPORTED");
+  assert.equal((await ask("sync", { id: row.id })).body.state, "done");
+  assert.ok(!calls.some((c) => c.path === "/transactions/sync"));
+  assert.deepEqual(stored().p_accounts.map((a) => [a.bank_ref, a.side, a.holdings]), [["k", "invest", null]], "no answer about it is not an empty account");
+  // A cash account the company won't give purchases for: still no reason to ask.
+  plaid["/accounts/get"] = () => ({ accounts: [INV("k"), { account_id: "cma", type: "depository", subtype: "cash management", balances: { current: 5 } }], item: { products: ["investments"] } });
+  assert.equal((await ask("sync", { id: row.id })).body.state, "done");
+  // With a card in the same sign-in, both are read.
+  plaid["/accounts/get"] = () => ({ accounts: [INV("k"), { account_id: "card", type: "credit", subtype: "credit card", balances: { current: 40 } }], item: { products: ["investments", "transactions"] } });
+  plaid["/transactions/sync"] = () => ({ accounts: [], added: [{ transaction_id: "t", account_id: "card", amount: 9, date: "2031-03-04", iso_currency_code: "USD" }], modified: [], removed: [], next_cursor: "c1", has_more: false });
+  const r = await ask("sync", { id: row.id });
+  assert.deepEqual(r.body.shared, ["k", "card"]);
+  assert.deepEqual([stored().p_changed.length, stored().p_to, stored().p_accounts.map((a) => a.side)], [1, "c1", ["invest", "debt"]]);
+});
+
+test("a holding comes through as what it is, and nothing is guessed", async () => {
+  reset();
+  const { row } = await connectInvestments();
+  const h = (security_id, over = {}) => ({ account_id: "i", security_id, quantity: 10, institution_price: 20, institution_value: 200, cost_basis: 150, iso_currency_code: "USD", ...over });
+  const sec = (security_id, type, ticker_symbol, over = {}) => ({ security_id, type, ticker_symbol, name: `${security_id} name`, is_cash_equivalent: false, ...over });
+  plaid["/accounts/get"] = () => ({ accounts: [INV("i"), INV("empty")], item: { products: ["investments"] } });
+  plaid["/investments/holdings/get"] = () => ({
+    accounts: [INV("i"), INV("empty")],
+    holdings: [h("st"), h("st", { quantity: 5, institution_value: 100, cost_basis: 90 }), h("cls"), h("fund", { cost_basis: null }), h("usd"), h("mm"), h("btc"), h("opt"), h("nyse"), h("rsu", { quantity: 100, vested_quantity: 25, institution_value: 2000, vested_value: 500, cost_basis: 400 }),
+      h("eur", { iso_currency_code: "EUR" }), h("coin", { iso_currency_code: null, unofficial_currency_code: "ZZC" }), h("novalue", { institution_value: null, institution_price: null }), h("priced", { institution_value: null }), h("closed", { quantity: 0, institution_value: 0 })],
+    securities: [sec("st", "equity", "ZZA"), sec("cls", "equity", "ZZB/B"), sec("fund", "mutual fund", "ZZIDX"), sec("usd", "cash", "CUR:USD"), sec("mm", "mutual fund", "ZZMMF", { is_cash_equivalent: true }), sec("btc", "cryptocurrency", "BTC"),
+      sec("opt", "derivative", "ZZA310117C00200000"), sec("nyse", null, "ZZQ"), sec("rsu", "equity", "ZZR"), sec("eur", "equity", "ZZE"), sec("coin", "cryptocurrency", "ZZC"), sec("novalue", "equity", "ZZN"), sec("priced", "etf", "ZZP"), sec("closed", "equity", "ZZX")],
+  });
+  await ask("sync", { id: row.id });
+  const [i, empty] = stored().p_accounts;
+  assert.deepEqual(empty.holdings, [], "an account it answered about with nothing in it");
+  const got = Object.fromEntries(i.holdings.map((x) => [x.ref, x]));
+  assert.deepEqual(got.st, { ref: "st", symbol: "ZZA", name: "st name", kind: "stock", quantity: 15, cost: 240, value: 300, currency: "USD" }, "two lots of one share are one holding");
+  assert.equal(got.cls.symbol, "ZZB.B");
+  assert.deepEqual([got.fund.symbol, got.fund.cost], ["ZZIDX", null]);
+  for (const cash of ["usd", "mm"]) assert.deepEqual([got[cash].kind, got[cash].symbol, got[cash].quantity, got[cash].cost, got[cash].value], ["cash", null, null, null, 200]);
+  for (const odd of ["btc", "opt", "nyse"]) assert.equal(got[odd].symbol, null, `${odd}: the price feed would read that ticker as something else, or nothing says what it is`);
+  assert.deepEqual([got.rsu.quantity, got.rsu.value, got.rsu.cost], [25, 500, 100], "shares not vested yet are not theirs");
+  assert.deepEqual([got.eur.currency, got.coin.currency], ["EUR", "other"]);
+  assert.equal(got.priced.value, 200);
+  assert.ok(!("novalue" in got) && !("closed" in got));
+});
+
+test("holdings that can't be read are not an empty account", quiet(async () => {
+  reset();
+  const { row } = await connectInvestments();
+  plaid["/accounts/get"] = () => ({ accounts: [INV("i")], item: { products: ["investments"] } });
+  plaid["/investments/holdings/get"] = plaidError("PRODUCT_NOT_READY");
+  assert.deepEqual((await ask("sync", { id: row.id })).body, { state: "getting_ready" });
+  plaid["/investments/holdings/get"] = plaidError("INTERNAL_SERVER_ERROR", 500);
+  assert.equal((await ask("sync", { id: row.id })).status, 503);
+  assert.ok(!calls.some((c) => c.path.endsWith("bank_sync_store")));
+  plaid["/investments/holdings/get"] = plaidError("ITEM_LOGIN_REQUIRED");
+  assert.equal((await ask("sync", { id: row.id })).body.state, "needs_sign_in");
+}));
+
+test("an investment account seen in a bank's sign-in is left out, since its holdings were never asked for", async () => {
+  reset();
+  const row = await connect();
+  plaid["/accounts/get"] = () => ({ accounts: [INV("i"), { account_id: "chk", type: "depository", subtype: "checking", balances: { current: 5 } }] });
+  await ask("sync", { id: row.id });
+  assert.deepEqual(stored().p_accounts.map((a) => a.bank_ref), ["chk"]);
+  assert.equal(row.kind, "bank");
+});
+
+test("an account with hundreds of holdings keeps its total", () => {
+  const many = Array.from({ length: 500 }, (_, i) => ({ ref: `r${i}`, value: i + 1, cost: 1, quantity: 1, currency: "USD" }));
+  const few = fewEnough([...many, { ref: "owed", value: -50, currency: "USD" }]);
+  assert.ok(few.length <= 400);
+  const total = (l) => l.filter((h) => h.value > 0).reduce((s, h) => s + h.value, 0);
+  assert.equal(total(few), total(many));
+  assert.equal(few.find((h) => h.ref === "rest").cost, 301);
+  assert.ok(few.some((h) => h.ref === "owed"));
+  assert.equal(fewEnough(many.slice(0, 200)).length, 200);
 });
 
 test("pages that shift while being read are read again from the start", async () => {

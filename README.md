@@ -39,6 +39,8 @@ app that merchant for next time.
 from the bank and wait in a list to be added with one tap. Each is checked
 against the records first, so a purchase already typed in, a bill the app
 already wrote down, or the two ends of one card payment is never counted twice.
+A connected investment or retirement account goes further: what it holds is
+copied from the company on every read, with nothing to type or approve.
 It can only read, never move money, and the bank password is typed on the
 bank's side, never here. The free plan it uses allows ten connections for the
 whole app, for good, so it is switched on per account rather than for everyone.
@@ -209,7 +211,7 @@ well-known subscription services looked up against public pricing pages for
 everyone, whatever anyone subscribes to.
 
 The one exception is a connected bank, for an account that has chosen it. Plaid
-then handles that bank's balances and transactions on the way here. The key that
+then handles that company's balances, transactions and holdings on the way here. The key that
 lets this app read them is encrypted with a secret only the Cloudflare Worker
 holds, and tied to that person and that connection, so a copy of the database,
 or a backup of it, opens nothing. The browser never receives it. Disconnecting
@@ -241,7 +243,8 @@ committed.
 - **No bank connection by default, and nothing added without you.** Connecting
   one means a company in between that can read those accounts, so typing in or
   importing a file stays the normal way, and a connected bank only ever fills a
-  waiting list: no purchase counts until it is saved from there.
+  waiting list: no purchase counts until it is saved from there. The holdings of
+  a connected investment account are the one thing that updates by itself.
 - **No investment advice.** The app shows you your own numbers and general,
   widely published information. It will not tell you what to buy or sell, and
   it will not invent a score to summarise how you are doing.

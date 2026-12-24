@@ -148,3 +148,58 @@ export function hasAnyIncome(sources, activity = []) {
   if (fromSources) return true;
   return Array.isArray(activity) && activity.some((a) => a && real(Number(a.amount)));
 }
+
+// ---- Pay that keeps arriving ------------------------------------------------
+// The same name into the same account on a steady rhythm, three times or more:
+// a paycheck nobody has set up as a source. The amounts may differ, because pay
+// does. Interest and dividends are not pay, and "Money received" is only what
+// the form writes when no name was given.
+const payName = (s) => String(s || "").toLowerCase().replace(/[^a-z]+/g, " ").trim();
+const dayCount = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000;
+
+function payCadence(dates) {
+  const gaps = dates.slice(1).map((d, i) => dayCount(d) - dayCount(dates[i]));
+  const every = (low, high) => gaps.every((g) => g >= low && g <= high);
+  if (every(5, 9)) return { cadence: "weekly", days: 7 };
+  if (every(26, 35)) return { cadence: "monthly", days: 31 };
+  if (!every(11, 19)) return null;
+  // Every two weeks lands on one weekday, give or take a holiday. Twice a month
+  // lands on two days of the month instead.
+  const weekdays = dates.map((d) => (dayCount(d) + 4) % 7);
+  const usual = Math.max(...weekdays.map((w) => weekdays.filter((x) => x === w).length));
+  if (usual >= dates.length - 1) return { cadence: "biweekly", days: 14 };
+  const dayOf = (iso) => { const [y, m, d] = iso.split("-").map(Number); return d === lastDayOfMonth(y, m) ? 31 : d; };
+  return { cadence: "semimonthly", days: 16, pay: dates.slice(-2).map(dayOf).sort((a, b) => a - b) };
+}
+
+export function detectRegularIncome(activity, sources, today) {
+  const groups = new Map();
+  for (const a of activity) {
+    const name = payName(a.description);
+    if (a.kind !== "income" || a.asset_id || !a.occurred_at || !(Number(a.amount) > 0) || !name || name === "money received" || name.startsWith("interest ")) continue;
+    const key = `${name}|${a.account_id || ""}`;
+    groups.set(key, [...(groups.get(key) || []), a]);
+  }
+  const found = [];
+  for (const rows of groups.values()) {
+    const recent = [...rows].sort((a, b) => (a.occurred_at < b.occurred_at ? -1 : a.occurred_at > b.occurred_at ? 1 : 0)).slice(-6);
+    if (recent.length < 3) continue;
+    const last = recent[recent.length - 1], name = payName(last.description);
+    const rhythm = payCadence(recent.map((r) => r.occurred_at));
+    if (!rhythm || dayCount(today) - dayCount(last.occurred_at) > rhythm.days * 1.5) continue;
+    // Already a source: the same name, or the same rhythm into the same account
+    // under a name the person chose ("Paycheck" for "ACME PAYROLL").
+    if (sources.some((s) => { const n = payName(s.source); return (n && (n.includes(name) || name.includes(n))) || (s.account_id === last.account_id && s.cadence === rhythm.cadence); })) continue;
+    const [day1 = null, day2 = null] = rhythm.pay || [];
+    let next = last.occurred_at;
+    while (next <= today) {
+      const after = advanceIncomeDate(next, rhythm.cadence, day1, day2);
+      if (after === next) break;
+      next = after;
+    }
+    // Without the reference number a bank puts on the end of each one.
+    const source = last.description.replace(/(\s+[#\d][\d#-]*)+$/, "").trim() || last.description;
+    found.push({ source, amount: Number(last.amount), cadence: rhythm.cadence, day1, day2, next, accountId: last.account_id || null, count: rows.length, last: last.occurred_at });
+  }
+  return found.sort((a, b) => (a.last < b.last ? 1 : -1));
+}

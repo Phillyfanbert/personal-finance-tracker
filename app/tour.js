@@ -41,7 +41,7 @@ export const TOUR_STEPS = {
     {
       target: "logTotals",
       title: "Your numbers at a glance",
-      body: "How much you have spent so far this month, how many things you have written down, and roughly how much you earn in a year. The income one shows $0 until you tell the app about your pay, which you can do further down this page.",
+      body: "How much you have spent so far this month, how many things you have written down, and roughly how much you earn in a year. The income one shows $0 until you tell the app about your pay, which you can do on the Income tab.",
       placement: "bottom",
     },
     {
@@ -63,8 +63,8 @@ export const TOUR_STEPS = {
     },
     {
       target: "logSubTabs",
-      title: "Three tabs on this page",
-      body: "Spending is where you write down what you bought. Bills is anything that charges you on a schedule, like a phone plan. Money is what you have, what you owe, and what comes in. The three numbers above stay put whichever tab you are on, and the app remembers which one you were last using.",
+      title: "Four tabs on this page",
+      body: "Spending is what you bought. Income is what came in. Bills is anything that charges you on a schedule, like a phone plan. Overview is what you have and what you owe. The three numbers above stay put whichever tab you are on, and the app remembers which one you were last using.",
       placement: "bottom",
     },
     {
@@ -79,7 +79,7 @@ export const TOUR_STEPS = {
       target: "banksCard",
       subtab: "logSubSpending",
       title: "Your connected accounts",
-      body: "The banks, cards, investments and loans the app reads for you. New purchases wait in a list, and nothing counts until you save it. Connect adds another.",
+      body: "The banks, cards, investments and loans the app reads for you. New purchases and deposits wait in a list, and nothing counts until you save it. Connect adds another.",
       placement: "top",
     },
     {
@@ -87,6 +87,20 @@ export const TOUR_STEPS = {
       subtab: "logSubSpending",
       title: "Everything you have written down",
       body: "A list of everything, newest first, which you can search or narrow down. Tap any item to change it if you got something wrong. Every row also has an undo arrow that removes it and puts your balance back the way it was.",
+      placement: "top",
+    },
+    {
+      target: "moneyInCard",
+      subtab: "logSubIncome",
+      title: "What came in",
+      body: "Under the Income tab, everything you received: pay, deposits from a connected bank, interest, a gift. The figure on top is this month. Money received adds something that came in once.",
+      placement: "bottom",
+    },
+    {
+      target: "incomeSourcesCard",
+      subtab: "logSubIncome",
+      title: "Telling the app about your pay",
+      body: "Add your paycheck once: how much, how often it arrives (weekly, every two weeks, twice a month, monthly, or one time only), which account it lands in, and when it is next due. After that the app adds it for you each time, so you do not have to remember. This is also where that yearly income figure at the top comes from.",
       placement: "top",
     },
     {
@@ -98,30 +112,23 @@ export const TOUR_STEPS = {
     },
     {
       target: "netWorthCard",
-      subtab: "logSubMoney",
+      subtab: "logSubOverview",
       title: "Net worth, in plain terms",
       body: "Net worth is just everything you have, minus everything you owe. If you have $500 in the bank and owe $200 on a card, your net worth is $300. It can be a negative number, which is normal and very common, especially with student loans. This updates itself from what you enter below. Once a month, press Check balances to compare each figure with your bank and correct any that have drifted.",
       placement: "top",
     },
     {
       target: "accountsCard",
-      subtab: "logSubMoney",
+      subtab: "logSubOverview",
       title: "Accounts: where your money sits",
       body: "Add each bank account, card or wallet you actually use. You pick the type and the bank, and the app sets up the rest. These are how you answer \"what did I pay with\" when you write down a purchase. Each type also tells you its real-world rules, like needing to be 18 to open it.",
       placement: "top",
     },
     {
       target: "assetsCard",
-      subtab: "logSubMoney",
+      subtab: "logSubOverview",
       title: "What you have, and what you owe",
       body: "Two lists. One is what you have that is worth money: savings, a car, investments. The other is what you owe, like a credit card balance or a loan. Both feed into the net worth number above. You do not need to fill in everything at once; add what you know and come back later.",
-      placement: "top",
-    },
-    {
-      target: "incomeSourcesCard",
-      subtab: "logSubMoney",
-      title: "Telling the app about your pay",
-      body: "Add your paycheck once: how much, how often it arrives (weekly, every two weeks, twice a month, monthly, or one time only), which account it lands in, and when it is next due. After that the app adds it for you each time, so you do not have to remember. This is also where that yearly income figure at the top comes from.",
       placement: "top",
     },
     {

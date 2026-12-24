@@ -122,6 +122,26 @@ export function likelyAccount(bankAccount, institution, options) {
   return right.length === 1 ? right[0] : null;
 }
 
+// The same account already coming in through another connection, or null: at the
+// same company, of the same kind, and with the same last digits, or the same name
+// when either gives none. Opened a second time it counts every purchase twice.
+export function sameElsewhere(bankAccount, bankAccounts, institutionOf) {
+  const could = bankAccounts.filter((b) => b.connection_id !== bankAccount.connection_id && (b.account_id || b.asset_id) && b.side === bankAccount.side
+    && isLoan(b) === isLoan(bankAccount) && sameName(institutionOf(b), institutionOf(bankAccount))
+    && (b.mask && bankAccount.mask ? b.mask === bankAccount.mask : sameName(b.name, bankAccount.name)));
+  return could.length === 1 ? could[0] : null;
+}
+// One here it could be, when it is about to be added as new: the same type at the
+// same company, unless that one is known to be a different card or account.
+export function couldBe(bankAccount, institution, accounts, bankAccounts) {
+  const type = newAccountType(bankAccount);
+  return accounts.find((a) => {
+    if (a.archived_at || a.type !== type || !sameName(a.bank_name, institution)) return false;
+    const from = bankAccounts.find((b) => b.account_id === a.id);
+    return !(from && (from.connection_id === bankAccount.connection_id || (from.mask && bankAccount.mask && from.mask !== bankAccount.mask)));
+  }) || null;
+}
+
 // A row nobody has dealt with, or one whose record was deleted since: the bank
 // still has it and the books no longer do, so it is offered again. Undoing that
 // delete brings the record back, and the row is then simply matched to it.
@@ -157,7 +177,9 @@ export function sortBankRows({ rows, bankAccounts, accounts, expenses, activity,
     });
   }
 
-  matchRecords(items, rows, expenses, activity);
+  // A record is used up only by an account that is in use: the same card moved
+  // to another connection has to find its purchases again, not add them twice.
+  matchRecords(items, rows.filter((r) => bankById.has(r.bank_account_id) && !bankById.get(r.bank_account_id).left_out), expenses, activity);
 
   // Both ends of one payment, when both accounts are connected: one thing to
   // add, not two.

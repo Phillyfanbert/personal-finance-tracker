@@ -5,8 +5,9 @@
 // made instant. Every symbol and figure is invented.
 //
 // FAKE_NET_SCENARIO names a JSON file: { assets, watchlist, findings, daily,
-// movers (Alpha Vantage's answer), quotes (Finnhub's, by symbol), stored
-// (rows already in market_movers) }.
+// quotes (Finnhub's, by symbol, for the biggest movers), news (the same),
+// quotesDown (an HTTP status for every price), stored (rows already in
+// market_movers) }.
 // FAKE_NET_LOG names the file the requests are written to on exit.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -63,19 +64,20 @@ globalThis.fetch = async (input, opts = {}) => {
   if (url.host === "finnhub.io") {
     const symbol = url.searchParams.get("symbol");
     if (url.pathname.endsWith("/quote")) {
+      if (scenario.quotesDown) return json({ error: "no" }, scenario.quotesDown);
       if (scenario.quotes) return json(scenario.quotes[symbol] || { c: 0 });
       const h = hash(symbol);
       const c = 50 + (h % 400);
       return json({ c, d: 1, dp: (h % 11) - 5, h: c + 1, l: c - 1, o: c - 0.5, pc: c - 1, t: Math.floor(frozenStart / 1000) });
     }
     if (url.pathname.endsWith("/company-news")) {
+      if (scenario.news) return json(scenario.news[symbol] || []);
       return json([{ headline: `${symbol} reports a quarter`, url: `https://news.example/${symbol}`, source: "news.example", datetime: 1, summary: `What ${symbol} said about the quarter in a full sentence.` }]);
     }
     if (url.pathname.endsWith("/stock/profile2")) return json({ name: `${symbol} Holdings`, marketCapitalization: 1000, finnhubIndustry: "Made-up" });
     if (url.pathname.endsWith("/stock/metric")) return json({ metric: { peTTM: 12 } });
     return json({}, 404);
   }
-  if (url.host === "www.alphavantage.co") return json(scenario.movers || {});
   if (url.host === "api.tavily.com") return json({ results: [] });
   if (url.host.includes("googleapis.com")) return json({ error: { message: "not in this test" } }, 400);
 

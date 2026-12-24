@@ -74,12 +74,14 @@ export function buildSectionedCsv(sections) {
 
 /** Log: what you spent, what charges you on a schedule, and what you hold. */
 export function logSections({ expenses = [], activity = [], subscriptions = [], accounts = [], assets = [], debts = [], income = [], netWorth = null, banks = [] }, accountName = () => "") {
-  const kind = { asset_adjust: "Balance change", liability_payment: "Payment", transfer: "Transfer", income: "Income", contribution: "Contribution", owed_adjust: "Amount owed changed", holding_sale: "Investment sold" };
+  const kind = { asset_adjust: "Balance change", liability_payment: "Payment", transfer: "Transfer", contribution: "Contribution", owed_adjust: "Amount owed changed", holding_sale: "Investment sold" };
   return ([
     { title: "Spending", header: ["Date", "Description", "Category", "Payment Type", "Account", "Amount"],
       rows: expenses.map((r) => [r.occurred_at, r.description || r.merchant || "", r.category || "", r.payment_type || "", accountName(r.account_id) || "", money(r.amount)]) },
+    { title: "Money in", header: ["Date", "From", "Account", "Amount"],
+      rows: activity.filter((r) => r.kind === "income").map((r) => [r.occurred_at, r.description || "", accountName(r.account_id) || "", money(r.amount)]) },
     { title: "Other money movements", header: ["Date", "What happened", "Type", "Account", "Amount"],
-      rows: activity.map((r) => [r.occurred_at, r.description || "", kind[r.kind] || r.kind || "", accountName(r.account_id) || "", money(r.amount)]) },
+      rows: activity.filter((r) => r.kind !== "income").map((r) => [r.occurred_at, r.description || "", kind[r.kind] || r.kind || "", accountName(r.account_id) || "", money(r.amount)]) },
     { title: "Subscriptions and bills", header: ["Name", "Category", "Amount", "Billing cycle", "Next renewal", "Account", "Active"],
       rows: subscriptions.map((s) => [s.name || "", s.category || "", money(s.amount), s.billing_cycle || "", s.next_renewal || "", accountName(s.account_id) || "", s.is_active ? "yes" : "no"]) },
     { title: "Income sources", header: ["Source", "Amount", "How often", "Next expected", "Account", "Active"],

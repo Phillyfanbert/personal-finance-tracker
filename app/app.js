@@ -6,7 +6,7 @@
 // ============================================================================
 import { categorize, quickParse, pickMerchant, CATEGORIES } from "./categorize.js";
 import {
-  monthKey, monthLabel, lastMonths, sumBy, incomeVsExpense, averageMonth,
+  monthKey, monthLabel, lastMonths, sumBy, monthlyTotals, incomeVsExpense, averageMonth,
   renderBreakdownBar, renderTrendBar, renderLineChart, renderDailyBar,
   repaintCharts, SERIES_COUNT,
 } from "./charts.js";
@@ -30,7 +30,7 @@ import {
   monthlyAmount, totalMonthly, daysUntil, upcomingRenewals, renewalLabel, advanceRenewal,
   detectRecurringExpenses,
 } from "./subscriptions.js";
-import { advanceIncomeDate, annualIncome, hasAnyIncome } from "./income.js";
+import { advanceIncomeDate, annualIncome, hasAnyIncome, detectRegularIncome } from "./income.js";
 import { INTEREST_BEARING_ASSET_TYPES, interestEligible, interestPayments, nextInterestEstimate, roundRate } from "./savingsInterest.js";
 import { loanInterestEligible, loanInterestAccruals } from "./loanInterest.js";
 import { cardInterestEligible, cardInterestCharges, seedCardMarker } from "./cardInterest.js";
@@ -55,7 +55,7 @@ import {
 import {
   sortBankRows, defaultChoice, choicesFor, otherAccounts, possibleAccounts, likelyAccount, newAccountType,
   expectedBalance, bankAlreadyHas, newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck,
-  isLoan, possibleDebts, paymentReached, loanShouldBe, loanFollows, unexplainedDrop, onlyTotal, listComing, isTypedIn, listSince,
+  isLoan, possibleDebts, paymentReached, loanShouldBe, loanFollows, unexplainedDrop, onlyTotal, listComing, isTypedIn, listSince, sameElsewhere, couldBe,
 } from "./bank.js";
 
 const { SUPABASE_URL, SUPABASE_ANON_KEY, GEMMA_ENDPOINT, GEMMA_MODEL, GEMMA_EMBED_MODEL, GEMMA_AUTH_KEY, DEAL_FINDINGS_ENABLED, PRICE_FINDINGS_ENABLED } = window.APP_CONFIG || {};
@@ -667,7 +667,7 @@ let symbolFundamentals = []; // P/E, market cap, dividend yield (symbol_fundamen
 let watchlistSymbols = []; // the user's own editable movers watchlist (watchlist_symbols, 56)
 let holdingSales = []; // realized gain/loss from actual sales (holding_sales, 57)
 let portfolioRecaps = []; // this user's own end-of-day investment recaps (portfolio_recaps, 75)
-let marketMovers = []; // market-wide biggest movers, Alpha Vantage (market_movers, 58)
+let marketMovers = []; // the day's biggest movers among about 500 large companies (market_movers, 58)
 let marketMoverSummary = null; // the optional beginner-friendly paragraph for them
 let agentRunStatus = {}; // { "deal-agent": {...}, "price-agent": {...} } - last-run freshness/health (agent_run_status)
 let budgets = []; // per-category monthly limits (the project notes, Reports & Net Worth #2)
@@ -4229,8 +4229,21 @@ async function moneyTx(steps, { reloadActivity = true } = {}) {
       if (d) d.balance = Number(r.after);
     }
   });
+  letGoOfBankRows(real);
   if (reloadActivity && real.some((st) => st.table === "account_activity")) await loadAccountActivity();
   return { data, error: null, message: null };
+}
+// Deleting a record hands the bank's row behind it back to the list (the link is
+// "on delete set null", 98). This device's copy has to do the same, or the row
+// stays out of the list until the next reload.
+let bankRowsLetGo = false;
+function letGoOfBankRows(steps) {
+  for (const s of steps) {
+    const link = s.op !== "delete" ? null : s.table === "expenses" ? "expense_id" : s.table === "account_activity" ? "activity_id" : null;
+    if (!link) continue;
+    const ids = new Set(s.ids || [s.id]);
+    for (const r of bankRows) if (r[link] && ids.has(r[link])) { r[link] = null; bankRowsLetGo = true; }
+  }
 }
 
 // Each debt the deltas touch, with how much MORE is owed on it once they are
@@ -5994,14 +6007,14 @@ $("csvUndoImportBtn").onclick = async () => {
 // below; account_activity rows never get one, since category doesn't
 // apply to them. selectedTxnIds is checked, not just set, on render so a
 // selection already made survives a re-render from a filter change.
-function renderExpenseList(containerId, rows, emptyMsg, { selectable = false, hideTrip = false } = {}) {
+function renderExpenseList(containerId, rows, emptyMsg, { selectable = false, hideTrip = false, account = false } = {}) {
   const el = $(containerId);
   if (!rows.length) { el.innerHTML = `<p class="muted">${emptyMsg}</p>`; return; }
   el.innerHTML = rows.map((r, i) => r.kind ? `
     <div class="exp" data-idx="${i}" style="cursor:default">
       <div>
         <div>${esc(r.description)}</div>
-        <div class="meta">${r.occurred_at} · ${ACTIVITY_LABEL[r.kind] || "Account activity"}</div>
+        <div class="meta">${r.occurred_at} · ${account ? esc(acctName(r.account_id) || "No account") : ACTIVITY_LABEL[r.kind] || "Account activity"}</div>
       </div>
       <span class="amt">${NON_UNDOABLE_ACTIVITY_KINDS.has(r.kind) ? "" : fmt(Math.abs(r.amount))}${
         NON_UNDOABLE_ACTIVITY_KINDS.has(r.kind)
@@ -6443,7 +6456,36 @@ function renderRecentTransactions() {
     : "No history yet, add an expense above.";
   renderExpenseList("expList", recentTransactions(50, filters), emptyMsg, { selectable: true });
   updateBulkActionBar();
+  // The bank card draws Money in as well, and only changes here when a record
+  // from a bank was just taken out.
+  if (bankRowsLetGo) { bankRowsLetGo = false; renderBankCard(); } else renderMoneyIn();
 }
+
+// ---- MONEY IN (the Income tab) ----------------------------------------------
+// Drawn with Recent History, because every path that changes one changes the
+// other. loggedIncomeActivity() is also what Reports adds up.
+const MONEY_IN_ROWS = 100;
+function renderMoneyIn() {
+  if (loadFailedOutright("activity")) {
+    $("moneyInMonth").textContent = "-";
+    return renderLoadError("moneyInList", loadProblems.get("activity"), async () => { await loadAccountActivity(); renderRecentTransactions(); });
+  }
+  const rows = loggedIncomeActivity(), months = lastMonths(2);
+  const [before, now] = monthlyTotals(rows, months);
+  const n = rows.filter((r) => (r.occurred_at || "").startsWith(months[1])).length;
+  $("moneyInMonthLabel").textContent = monthLabel(months[1]);
+  $("moneyInMonth").textContent = fmt(now);
+  $("moneyInNote").textContent = `${n ? `${n} deposit${n === 1 ? "" : "s"} so far` : "Nothing so far"}. ${monthLabel(months[0])} was ${fmt(before)}.`;
+  const list = bankAllowed && !loadFailedOutright("banks") ? bankList() : null;
+  const waiting = list ? [...list.fresh, ...list.earlier].filter((i) => i.kind === "income").length : 0;
+  $("moneyInReviewBtn").classList.toggle("hidden", !waiting);
+  $("moneyInReviewBtn").textContent = `Look through ${waiting} deposit${waiting === 1 ? "" : "s"} from your bank`;
+  renderExpenseList("moneyInList", rows.slice(0, MONEY_IN_ROWS), "Nothing has come in yet. Pay and deposits show here.", { account: true });
+  if (rows.length > MONEY_IN_ROWS) $("moneyInList").insertAdjacentHTML("beforeend", `<p class="muted caption">The newest ${MONEY_IN_ROWS} of ${rows.length} are listed.</p>`);
+  renderIncomeTotal();
+  renderRegularIncome();
+}
+$("moneyInReviewBtn").onclick = () => openBankReview();
 
 // ---- WHICH LOADS WORKED ---------------------------------------------------
 // supabase-js RESOLVES on a query error, so `data || []` turned one dropped
@@ -8600,7 +8642,7 @@ const gainColor = (n) => (n == null ? "" : n > 0 ? "var(--ok)" : n < 0 ? "var(--
 // note's headline so the two cannot drift.
 const bubbleTone = (n) => (n == null || n === 0 ? "" : n > 0 ? "is-up" : "is-down");
 // Rounded to 2dp, and no "+" on an exact zero. Neither used to happen:
-// Alpha Vantage hands back raw precision, so a market-wide mover rendered
+// The movers list used to hold raw precision, so one rendered
 // as "+113.1547%", and `n >= 0` put a plus sign on a flat 0% - the same
 // "zero is not a gain" mistake gainColor() had. A percentage with four
 // decimal places is noise at every call site here.
@@ -9611,19 +9653,15 @@ document.querySelectorAll(".watchlist-edit-btn").forEach((btn) => {
 // narrower gap of closing the tab immediately after a move.
 $("watchlistClose").onclick = () => { flushWatchlistOrder(); closeModal("watchlistModal"); };
 
-// ---- MARKET-WIDE MOVERS ----------------------------------------------------
-// The only card here that can see a stock outside the tracked list. Numbers
-// come from Alpha Vantage, the company name and headline from Finnhub, and
-// the summary from one optional Gemini call - so the card is progressively
-// more useful as each stage succeeds, and still worth showing if only the
-// first one did.
-// The heading names no day, because this line does. A day's list is published
-// late that night and fetched after midnight, so every evening the newest one
-// is from the session before, and on some days nothing qualifies. The recap is
-// written each evening, so counting newer recaps says how far behind the list
-// is. One or two behind is ordinary. This card once sat on the same Monday for
-// two weeks with nothing on it saying so.
-const MOVERS_BEHIND_WARN_DAYS = 3;
+// ---- BIGGEST MOVERS ---------------------------------------------------------
+// The only card here that can show a stock outside the tracked list. The
+// numbers stand on their own: the headline and the summary are both optional.
+//
+// The heading names no day, because this line does. The list and the daily
+// recap are both made each evening, so counting newer recaps says how far behind
+// the list is. This card once sat on the same Monday for two weeks with nothing
+// on it saying so.
+const MOVERS_BEHIND_WARN_DAYS = 2;
 function moversDateLine(moversDate, recaps) {
   const newer = new Set(recaps.map((r) => r.trade_date).filter((d) => d > moversDate)).size;
   return recapDateLabel(moversDate) + (newer >= MOVERS_BEHIND_WARN_DAYS
@@ -9634,12 +9672,7 @@ function moversDateLine(moversDate, recaps) {
 function renderMarketMovers() {
   const card = $("marketMoversCard");
   if (!card) return;
-  // Both placeholders now sit in the Overview panel. With the whole live-pricing
-  // pipeline off they would stack, two dashed boxes saying nothing is here; the
-  // broader message wins. They can still legitimately appear together in the
-  // other direction, because market_movers is a SEPARATE pipeline (Alpha
-  // Vantage) that is not gated by that flag - which is why emptyOverview is
-  // scoped to "live index prices" rather than claiming the whole tab is off.
+  // With live pricing off, the other placeholder on this tab already says so.
   if (!marketMovers.length) {
     card.classList.add("hidden");
     $("emptyMovers").classList.toggle("hidden", !PRICE_FINDINGS_ENABLED);
@@ -11790,7 +11823,7 @@ function renderCashFlowForecast() {
 // RLS-scoped: only the signed-in user's own rows are ever returned.
 let monthlyReport; // the one on the card: null when there is none yet, undefined until a load has worked
 async function loadInsights() {
-  const { data, error } = await sb.from("spending_insights").select("*").order("created_at", { ascending: false }).limit(1);
+  const { data, error } = await sb.from("spending_insights").select("*").order("period", { ascending: false }).limit(1);
   if (error) {
     // A report already on the card stays. With none, "No monthly reports yet"
     // would be stating something this could not find out.
@@ -11804,9 +11837,13 @@ async function loadInsights() {
   // plainDashes at RENDER as well as at generation: a row written before the
   // no-em-dash rule covered model output still displays clean, with no data
   // migration over someone's stored reports.
-  $("insightsBody").textContent = row ? plainDashes(row.report) : "No monthly reports yet.";
+  $("insightsBody").textContent = row ? plainDashes(row.report) : "No monthly reports yet. Each one is written on the evening of the last day of the month.";
   $("insightsBody").classList.toggle("muted", !row);
-  $("insightsByline").textContent = row ? "AI-written from the figures above" : "";
+  // The sentences are counted, and only the suggestion after them is written by
+  // the model. Reports from before 101 were all its own work.
+  const counted = String(row?.generated_by || "").startsWith("counted");
+  const byline = counted ? "Counted from your records" : "AI-written from the figures above";
+  $("insightsByline").textContent = row ? byline + (row.generated_by === "counted+gemma" ? ". The suggestion at the end is AI-written" : "") : "";
   $("insightsBody").classList.toggle("text-sm", !row);
   $("insightsPeriod").textContent = row && row.period ? monthLabel(row.period) : "";
 
@@ -11819,6 +11856,8 @@ async function loadInsights() {
   // this file already use against a stored YYYY-MM-DD local date.
   const inMonth = allExpenses.filter((e) => (e.occurred_at || "").startsWith(row.period));
   const total = Math.round(inMonth.reduce((sum, e) => sum + Number(e.amount || 0), 0) * 100) / 100;
+  // Purchases can come in, or be corrected, after it was written.
+  if (row.figures && cents(row.figures.total - total)) $("insightsByline").textContent = `${byline}, before some of them changed`;
   const top = sumBy(allExpenses, "category", row.period)[0] || null;
   const tiles = [
     { label: "Spent in " + monthLabel(row.period), value: fmt(total) },
@@ -12790,6 +12829,7 @@ async function loadIncome() {
   if (!noteLoad("income", error)) { renderLoadError("incomeList", error, loadIncome); return; }
   incomeSources = data || [];
   renderIncomeList();
+  renderRegularIncome();
   renderSetupStrip();
 }
 
@@ -12975,6 +13015,9 @@ async function autoLogDueIncome() {
     // blocker, exactly as it was here.
     if (incomeAutoLogBlocker(src, accounts)) continue;
     const amount = Number(src.amount);
+    // On a connected account the bank says what really arrived, and pay is
+    // rarely the same twice: adding the expected figure as well would count the
+    // money twice whenever the two differ. Only the date moves on.
 
     // one_time never advances (advanceIncomeDate returns it unchanged),
     // so it's handled as its own single-shot case rather than the
@@ -12984,7 +13027,7 @@ async function autoLogDueIncome() {
     // stops that, not just the cap.
     if (src.cadence === "one_time") {
       if (src.next_expected > today) continue;
-      const fromBank = bankAlreadyHas(accountActivity.filter((a) => a.kind === "income"),
+      const fromBank = bankReports(src.account_id) || bankAlreadyHas(accountActivity.filter((a) => a.kind === "income"),
         { accountId: src.account_id, amount, date: src.next_expected });
       // Switched off only while it is still on: the same claim the recurring
       // kinds make on their date, since this one has no date to move. In the
@@ -13010,7 +13053,7 @@ async function autoLogDueIncome() {
       // not move past - which would re-log the same deposit on every load.
       const next = advanceIncomeDate(expected, src.cadence, src.semimonthly_day_1, src.semimonthly_day_2);
       if (next === expected) break;
-      const fromBank = bankAlreadyHas(accountActivity.filter((a) => a.kind === "income"),
+      const fromBank = bankReports(src.account_id) || bankAlreadyHas(accountActivity.filter((a) => a.kind === "income"),
         { accountId: src.account_id, amount, date: expected });
       // The claim, the deposit and its history row are one transaction, for
       // the reason claimStep() gives.
@@ -13827,7 +13870,7 @@ function renderIncomeTotal() {
   // explanation of why their recorded income isn't counted.
   const recurring = incomeSources.filter((s) => s.is_active !== false && s.cadence !== "one_time").length;
   $("incomeAnnualNote").textContent = !incomeSources.length
-    ? "none recorded yet"
+    ? loggedIncomeActivity().length ? "no regular pay set up" : "none recorded yet"
     : recurring === 0 && active > 0
       ? "only one-time income recorded"
       : `from ${recurring} recurring source${recurring === 1 ? "" : "s"}`;
@@ -13851,6 +13894,32 @@ function renderIncomeList() {
     el.onclick = () => {
       const src = incomeSources.find((x) => x.id === el.dataset.income);
       if (src) openIncomeForm(src);
+    };
+  });
+}
+
+// Pay the deposits already here show arriving, that is not a source yet.
+function renderRegularIncome() {
+  const found = loadFailedOutright("income") || !loadedOnce.has("income") ? [] : detectRegularIncome(accountActivity, incomeSources, localDateISO());
+  $("regularIncomeCard").classList.toggle("hidden", !found.length);
+  $("regularIncomeList").innerHTML = found.map((p, i) => `
+    <button type="button" class="trip-row" data-regular="${i}">
+      <span style="min-width:0"><span class="trip-name">${esc(p.source)}</span><br><span class="meta">${INCOME_CADENCE_LABEL[p.cadence]}, last on ${p.last}${acctName(p.accountId) ? " into " + esc(acctName(p.accountId)) : ""}</span></span>
+      <span class="amt" style="color:var(--accent)">${fmt(p.amount)} · Add</span>
+    </button>`).join("");
+  document.querySelectorAll("#regularIncomeList [data-regular]").forEach((el) => {
+    el.onclick = () => {
+      const p = found[Number(el.dataset.regular)];
+      openIncomeForm(null);
+      $("incSource").value = p.source;
+      $("incAmount").value = p.amount;
+      $("incCadence").value = p.cadence;
+      $("incSemimonthlyDay1").value = p.day1 ?? "";
+      $("incSemimonthlyDay2").value = p.day2 ?? "";
+      $("incNextExpected").value = p.next;
+      $("incAccount").value = p.accountId ?? "";
+      updateIncomeSemimonthlyVisibility();
+      updateIncomeFieldHighlighting();
     };
   });
 }
@@ -13940,6 +14009,8 @@ function updateIncomeAutoLogNote() {
   let nextDate = null;
   if (missing.length) {
     text = `Add ${missing.join(" and ")}, and the app will add this money for you each time it arrives. Left blank, this still counts toward your yearly income, but no money is ever added anywhere.`;
+  } else if ($("incActive").checked && bankReports(accountId)) {
+    text = `Your bank reports ${acctName(accountId)}, so each deposit is read from there and the app adds nothing itself. This is what your yearly income and the forecast on Plan use.`;
   } else if ($("incActive").checked) {
     const cadence = $("incCadence").value;
     const preview = incomeCatchUp({
@@ -14214,7 +14285,7 @@ function setupItems() {
       detail: "A checking account or a card. It is what lets the app keep a balance for you.",
       action: "Add an account",
       run: () => {
-        showSubTabFor("logSubMoney");
+        showSubTabFor("logSubOverview");
         if ($("acctForm").classList.contains("hidden")) $("addAcctBtn").click();
         $("acctForm").scrollIntoView({ behavior: "smooth", block: "nearest" });
       },
@@ -14267,7 +14338,7 @@ function setupItems() {
         : `${nameList(stuckIncome.map((b) => b.src.source))}. Each needs ${allNeeds.length === 1 ? INCOME_NEEDS[allNeeds[0]] : "an account to go into and a next pay day"} before the app can add it for you.`,
       action: one ? "Fix it" : "Fix the first",
       run: () => {
-        showSubTabFor("logSubMoney");
+        showSubTabFor("logSubIncome");
         openIncomeForm(first.src);
         flagField(firstNeeds.flatMap((n) => fieldFor[n]));
       },
@@ -14839,6 +14910,7 @@ function renderBankCard() {
   $("bankReviewBtn").classList.toggle("hidden", !waiting && !list.earlier.length);
   $("bankReviewBtn").textContent = waiting ? `Look through ${waiting} new` : `Fill in ${list.earlier.length} from before`;
   $("bankList").innerHTML = live.map((c) => bankConnectionHtml(c, list)).join("");
+  renderMoneyIn(); // it says how many deposits are waiting
   // Counted by the database, because disconnected ones still count and are not
   // in the list above.
   $("bankSlots").textContent = Number.isFinite(bankSlotsUsed)
@@ -14908,7 +14980,8 @@ function bankAccountHtml(b, list) {
     }
   } else {
     says = `Goes into ${esc(acctLabel(account))}. ${change("Change")}`;
-    if (b.bank_balance == null) off = `<p class="text-sm">The bank doesn't give a balance for it, so what you have here comes from your purchases and payments.</p>`;
+    if (b.bank_balance == null) off = `<p class="text-sm">${esc(bankConnectionOf(b)?.institution || "Your bank")} doesn't say ${b.side === "debt" ? "what you owe on it" : "what is in it"}${bankNeedsBalance().includes(b) ? ". Type it in once, and purchases and payments keep it up to date" : ", so it goes by what you typed in, and by purchases and payments since"}.</p>
+      <button type="button" class="secondary btn-sm" data-bank-type="${esc(b.id)}" aria-label="Type in ${b.side === "debt" ? "what you owe on" : "what is in"} ${esc(acctLabel(account))}">${b.side === "debt" ? "Type in what you owe" : "Type in the balance"}</button>`;
     const should = bankBalanceShouldBe(b, list);
     const has = accountCurrentBalance(account);
     if (should != null && cents(should - has)) {
@@ -14964,6 +15037,16 @@ function bankSetupItems() {
       detail: `${nameList(unmatched.map(bankAccountName))}. Nothing from ${unmatched.length === 1 ? "it" : "them"} is added until you do.`,
       action: "Choose",
       run: () => openBankMatch(unmatched),
+    });
+  }
+  for (const b of bankNeedsBalance()) {
+    const label = acctLabel(bankAccountOf(b)), from = bankConnectionOf(b)?.institution || "Your bank";
+    items.push({
+      key: `bankbalance:${b.id.slice(0, 8)}`,
+      title: b.side === "debt" ? `Type in what you owe on ${label}` : `Type in what is in ${label}`,
+      detail: `${from} doesn't tell this app. Use the current balance on ${from}'s own site, without purchases still pending. After that it keeps itself up to date.`,
+      action: "Type it in",
+      run: () => typeBankBalance(b),
     });
   }
   const { fresh, changes } = bankList();
@@ -15119,12 +15202,16 @@ function openBankMatch(list) {
     const options = invest ? possibleInvestments(b, allInvestmentAssets().filter((a) => !a.parent_asset_id), bankInUse()) : possibleAccounts(b, accounts, bankInUse());
     // A loan could be a debt typed in on its own, so having either means asking.
     const owed = isLoan(b) ? possibleDebts(countableDebts(), accounts) : [];
-    const chosen = bankPlaceOf(b)?.id ?? (invest ? suggestInvestment(b, from, options) : likelyAccount(b, from, options)?.id ?? (isLoan(b) && options.length + owed.length ? "" : "new"));
+    // Already coming in through another connection: this one takes it over.
+    const place = bankPlaceOf(b) ? null : bankPlaceOf(sameElsewhere(b, bankInUse(), (x) => bankConnectionOf(x)?.institution) || {});
+    const chosen = bankPlaceOf(b)?.id ?? place?.id ?? (invest ? suggestInvestment(b, from, options) : likelyAccount(b, from, options)?.id ?? (isLoan(b) && options.length + owed.length ? "" : "new"));
     const opt = (value, label) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(label)}</option>`;
     return `<div class="checkin-item">
       <label for="bankmatch-${esc(b.id)}">${esc(bankAccountName(b))}<small>${b.bank_balance == null ? "" : `The bank says ${fmt(b.bank_balance)}${b.side === "debt" ? " owed" : ""}`}</small></label>
+      ${place ? `<p class="text-sm">You already get this one through your other ${esc(from)} sign-in. It will come through this one instead, so nothing is counted twice.</p>` : ""}
       <select id="bankmatch-${esc(b.id)}">
         ${chosen ? "" : opt("", "Is it one of these?")}
+        ${place ? opt(place.id, invest ? investLabel(place) : acctLabel(place)) : ""}
         ${options.map((a) => opt(a.id, invest ? investLabel(a) : acctLabel(a))).join("")}
         ${owed.map((d) => opt(`debt:${d.id}`, `${d.name}, ${fmt(d.balance)} owed`)).join("")}
         ${opt("new", "Add it as a new account")}
@@ -15177,6 +15264,12 @@ $("bankMatchSave").onclick = async () => {
     flagField(unsaid, "Say whether it is one you already have here. Adding it again would count the money twice.");
     return toast("Choose where each one goes", "error");
   }
+  for (const { b, value } of picks) {
+    if (value !== "new" || b.side === "invest" || isLoan(b)) continue;
+    const from = bankConnectionOf(b)?.institution, here = couldBe(b, from, accounts, bankInUse());
+    if (here && !(await confirmModal(`You already have ${acctLabel(here)} here. If ${bankAccountName(b)} is the same one, adding it again counts every purchase twice.`,
+      { title: "Is this a different account?", confirmLabel: "It's a different one", danger: false }))) return;
+  }
   // Said first, because what someone typed in goes when its place is taken by
   // the institution's own list.
   for (const { b, value } of picks) {
@@ -15197,6 +15290,12 @@ $("bankMatchSave").onclick = async () => {
   }
   const matched = [];
   for (const { b, field, value } of picks) {
+    // The other connection lets go first: one account here is fed by one.
+    const other = ["new", "none"].includes(value) ? null : bankInUse().find((o) => o.id !== b.id && (b.side === "invest" ? o.asset_id : o.account_id) === value);
+    if (other) {
+      const { error } = await sb.from("bank_accounts").update({ account_id: null, asset_id: null, left_out: true, started_on: null }).eq("id", other.id);
+      if (error) { flagField(field, dbMessage(error)); return toast(dbMessage(error), "error"); }
+    }
     if (b.side === "invest") {
       const made = value === "new" ? await openInvestmentForBank(b) : { id: value === "none" ? null : value };
       if (made.message) { flagField(field, made.message); return toast(made.message, "error"); }
@@ -15500,12 +15599,26 @@ $("bankReviewModal").addEventListener("click", (ev) => {
 $("bankList").addEventListener("click", (ev) => {
   const btn = ev.target.closest("button");
   if (!btn) return;
-  const { bankAgain, bankAdd, bankRemove, bankChange, bankBalance } = btn.dataset;
+  const { bankAgain, bankAdd, bankRemove, bankChange, bankBalance, bankType } = btn.dataset;
   if (bankAgain) openBankConnect(bankAgain);
   else if (bankAdd) openBankConnect(bankAdd, true);
   else if (bankChange) openBankMatch(bankAccounts.filter((b) => b.id === bankChange));
   else if (bankBalance) trackBusy(useBankBalance(bankBalance), btn);
+  else if (bankType) typeBankBalance(bankAccounts.find((b) => b.id === bankType));
   else if (bankRemove) trackBusy(disconnectBank(bankRemove), btn);
+});
+
+// The bank gives no balance for it, so it starts from the figure the person
+// types in, in the same panel any other account's balance is corrected in.
+function typeBankBalance(b) {
+  const account = bankAccountOf(b), debt = account && debtOfAccount(account.id);
+  if (debt) openDebtBalanceForm(debt.id, "owed");
+  else if (account) openAssetAdjust(account.id);
+}
+// Matched, with no balance from the bank, and never typed in either.
+const bankNeedsBalance = () => bankInUse().filter((b) => {
+  const account = b.side !== "invest" && b.bank_balance == null && bankAccountOf(b);
+  return account && !accountActivity.some((a) => (a.kind === "owed_adjust" || a.kind === "asset_adjust") && a.account_id === account.id);
 });
 
 async function useBankBalance(id) {

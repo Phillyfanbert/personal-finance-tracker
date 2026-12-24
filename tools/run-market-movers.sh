@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Fetches the day's biggest movers across the whole US market (market_movers,
-# 58_market_movers.sql), with a company name and a real headline for each.
+# Finds the day's biggest movers among about 500 large companies
+# (large-companies.js) and stores them in market_movers, each with a real
+# headline where there is one.
 #
-# Started overnight by sync-server.sh (run_movers_if_due), not by a launchd job
-# of its own. A day's list is published late that evening, New York time, so
-# asking any earlier returns the day before's. The day each list is stored
-# under comes from the list itself, so running this at any hour is safe.
-# Run on the SERVER MACHINE only.
+# Started after each close by sync-server.sh (run_movers_if_due), not by a
+# launchd job of its own. Takes about a quarter of an hour, because it asks for
+# one price at a time. Run on the SERVER MACHINE only.
 #
 # Exits 0 when the last finished trading day is stored, 3 when it should be
 # tried again later, and anything else for a crash.
 #
 # Usage:
 #   ./tools/run-market-movers.sh
-#   DRY_RUN=1 ./tools/run-market-movers.sh   # no writes, still one real call
+#   DRY_RUN=1 ./tools/run-market-movers.sh   # no writes, still asks for prices
 #
-# Requires: node 18+ and tools/.env.deal-agent. ALPHA_VANTAGE_API_KEY in that
-# file is optional: without it this does nothing and the card stays as it is.
+# Requires: node 18+ and tools/.env.deal-agent.
 # ============================================================================
 set -euo pipefail
 cd "$(dirname "$0")"

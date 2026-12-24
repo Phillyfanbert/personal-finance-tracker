@@ -161,14 +161,14 @@ test("the shared recap and news digest are built from the public list, never eve
 });
 
 test("a job that crashes puts only the kind of failure in the status row every account can read", () => {
-  const JOBS = ["tools/price-agent.js", "tools/deal-agent.js", "tools/backup-database.mjs", "tools/reconcile-balances.mjs"];
+  const JOBS = ["tools/price-agent.js", "tools/deal-agent.js", "tools/backup-database.mjs", "tools/reconcile-balances.mjs", "tools/monthly-report.js"];
   const copies = JOBS.map((file) => {
     const src = read(file);
     const start = src.indexOf("function crashKind(err) {");
     assert.ok(start >= 0, `${file} has no crashKind`);
     return src.slice(start, src.indexOf("\n}\n", start) + 2);
   });
-  for (const copy of copies) assert.equal(copy, copies[0], "the four copies of crashKind have drifted apart");
+  for (const copy of copies) assert.equal(copy, copies[0], "the copies of crashKind have drifted apart");
   const { crashKind } = evaluate(copies[0], {}, ["crashKind"]);
 
   // Made-up row, account id and folder: what a raw message would have leaked.

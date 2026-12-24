@@ -260,13 +260,11 @@ const FAST_ONLY = !!process.env.FAST_ONLY;
 //   3. A fundamentals refresh - skipped entirely if the API tier turns out
 //      not to cover it.
 const RECAP_ONLY = !!process.env.RECAP_ONLY;
-// MOVERS_ONLY=1 fetches the market-wide movers and nothing else. It runs after
-// midnight New York time (run_movers_if_due in sync-server.sh), because Alpha
-// Vantage publishes a day's list at about 22:20 that night. This used to be a
-// step of the evening RECAP_ONLY job, which got the list from the day BEFORE
-// and stored it under today's date. Exit code 3 means "not there yet, or not
-// everything worked: try again later". It writes no agent_run_status row; the
-// evening job reports a list that has fallen behind, see moversDaysBehind().
+// MOVERS_ONLY=1 finds the day's biggest movers among about 500 large companies
+// and does nothing else. Started after each close by run_movers_if_due in
+// sync-server.sh, and takes about a quarter of an hour. Exit code 3 means it did
+// not finish: try again later. It writes no agent_run_status row; the evening
+// job says when the list has fallen behind, see moversDaysBehind().
 const MOVERS_ONLY = !!process.env.MOVERS_ONLY;
 
 // Tavily - real web search, confirmed free tier (1,000 credits/month, no
@@ -331,83 +329,17 @@ const GEMMA_MAX_TOKENS = 900;
 // indexes stay on the already-verified Tavily+Gemini pipeline rather than
 // risk the same "assumed free, actually needs billing" mistake that
 // already happened once this session with Gemini's own grounding tool.
-// Alpha Vantage - the ONLY provider here that answers "what moved most
-// today" rather than "what is the price of X". Free key, no card
-// (verified live against their own demo key). 25 requests/day on the free
-// tier and this uses exactly ONE, so the limit is irrelevant.
-//
-// OPTIONAL: unset, the movers pipeline is skipped entirely and every other
-// part of this script is unaffected - same dormant-until-configured shape
-// as GEMMA_ENDPOINT. requireEnv() deliberately does not demand it.
-const ALPHA_VANTAGE_API_KEY = process.env.ALPHA_VANTAGE_API_KEY;
-const ALPHA_VANTAGE_URL = "https://www.alphavantage.co/query";
-// Top 5 each way. The API returns 20, but this card is for a beginner
-// glancing at the day, not a screener.
+// The biggest movers come from pricing every company on a fixed list of large
+// ones and keeping the biggest changes. Until 2026-12-23 they came from Alpha
+// Vantage's list for the whole market, which was nearly all tiny companies with
+// no news behind them, and from 2026-12-08 warrants and stocks with no volume,
+// so nothing on it could be shown for two weeks.
+const LARGE_COMPANIES = require("./large-companies.js");
 const MOVERS_PER_CATEGORY = 5;
-
-// Quality floor, applied to all 20 BEFORE trimming to 5 - filtering after
-// the slice would have left the card mostly empty instead of finding real
-// candidates further down the list.
-//
-// The first live run made the need obvious: 6 of 10 movers were WARRANTS
-// (RCKTW at $0.0017, RNWWW at $0.0005, ...), which are not stocks, have no
-// company profile, carry no news, and trade in fractions of a cent where a
-// single tick is a "+112%" move. Showing those to someone who has never
-// invested is worse than showing nothing - it misrepresents what a big
-// move even means.
-// Raised from $1/50k on 2026-09-22. The warrant filter worked, and the card
-// then filled up with the next tier of the same problem: measured across the
-// stored summaries, the "biggest movers" were IM Cannabis, NUBURU, Delixy
-// Holdings, Biodexa Pharmaceuticals, Future Fintech and Borealis Foods - all
-// real common stock, all sub-$5 microcaps, and the Gemini summary kept having
-// to open with some version of "today's biggest moves happened in smaller,
-// lesser-known companies with no clear news". That sentence is the card
-// admitting it has nothing to say. A stock under $5 moving 90% on 60k shares
-// is not market news; it is the float being thin.
-const MIN_MOVER_PRICE = 5;
-const MIN_MOVER_VOLUME = 500000;
-
-// A MARKET-CAP floor was built here and then REMOVED, measured rather than
-// argued. Do not re-add it without re-running the numbers.
-//
-// The idea was sound - price and volume alone let a $6 stock on 600k shares
-// through at a $40m valuation - but Alpha Vantage's TOP_GAINERS_LOSERS is
-// structurally a microcap list, because the largest percentage moves in the
-// whole market nearly always happen to small companies. Measured over the 192
-// stored movers across 21 trading days:
-//
-//   floor                       kept    days with any mover
-//   $1  / 50k   / no cap        192     21 of 21
-//   $3  / 250k  / no cap         93     21 of 21
-//   $5  / 500k  / no cap         65     21 of 21
-//   $5  / 500k  / $300m cap      22     14 of 21
-//
-// Every cap floor tested cost a THIRD of all days while removing little the
-// price and volume floors had not already removed. An empty card on a third
-// of days is the failure this file already records for the payoff comparison;
-// $5/500k keeps every day populated and still drops two thirds of the noise.
-
-// A 5-character US ticker ending in W, U or R is a warrant, unit or rights
-// issue rather than common stock - a real, standardised suffix convention,
-// not a guess at what looks junky.
-const isDerivativeTicker = (symbol) => symbol.length === 5 && /[WUR]$/.test(symbol);
-
-// Excluded for a stated reason, or null if it belongs on the card.
-// `volumeUnknown` is for a list that reports no volume for anything: from
-// 2026-12-08 Alpha Vantage sent 0 for every stock on it, so nothing passed
-// and the card sat on the same day for two weeks. A zero on every row is a
-// missing figure, not a market in which nothing traded. What passes without
-// it still has to be confirmed, see moveConfirmed().
-function moverRejectReason(m, volumeUnknown = false) {
-  if (isDerivativeTicker(m.symbol)) return "warrant/unit/rights, not common stock";
-  if (m.price == null || m.price < MIN_MOVER_PRICE) return `price under $${MIN_MOVER_PRICE}`;
-  if (!volumeUnknown && (m.volume == null || m.volume < MIN_MOVER_VOLUME)) return "too thinly traded";
-  return null;
-}
-
-// How many of each category are looked up when the volumes are missing. The
-// list holds 20 of each and five are kept.
-const MAX_MOVER_CHECKS = 12;
+// The share of the list that has to answer before its biggest moves are called
+// the day's biggest. A few never will: bought, renamed or halted.
+const MOVERS_MIN_ANSWERED = 0.9;
+const MOVERS_MAX_ERRORS_IN_A_ROW = 5;
 
 const FINNHUB_API_KEY = process.env.FINNHUB_API_KEY;
 const FINNHUB_URL = "https://finnhub.io/api/v1/quote";
@@ -458,9 +390,10 @@ let tavilyCallCount = 0;
 // each at most 50 companies outside the public list (94). Calls are spaced
 // FINNHUB_MIN_GAP_MS apart, so a full run is under three minutes and stays
 // below Finnhub's 60 a minute with room left for the app's live quotes.
-const MAX_FINNHUB_CALLS_PER_RUN = 150;
+// The movers scan runs alone, and slower, so the app's live quotes still fit.
+const MAX_FINNHUB_CALLS_PER_RUN = MOVERS_ONLY ? 700 : 150;
 let finnhubCallCount = 0;
-const FINNHUB_MIN_GAP_MS = 1100;
+const FINNHUB_MIN_GAP_MS = MOVERS_ONLY ? 1500 : 1100;
 let lastFinnhubCallAt = 0;
 async function finnhubPace() {
   const wait = lastFinnhubCallAt + FINNHUB_MIN_GAP_MS - Date.now();
@@ -1594,37 +1527,12 @@ function pickRelevantHeadline(symbol, candidates, usedUrls, companyNames) {
   }) || null;
 }
 
-// ---- Market-wide movers (Alpha Vantage -> Finnhub -> Gemini) ---------------
-// Three providers, each doing only what it can actually do:
-//   1. Alpha Vantage says WHAT moved (ticker/price/change/volume, no
-//      explanation of any kind - confirmed against a live response).
-//   2. Finnhub supplies the company name and a real headline for each of
-//      those tickers, reusing the exact relevance gate the recap uses.
-//   3. Gemini writes one optional beginner-friendly paragraph on top.
-// Every stage degrades on its own: no Alpha Vantage key skips the whole
-// thing, a missing headline just leaves that mover without one, and a
-// failed Gemini call still leaves real numbers and real links on the card.
-function parseChangePct(raw) {
-  // Alpha Vantage returns change_percentage as a string with a trailing
-  // percent sign, e.g. "113.1547%".
-  const text = String(raw ?? "").replace("%", "").trim();
-  // The empty check is load-bearing, not defensive noise: Number("") is 0,
-  // so without it a mover with a missing percentage would be stored as a
-  // real-looking 0% move instead of being dropped. Same fake-zero trap
-  // validateFinnhubQuote() already avoids by mapping 0 to null.
-  if (!text) return null;
-  const num = Number(text);
-  return Number.isFinite(num) ? Math.round(num * 10000) / 10000 : null;
-}
+// ---- The day's biggest movers -----------------------------------------------
+// Finnhub prices every company on the list, then gives a headline for each of
+// the ten kept. A model writes one optional paragraph on top. A missing
+// headline or paragraph leaves the numbers, which stand on their own.
 
-const avNum = (raw) => {
-  const text = String(raw ?? "").trim();
-  if (!text) return null; // Number("") is 0 - see parseChangePct above.
-  const num = Number(text);
-  return Number.isFinite(num) ? num : null;
-};
-
-// ---- Which trading day a list or a moment belongs to -----------------------
+// ---- Which trading day a moment belongs to ---------------------------------
 const dayBefore = (ymd) => ymdUtc(new Date(Date.parse(`${ymd}T00:00:00Z`) - 86400000));
 function isTradingDay(ymd) {
   const d = new Date(`${ymd}T00:00:00Z`);
@@ -1635,15 +1543,6 @@ function tradingDayOnOrBefore(ymd) {
   while (!isTradingDay(day)) day = dayBefore(day);
   return day;
 }
-// The day a list is about, from its own stamp ("2026-12-21 22:20:39
-// US/Eastern"), never from when it was fetched. Stamped before the close it is
-// still the session before. Null when there is no readable stamp: a list with
-// no date is not stored under a guessed one.
-function listTradeDate(lastUpdated) {
-  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):\d{2}/.exec(String(lastUpdated ?? "").trim());
-  if (!m || Number.isNaN(Date.parse(`${m[1]}T00:00:00Z`))) return null;
-  return tradingDayOnOrBefore(Number(m[2]) >= 16 ? m[1] : dayBefore(m[1]));
-}
 // The latest session that has finished.
 function lastClosedSession(now = new Date()) {
   const etDate = new Intl.DateTimeFormat("en-CA", {
@@ -1652,116 +1551,67 @@ function lastClosedSession(now = new Date()) {
   return tradingDayOnOrBefore(marketStatus(now).minutesEt >= 16 * 60 ? etDate : dayBefore(etDate));
 }
 
-// With no volume to go on, a second source has to show the same move on the
-// same day. The Alpha Vantage list holds stale and mistaken prices too, and
-// volume was the only thing keeping them out.
-async function moveConfirmed(m, tradeDate) {
-  queryAttempts++;
-  let raw;
-  try {
-    raw = await fetchFinnhubQuote(m.symbol);
-  } catch (err) {
-    queryFailures++;
-    outcomes.finnhubFail++;
-    console.warn(`[${m.symbol}] could not confirm the move: ${err.message}`);
-    return false;
-  }
-  if (tradeDateFromQuote(raw) !== tradeDate) return false;
-  const pct = Number(raw.dp);
-  // A move the other way is always further off than this allows.
-  return Number.isFinite(pct) && Math.abs(pct - m.change_pct) <= Math.max(2, Math.abs(m.change_pct) * 0.2);
+// Finnhub can go on giving the price from before a split as the last close,
+// which reads as a stock halving. Real moves that land on a whole fraction at
+// the open are far rarer than splits among companies this size.
+const SPLIT_SIZES = [2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50];
+function looksLikeSplit(raw) {
+  const gap = Number(raw.o) / Number(raw.pc);
+  return gap > 0 && SPLIT_SIZES.some((n) => Math.abs(gap * n - 1) < 0.04 || Math.abs(gap / n - 1) < 0.04);
 }
 
-// Returns { tradeDate, movers }. `movers` is empty when nothing qualified.
-async function fetchTopMovers() {
-  const res = await fetchWithRetry(
-    `${ALPHA_VANTAGE_URL}?function=TOP_GAINERS_LOSERS&apikey=${ALPHA_VANTAGE_API_KEY}`,
-    {},
-    SEARCH_TIMEOUT_MS
-  );
-  if (!res.ok) throw new Error(`Alpha Vantage HTTP ${res.status}`);
-  const data = await res.json();
-  // Alpha Vantage answers a bad/exhausted key with HTTP 200 and an
-  // "Information"/"Note" field rather than an error status, so a plain
-  // res.ok check would happily treat a rate-limit notice as success.
-  if (data && (data.Information || data.Note || data["Error Message"])) {
-    throw new Error(String(data.Information || data.Note || data["Error Message"]).slice(0, 200));
-  }
-  const tradeDate = listTradeDate(data?.last_updated);
-  if (!tradeDate) throw new Error("the list does not say which day it is for");
-  const parse = (list, category) => (Array.isArray(list) ? list : [])
-      .map((row) => ({
-        category,
-        symbol: String(row.ticker || "").trim().toUpperCase(),
-        price: avNum(row.price),
-        change_amount: avNum(row.change_amount),
-        change_pct: parseChangePct(row.change_percentage),
-        volume: avNum(row.volume),
-      }))
-      .filter((m) => m.symbol && m.change_pct != null);
-  const gainers = parse(data.top_gainers, "gainer");
-  const losers = parse(data.top_losers, "loser");
-  const volumeUnknown = [...gainers, ...losers].every((m) => !m.volume);
-  if (volumeUnknown) console.warn("  The list reports no volume for anything, so each move is checked against Finnhub instead.");
-
-  const pick = async (parsed, category) => {
-    const kept = [];
-    const dropped = [];
-    let checks = 0;
-    for (const m of parsed) {
-      if (kept.length === MOVERS_PER_CATEGORY) break;
-      const reason = moverRejectReason(m, volumeUnknown);
-      if (reason) { dropped.push(`${m.symbol} (${reason})`); continue; }
-      if (volumeUnknown) {
-        if (checks === MAX_MOVER_CHECKS) break;
-        checks++;
-        if (!(await moveConfirmed(m, tradeDate))) { dropped.push(`${m.symbol} (move not confirmed)`); continue; }
-        m.volume = null; // unknown is not zero
-      }
-      kept.push(m);
-    }
-    if (dropped.length) {
-      console.log(`  ${category}s: skipped ${dropped.length} of ${parsed.length} - ${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? ", ..." : ""}`);
-    }
-    // Rank is assigned AFTER filtering, so the card's "1" is the biggest
-    // move actually shown rather than a gap-riddled original position.
-    return kept.map((m, i) => ({ ...m, rank: i + 1 }));
-  };
-  return { tradeDate, movers: [...await pick(gainers, "gainer"), ...await pick(losers, "loser")] };
+// One company's move on `tradeDate`, or null when this answer is not about that
+// day (halted, or no longer trading) or can't be used.
+function moveOn(symbol, raw, tradeDate) {
+  const price = Number(raw?.c), pct = raw?.dp == null ? NaN : Number(raw.dp);
+  if (!(price > 0) || !Number.isFinite(pct) || tradeDateFromQuote(raw) !== tradeDate) return null;
+  return { symbol, company_name: LARGE_COMPANIES[symbol], price, change_amount: raw.d == null ? null : Number(raw.d),
+    change_pct: Math.round(pct * 10000) / 10000, volume: null };
 }
 
-// A discovered mover is usually a small company nobody has heard of, so
-// its name matters more here than for a household-name watchlist stock.
-// Reuses refreshFundamentals()' own profile lookup by way of
-// symbol_fundamentals, then the SAME pickRelevantHeadline() gate the recap
-// uses - without it these fill with the identical aggregator listicles.
+// The five biggest each way, or null when too few answered to say.
+async function findTopMovers(tradeDate) {
+  const symbols = Object.keys(LARGE_COMPANIES);
+  const moves = [], silent = [], splits = [];
+  let errors = 0;
+  for (const symbol of symbols) {
+    let raw = null;
+    try {
+      raw = await fetchFinnhubQuote(symbol);
+      errors = 0;
+    } catch (err) {
+      console.warn(`[${symbol}] no price: ${err.message}`);
+      if (++errors === MOVERS_MAX_ERRORS_IN_A_ROW) { console.warn("Too many errors in a row, stopping."); return null; }
+    }
+    const move = moveOn(symbol, raw, tradeDate);
+    if (!move) silent.push(symbol);
+    else if (looksLikeSplit(raw)) splits.push(symbol);
+    else moves.push(move);
+    if (silent.length > symbols.length * (1 - MOVERS_MIN_ANSWERED)) {
+      console.warn(`${silent.length} companies had no price for ${tradeDate}, too many to go on: ${silent.slice(0, 8).join(", ")}, ...`);
+      return null;
+    }
+  }
+  if (silent.length) console.warn(`No price for ${tradeDate}, so take these off large-companies.js if it lasts: ${silent.join(", ")}`);
+  if (splits.length) console.warn(`Left out as a likely split: ${splits.join(", ")}`);
+  const pick = (category, sign) => moves.filter((m) => m.change_pct * sign > 0).sort((a, b) => (b.change_pct - a.change_pct) * sign)
+    .slice(0, MOVERS_PER_CATEGORY).map((m, i) => ({ ...m, category, rank: i + 1 }));
+  return [...pick("gainer", 1), ...pick("loser", -1)];
+}
+
+// A headline about each one. It has to name the company, or its ticker written
+// as a ticker: "ALL" and "IT" are words, so those only count in capitals and
+// from three letters up.
+function moverHeadline(mover, headlines, usedUrls) {
+  const ticker = mover.symbol.length < 3 ? null : new RegExp(`(?<![A-Za-z0-9])${escapeRegex(mover.symbol)}(?![A-Za-z0-9])`);
+  return (headlines || []).find((h) => h?.title && h.url && !usedUrls.has(h.url)
+    && (mentionsWholeWord(h.title, mover.company_name.toLowerCase()) || ticker?.test(h.title))) || null;
+}
 async function attachMoverContext(movers) {
-  const symbols = [...new Set(movers.map((m) => m.symbol))];
-  await refreshFundamentals(symbols);
-
-  let names = {};
-  try {
-    const rows = await sbGet(`symbol_fundamentals?select=symbol,company_name&owner=eq.${PUBLIC_OWNER}&symbol=in.(${symbols.map(encodeURIComponent).join(",")})`);
-    for (const row of rows) {
-      const symbol = (row.symbol || "").trim().toUpperCase();
-      if (symbol && row.company_name) names[symbol] = String(row.company_name).trim();
-    }
-  } catch (err) {
-    console.warn(`Could not read mover company names (${err.message}) - headlines will match on ticker alone.`);
-  }
-
   const usedUrls = new Set();
   for (const mover of movers) {
-    mover.company_name = names[mover.symbol] || null;
-    if (fundamentalsUnavailable) continue;
     try {
-      const raw = await fetchFinnhubCompanyNews(mover.symbol);
-      const headlines = validateFinnhubNews(raw);
-      // Lowercased for the matcher, which is case-insensitive but expects
-      // the same shape watchlist_symbols.company_name uses.
-      const matchNames = mover.company_name
-        ? { [mover.symbol]: mover.company_name.toLowerCase() } : {};
-      const picked = pickRelevantHeadline(mover.symbol, headlines, usedUrls, matchNames);
+      const picked = moverHeadline(mover, validateFinnhubNews(await fetchFinnhubCompanyNews(mover.symbol), 50), usedUrls);
       if (picked) {
         usedUrls.add(picked.url);
         mover.headline = { title: picked.title, url: picked.url, source: picked.source || null };
@@ -1769,7 +1619,6 @@ async function attachMoverContext(movers) {
     } catch (err) {
       console.warn(`[${mover.symbol}] mover news lookup failed (non-fatal): ${err.message}`);
     }
-    await sleep(REQUEST_DELAY_MS);
   }
   return movers;
 }
@@ -1784,8 +1633,8 @@ function buildMoverSummaryPrompt(tradeDate, movers) {
   const gainers = movers.filter((m) => m.category === "gainer").map(line);
   const losers = movers.filter((m) => m.category === "loser").map(line);
   return [
-    "You summarise the biggest single-day stock moves in the whole US",
-    "market, based ONLY on the data listed below. Do not use your own",
+    "You summarise the biggest single-day stock moves among about 500 large",
+    "US-listed companies, based ONLY on the data below. Do not use your own",
     "knowledge of these companies - if it is not listed here, you do not",
     "know it.",
     "",
@@ -1802,8 +1651,7 @@ function buildMoverSummaryPrompt(tradeDate, movers) {
     "",
     "Rules for summary:",
     "- 2 to 3 short sentences. Everyday words only.",
-    "- These are usually small, obscure companies, and big daily swings in",
-    "  them are normal and often reverse. Say so plainly if it fits.",
+    "- These are large, well-known companies. Name the few that moved most.",
     "- Say 'rose' or 'fell', never 'rallied', 'surged', 'plunged',",
     "  'cratered' or similar dramatic wording.",
     "- Round percentages, e.g. 'more than doubled' or 'about 40%'.",
@@ -1839,12 +1687,10 @@ async function findMoverSummary(tradeDate, movers) {
 }
 
 // How many finished sessions the newest stored list is behind, for the evening
-// job's status. On an ordinary evening it is one behind, because tonight's list
-// is not out yet. A list that has stopped coming in used to look exactly like a
-// quiet day: ten sessions went by with every run reported as fine.
-const MOVERS_LATE_SESSIONS = 4;
+// job's status. The scan has run by then, so on an ordinary evening it is 0. A
+// list that has stopped coming in once looked exactly like a quiet day.
+const MOVERS_LATE_SESSIONS = 2;
 async function moversDaysBehind(now = new Date()) {
-  if (!ALPHA_VANTAGE_API_KEY) return 0; // switched off, not broken
   const [newest] = await sbGet("market_movers?select=trade_date&order=trade_date.desc&limit=1");
   let behind = 0;
   for (let day = lastClosedSession(now); behind < 30 && day > (newest?.trade_date ?? ""); day = tradingDayOnOrBefore(dayBefore(day))) behind++;
@@ -1854,32 +1700,14 @@ async function moversDaysBehind(now = new Date()) {
 // The whole of MOVERS_ONLY. Returns the exit code: 0 when the last finished
 // session is dealt with, 3 to be tried again.
 async function runMoversOnly() {
-  if (!ALPHA_VANTAGE_API_KEY) {
-    console.log("ALPHA_VANTAGE_API_KEY not set - skipping market-wide movers (everything else is unaffected).");
-    return 0;
-  }
-  const stored = async (day) => (await sbGet(`market_movers?select=symbol&trade_date=eq.${day}&limit=1`)).length > 0;
   const due = lastClosedSession();
-  if (await stored(due)) {
-    console.log(`Market movers for ${due} are already stored.`);
+  if ((await sbGet(`market_movers?select=symbol&trade_date=eq.${due}&limit=1`)).length) {
+    console.log(`The movers for ${due} are already stored.`);
     return 0;
   }
-  let list;
-  try {
-    list = await fetchTopMovers();
-  } catch (err) {
-    console.warn(`Alpha Vantage movers lookup failed: ${err.message}`);
-    return 3;
-  }
-  const { tradeDate, movers } = list;
-  const current = tradeDate >= due;
-  if (!current) console.log(`The newest list is for ${tradeDate}, and ${due} is not out yet.`);
-  if (!movers.length) {
-    console.warn(`Nothing on the list for ${tradeDate} qualified.`);
-    return current && !queryFailures ? 0 : 3;
-  }
-  if (!current && await stored(tradeDate)) return 3;
-  return (await buildMarketMovers(tradeDate, movers)) && current ? 0 : 3;
+  const movers = await findTopMovers(due);
+  if (!movers?.length) return 3;
+  return (await buildMarketMovers(due, movers)) ? 0 : 3;
 }
 
 // Returns whether the movers were stored. The written paragraph is optional.
@@ -3273,12 +3101,12 @@ function newsSummary(raw, title) {
     : text;
 }
 
-function validateFinnhubNews(raw) {
+function validateFinnhubNews(raw, max = MAX_COMPANY_NEWS_HEADLINES) {
   if (!Array.isArray(raw)) return null;
   const headlines = raw
     .filter((a) => a && typeof a.headline === "string" && a.headline.trim() && typeof a.url === "string" && isWebUrl(a.url.trim()))
     .sort((a, b) => Number(b.datetime || 0) - Number(a.datetime || 0))
-    .slice(0, MAX_COMPANY_NEWS_HEADLINES)
+    .slice(0, max)
     .map((a) => ({
       title: a.headline.trim(),
       url: a.url.trim(),
@@ -3517,7 +3345,7 @@ async function main() {
       console.warn(`News digest failed (non-fatal): ${err.message}`);
     }
 
-    // The market-wide movers are fetched overnight, once their list is out
+    // The biggest movers are found by their own run after the close
     // (MOVERS_ONLY). All this job does is notice when they have stopped.
     let moversBehind = 0;
     try {
@@ -3538,7 +3366,7 @@ async function main() {
     }
 
     await writeRunStatus(null, moversBehind >= MOVERS_LATE_SESSIONS
-      ? `The market-wide movers list is ${moversBehind} trading days behind.` : null);
+      ? `The biggest movers list is ${moversBehind} trading days behind.` : null);
     return;
   }
   if (FAST_ONLY) {

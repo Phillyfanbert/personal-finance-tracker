@@ -70,8 +70,8 @@ left per remaining day. Tagging never changes a balance or a monthly total.
 **Follow your investments.** Holdings priced every fifteen minutes while the
 market is open, laid out the way a phone's stocks list is and in whatever order
 you drag them into, a daily written recap of what moved and why, the biggest
-movers across the whole market rather than only the stocks you hold, and a
-target allocation you set yourself. For an account with a yearly IRS limit, what
+movers among about 500 large companies rather than only the stocks you hold,
+and a target allocation you set yourself. For an account with a yearly IRS limit, what
 you spend buying inside it counts towards that limit on its own and a purchase
 that would take you over is refused, so the figure is worked out rather than
 remembered.
@@ -113,7 +113,6 @@ Every outbound call the project makes, and what it costs. Re-verified
 | Tavily (subscription pricing and the day's market headlines) | 1,000 credits/month | No |
 | Gemini (text extraction, written recaps, tried first) | 20 requests **per day** | No, and deliberately no billing account |
 | Finnhub (share prices, company news) | 60 calls/min | No |
-| Alpha Vantage (market-wide movers) | 25 requests/day | No |
 | Plaid (reading a connected bank, optional) | 10 connections in total | No |
 | Installed as a web app rather than a native one | Yes | No, avoids Apple's $99/yr |
 | Email and password sign-in rather than SMS | Yes | No, texts cost money |

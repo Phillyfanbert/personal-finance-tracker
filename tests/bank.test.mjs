@@ -10,6 +10,7 @@ import {
   kindOf, suggestCategory, sameName, possibleAccounts, likelyAccount, newAccountType, sortBankRows,
   otherAccounts, defaultChoice, choicesFor, expectedBalance, bankAlreadyHas,
   newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck, isLoan, onlyTotal, listComing, isTypedIn, listSince, paymentReached, loanShouldBe, loanFollows, unexplainedDrop, possibleDebts,
+  sameElsewhere, couldBe,
 } from "../app/bank.js";
 
 const CHK = { id: "chk", name: "Checking", bank_name: "Oakline Bank", type: "debit", linked_asset_id: "a1" };
@@ -344,7 +345,7 @@ test("there is always exactly one way in to connecting a bank", () => {
     const els = {};
     const $ = (id) => (els[id] ||= { hidden: false, textContent: "", innerHTML: "", classList: { toggle: (_, on) => { els[id].hidden = !!on; } } });
     evaluate(code, {
-      $, bankAllowed: true, bankConnections: [], bankSlotsUsed: null, BANK_CONNECTIONS_MAX: 10, loadFailedOutright: () => false,
+      $, renderMoneyIn() {}, bankAllowed: true, bankConnections: [], bankSlotsUsed: null, BANK_CONNECTIONS_MAX: 10, loadFailedOutright: () => false,
       bankList: () => ({ fresh: [], changes: [], earlier: [] }), bankConnectionHtml: () => "a bank", location: { hostname: "app.example" }, ...over,
     }, ["renderBankCard"]).renderBankCard();
     const list = !els.banksCard.hidden;
@@ -455,7 +456,7 @@ test("the card says how many connections are used, and nothing when it does not 
   const line = (bankSlotsUsed) => {
     const els = {};
     const $ = (id) => (els[id] ||= { textContent: "", innerHTML: "", classList: { toggle() {} } });
-    evaluate(code, { $, bankAllowed: true, bankConnections: [{ id: "c", status: "active", environment: "production" }], bankSlotsUsed, BANK_CONNECTIONS_MAX: max,
+    evaluate(code, { $, renderMoneyIn() {}, bankAllowed: true, bankConnections: [{ id: "c", status: "active", environment: "production" }], bankSlotsUsed, BANK_CONNECTIONS_MAX: max,
       loadFailedOutright: () => false, bankList: () => ({ fresh: [], changes: [], earlier: [] }), bankConnectionHtml: () => "", location: { hostname: "app.example" } }, ["renderBankCard"]).renderBankCard();
     return els.bankSlots.textContent;
   };
@@ -890,4 +891,50 @@ test("99 changes only what it says in the functions it replaces", () => {
   assert.ok(added("bank_sync_store", "supabase/98_bank_connections.sql").every((l) => /holdings|asset_id|Only what this|left as it was|bank_balance = excluded|round\(a\.balance, 2\), now/.test(l)));
   assert.match(sql, /function public\.bank_apply_holdings\(p_bank_account uuid\)\s+returns integer\s+language plpgsql\s+set search_path = public/, "it must run as the person asking");
   assert.match(sql, /revoke all on function public\.bank_apply_holdings\(uuid\) from public, anon;/);
+});
+
+// ---- The same card through a second connection -------------------------------
+
+test("a card already coming in through another sign-in at the same company is recognised", () => {
+  const here = { id: "2", connection_id: "new", side: "debt", subtype: "credit card", name: "Travel Card", mask: "4321" };
+  const at = { old: "Oakline", new: "Oakline Bank", far: "Pinecrest" };
+  const other = (over) => ({ id: "1", connection_id: "old", side: "debt", subtype: "credit card", name: "Travel Card", mask: "4321", account_id: "a", ...over });
+  const find = (...list) => sameElsewhere(here, list, (b) => at[b.connection_id])?.id ?? null;
+  assert.equal(find(other()), "1");
+  assert.equal(find(other({ mask: "9999" })), null, "another card of the same name");
+  assert.equal(find(other({ mask: null })), "1", "no digits, so the name decides");
+  assert.equal(find(other({ mask: null, name: "Grocery Points" })), null);
+  assert.equal(find(other({ connection_id: "far" })), null, "the same digits at another company");
+  assert.equal(find(other({ account_id: null })), null, "not matched to anything here");
+  assert.equal(find(other({ side: "asset" })), null);
+  assert.equal(find(other({ connection_id: "new" })), null, "two cards in one sign-in are two cards");
+  assert.equal(find(other(), other({ id: "3" })), null, "which of two is not guessed");
+  const plan = { ...here, side: "invest" };
+  assert.equal(sameElsewhere(plan, [other({ side: "invest", account_id: null, asset_id: "x" })], (b) => at[b.connection_id])?.id, "1");
+});
+
+test("adding one as new asks first when it could be an account already here", () => {
+  const b = { id: "2", connection_id: "new", side: "debt", subtype: "credit card", mask: "4321" };
+  const mine = { id: "a", type: "credit", bank_name: "Oakline Bank" };
+  const ask = (accounts, bank = []) => couldBe(b, "Oakline", accounts, bank)?.id ?? null;
+  assert.equal(ask([mine]), "a", "left behind by a connection that was removed, or typed in");
+  assert.equal(ask([{ ...mine, bank_name: "Pinecrest" }]), null);
+  assert.equal(ask([{ ...mine, type: "debit" }]), null);
+  assert.equal(ask([{ ...mine, archived_at: "2031-01-01" }]), null);
+  assert.equal(ask([mine], [{ account_id: "a", connection_id: "old", mask: "9999" }]), null, "known to be a different card");
+  assert.equal(ask([mine], [{ account_id: "a", connection_id: "new", mask: null }]), null, "the other card on the same sign-in");
+  assert.equal(ask([mine], [{ account_id: "a", connection_id: "old", mask: null }]), "a");
+});
+
+test("moved to another sign-in, a card finds the purchases it already has", () => {
+  const before = { ...row(), id: "r1", bank_account_id: "old", status: "added", expense_id: "e1", history: true };
+  const again = { ...row(), id: "r2", bank_account_id: "b2", status: "new", expense_id: null, history: true };
+  const run = (left_out) => sortBankRows({ rows: [before, again], accounts, expenses: [{ id: "e1", account_id: "chk", amount: before.amount, occurred_at: before.bought_on, merchant: before.merchant, description: before.name, category: "Food", source: "bank" }], activity: [],
+    bankAccounts: [...(left_out === "gone" ? [] : [{ id: "old", account_id: left_out ? null : "chk", left_out, side: "asset" }]), { id: "b2", account_id: "chk", side: "asset" }] });
+  // The app passes only the accounts in use, so the old one is simply not there.
+  for (const how of [true, "gone"]) {
+    const moved = run(how);
+    assert.deepEqual([moved.already.map((i) => i.match.id), moved.earlier.length], [["e1"], 0], String(how));
+  }
+  assert.equal(run(false).already.length, 0, "two accounts in use are two purchases");
 });

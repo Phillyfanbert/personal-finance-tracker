@@ -938,3 +938,11 @@ test("moved to another sign-in, a card finds the purchases it already has", () =
   }
   assert.equal(run(false).already.length, 0, "two accounts in use are two purchases");
 });
+
+test("a bank account's last digits are said once", () => {
+  const { bankAccountName } = evaluate(slice(APP, "const bankAccountName =", ";\n") + ";", {}, ["bankAccountName"]);
+  assert.equal(bankAccountName({ name: "Everyday Card", mask: "1234" }), "Everyday Card ending 1234");
+  assert.equal(bankAccountName({ name: "Everyday Card 1234", mask: "1234" }), "Everyday Card 1234");
+  assert.equal(bankAccountName({ name: null, mask: "1234" }), "Account ending 1234");
+  assert.equal(bankAccountName({ name: "Savings", mask: null }), "Savings");
+});

@@ -6467,14 +6467,14 @@ function renderRecentTransactions() {
 const MONEY_IN_ROWS = 100;
 function renderMoneyIn() {
   if (loadFailedOutright("activity")) {
-    $("moneyInMonth").textContent = "-";
+    $("moneyInMonth").textContent = $("incomeMonth").textContent = "-";
     return renderLoadError("moneyInList", loadProblems.get("activity"), async () => { await loadAccountActivity(); renderRecentTransactions(); });
   }
   const rows = loggedIncomeActivity(), months = lastMonths(2);
   const [before, now] = monthlyTotals(rows, months);
   const n = rows.filter((r) => (r.occurred_at || "").startsWith(months[1])).length;
   $("moneyInMonthLabel").textContent = monthLabel(months[1]);
-  $("moneyInMonth").textContent = fmt(now);
+  $("moneyInMonth").textContent = $("incomeMonth").textContent = fmt(now); // the tile on top of Log says the same
   $("moneyInNote").textContent = `${n ? `${n} deposit${n === 1 ? "" : "s"} so far` : "Nothing so far"}. ${monthLabel(months[0])} was ${fmt(before)}.`;
   const list = bankAllowed && !loadFailedOutright("banks") ? bankList() : null;
   const waiting = list ? [...list.fresh, ...list.earlier].filter((i) => i.kind === "income").length : 0;
@@ -6482,7 +6482,6 @@ function renderMoneyIn() {
   $("moneyInReviewBtn").textContent = `Look through ${waiting} deposit${waiting === 1 ? "" : "s"} from your bank`;
   renderExpenseList("moneyInList", rows.slice(0, MONEY_IN_ROWS), "Nothing has come in yet. Pay and deposits show here.", { account: true });
   if (rows.length > MONEY_IN_ROWS) $("moneyInList").insertAdjacentHTML("beforeend", `<p class="muted caption">The newest ${MONEY_IN_ROWS} of ${rows.length} are listed.</p>`);
-  renderIncomeTotal();
   renderRegularIncome();
 }
 $("moneyInReviewBtn").onclick = () => openBankReview();
@@ -13854,30 +13853,7 @@ $("deleteSubBtn").onclick = async () => {
 };
 
 // ---- INCOME SOURCES (structurally mirrors subscriptions above) -----------
-// The Log page's Income tile. Shows $0 rather than a blank or a dash when
-// nothing is recorded - unlike this app's usual omit-rather-than-fake-a-
-// number rule, "no income recorded" really is zero income as far as every
-// rule that consults it is concerned. The sub-line is what keeps a genuine
-// zero and a not-yet-filled-in state tellable apart, so showing 0 never
-// silently asserts the user earns nothing.
-function renderIncomeTotal() {
-  if (!$("incomeAnnual")) return;
-  const total = annualIncome(incomeSources);
-  $("incomeAnnual").textContent = fmt(total);
-  const active = incomeSources.filter((s) => s.is_active !== false).length;
-  // one_time sources are deliberately not annualized (see annualIncome), so
-  // a user whose only source is one_time would otherwise see "$0" with no
-  // explanation of why their recorded income isn't counted.
-  const recurring = incomeSources.filter((s) => s.is_active !== false && s.cadence !== "one_time").length;
-  $("incomeAnnualNote").textContent = !incomeSources.length
-    ? loggedIncomeActivity().length ? "no regular pay set up" : "none recorded yet"
-    : recurring === 0 && active > 0
-      ? "only one-time income recorded"
-      : `from ${recurring} recurring source${recurring === 1 ? "" : "s"}`;
-}
-
 function renderIncomeList() {
-  renderIncomeTotal();
   const sorted = [...incomeSources].sort((a, b) => (b.is_active - a.is_active) || a.source.localeCompare(b.source));
   $("incomeList").innerHTML = sorted.length
     ? sorted.map((s) => `
@@ -13982,7 +13958,7 @@ function updateIncomeFieldHighlighting() {
 }
 
 // next_expected and account_id are deliberately NOT required to save: a
-// source with neither still counts toward annualIncome() and hasAnyIncome(),
+// source with neither still counts for hasAnyIncome() and the Q&A,
 // which is a real thing to want ("I earn this, but do not touch my
 // balances"). But autoLogDueIncome() skips any source missing either one, so
 // leaving them blank silently disables the one thing this form promises -
@@ -14008,9 +13984,9 @@ function updateIncomeAutoLogNote() {
   let warn = false;
   let nextDate = null;
   if (missing.length) {
-    text = `Add ${missing.join(" and ")}, and the app will add this money for you each time it arrives. Left blank, this still counts toward your yearly income, but no money is ever added anywhere.`;
+    text = `Add ${missing.join(" and ")}, and the app will add this money for you each time it arrives. Left blank, it is only a note and no money is ever added anywhere.`;
   } else if ($("incActive").checked && bankReports(accountId)) {
-    text = `Your bank reports ${acctName(accountId)}, so each deposit is read from there and the app adds nothing itself. This is what your yearly income and the forecast on Plan use.`;
+    text = `Your bank reports ${acctName(accountId)}, so each deposit is read from there and the app adds nothing itself. The forecast on Plan uses this.`;
   } else if ($("incActive").checked) {
     const cadence = $("incCadence").value;
     const preview = incomeCatchUp({
@@ -14659,7 +14635,8 @@ const bankLive = (c) => c.status === "active" || c.status === "needs_sign_in";
 const bankPractice = (c) => c.environment === "sandbox" && !["localhost", "127.0.0.1"].includes(location.hostname);
 const bankConnectionOf = (b) => bankConnections.find((c) => c.id === b.connection_id);
 const bankAccountOf = (b) => accounts.find((a) => a.id === b.account_id && !a.archived_at);
-const bankAccountName = (b) => `${b.name || "Account"}${b.mask ? ` ending ${b.mask}` : ""}`;
+// Some banks put the last digits in the name already.
+const bankAccountName = (b) => `${b.name || "Account"}${b.mask && !String(b.name || "").includes(b.mask) ? ` ending ${b.mask}` : ""}`;
 const bankInUse = () => bankAccounts.filter((b) => !b.left_out && bankLive(bankConnectionOf(b) || {}) && !bankPractice(bankConnectionOf(b)));
 // An investment account feeds an asset, everything else an account.
 const bankAssetOf = (b) => (b.asset_id && !hiddenAssetIds().has(b.asset_id) ? assets.find((a) => a.id === b.asset_id) : undefined);
@@ -14980,7 +14957,9 @@ function bankAccountHtml(b, list) {
     }
   } else {
     says = `Goes into ${esc(acctLabel(account))}. ${change("Change")}`;
-    if (b.bank_balance == null) off = `<p class="text-sm">${esc(bankConnectionOf(b)?.institution || "Your bank")} doesn't say ${b.side === "debt" ? "what you owe on it" : "what is in it"}${bankNeedsBalance().includes(b) ? ". Type it in once, and purchases and payments keep it up to date" : ", so it goes by what you typed in, and by purchases and payments since"}.</p>
+    // Purchases first: "doesn't say what you owe" alone was read as the
+    // connection not bringing anything in.
+    if (b.bank_balance == null) off = `<p class="text-sm">New purchases and payments come in by themselves. The one thing ${esc(bankConnectionOf(b)?.institution || "your bank")} doesn't send is ${b.side === "debt" ? "the total you owe" : "the total in it"}, so ${bankNeedsBalance().includes(b) ? "type that in once and they keep it up to date" : "that goes by what you typed in and everything since"}.</p>
       <button type="button" class="secondary btn-sm" data-bank-type="${esc(b.id)}" aria-label="Type in ${b.side === "debt" ? "what you owe on" : "what is in"} ${esc(acctLabel(account))}">${b.side === "debt" ? "Type in what you owe" : "Type in the balance"}</button>`;
     const should = bankBalanceShouldBe(b, list);
     const has = accountCurrentBalance(account);

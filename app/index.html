@@ -1112,13 +1112,12 @@
       </div>
 
       <div class="totals" id="logTotals">
-        <div class="card"><div class="muted" style="font-size:12px">This month</div><div class="big" id="monthTotal">$0</div></div>
+        <div class="card"><div class="muted" style="font-size:12px">Spent this month</div><div class="big" id="monthTotal">$0</div></div>
         <div class="card"><div class="muted" style="font-size:12px">Entries</div><div class="big" id="monthCount">0</div></div>
-        <!-- Reads 0 rather than a blank when nothing is logged: for every
-             rule that consults income, no income recorded genuinely is
-             zero. The sub-line below keeps a real zero and an empty state
-             tellable apart. -->
-        <div class="card"><div class="muted" style="font-size:12px">Income / yr</div><div class="big" id="incomeAnnual">$0</div><div class="muted" id="incomeAnnualNote" style="font-size:12px;margin-top:2px">none recorded yet</div></div>
+        <!-- What really came in, the same figure as Money in on the Income tab.
+             It was a yearly estimate from the income sources, which read $0
+             for someone whose deposits were all there. -->
+        <div class="card"><div class="muted" style="font-size:12px">Income this month</div><div class="big" id="incomeMonth">$0</div></div>
       </div>
 
       <!-- Proactive, not something you have to open Reports to see - a
@@ -3496,7 +3495,7 @@
       <div id="helpContentLog" class="hidden">
         <div class="help-diagram">
           <svg id="helpDiagramLog" role="group" aria-label="The Log page, card by card, in the order they appear" viewBox="0 0 680 914" xmlns="http://www.w3.org/2000/svg">
-            <text x="28" y="24" fill="var(--muted)" font-size="12.5">This month / Entries / Income per year, always shown</text>
+            <text x="28" y="24" fill="var(--muted)" font-size="12.5">Spent this month / Entries / Income this month, always shown</text>
             <rect x="10" y="38" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="62" fill="var(--text)" font-size="14">Finish setting up (only when something needs it)</text>
             <rect x="10" y="82" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
@@ -3608,7 +3607,7 @@
         <div class="help-topic" id="helpTopic-income-sources">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-income-sources-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Income sources</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-income-sources-body">
-          <p>Money coming in regularly, like a paycheck. It is where your yearly income and the forecast on Plan come from.</p>
+          <p>Money coming in regularly, like a paycheck. The forecast on Plan uses it.</p>
           <p>The app adds each one when it is due, once it has an account to go into and a next pay day. If your bank is connected to that account, the app adds nothing itself and the real deposit comes from the bank.</p>
           </div>
         </div>

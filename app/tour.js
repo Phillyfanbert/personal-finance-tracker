@@ -41,7 +41,7 @@ export const TOUR_STEPS = {
     {
       target: "logTotals",
       title: "Your numbers at a glance",
-      body: "How much you have spent so far this month, how many things you have written down, and roughly how much you earn in a year. The income one shows $0 until you tell the app about your pay, which you can do on the Income tab.",
+      body: "How much you have spent so far this month, how many things you have written down, and how much has come in this month. The Income tab lists what came in.",
       placement: "bottom",
     },
     {
@@ -100,7 +100,7 @@ export const TOUR_STEPS = {
       target: "incomeSourcesCard",
       subtab: "logSubIncome",
       title: "Telling the app about your pay",
-      body: "Add your paycheck once: how much, how often it arrives (weekly, every two weeks, twice a month, monthly, or one time only), which account it lands in, and when it is next due. After that the app adds it for you each time, so you do not have to remember. This is also where that yearly income figure at the top comes from.",
+      body: "Add your paycheck once: how much, how often it arrives (weekly, every two weeks, twice a month, monthly, or one time only), which account it lands in, and when it is next due. After that the app adds it for you each time, so you do not have to remember.",
       placement: "top",
     },
     {

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { APP, read, slice, evaluate } from "./source.mjs";
 import { detectRegularIncome, advanceIncomeDate } from "../app/income.js";
 import { logSections } from "../app/export.js";
+import { monthlyTotals } from "../app/charts.js";
 import { TOUR_STEPS } from "../app/tour.js";
 
 const got = (description, dates, amount = 1000, over = {}) => dates.map((occurred_at, i) => ({ id: `${description}${i}`, kind: "income", description, occurred_at, amount: typeof amount === "function" ? amount(i) : amount, account_id: "chk", ...over }));
@@ -81,4 +82,20 @@ test("taking a bank deposit or purchase out of the records puts it back in the b
   assert.deepEqual(rows.map((r) => [r.activity_id, r.expense_id]), [[null, null], [null, null], ["b", null]]);
   assert.equal(was(), true);
   assert.match(slice(APP, "async function moneyTx(", "\n}\n"), /letGoOfBankRows\(real\)/);
+});
+
+test("the Income tile on top of Log is what came in this month, the same as Money in", () => {
+  const els = {};
+  const $ = (id) => (els[id] ||= { textContent: "", classList: { toggle() {} }, insertAdjacentHTML() {} });
+  const draw = (failed) => evaluate(slice(APP, "const MONEY_IN_ROWS = 100;", "\n}\n") + "\n}\n", {
+    $, loadFailedOutright: () => failed, renderLoadError() {}, loadProblems: new Map(), bankAllowed: false, renderExpenseList() {}, renderRegularIncome() {},
+    loggedIncomeActivity: () => [...got("Acme pay", ["2031-03-07", "2031-03-21"], 1000.1), ...got("Acme pay", ["2031-02-21"], 900)],
+    lastMonths: () => ["2031-02", "2031-03"], monthLabel: (m) => m, monthlyTotals, fmt: (n) => `$${n.toFixed(2)}`,
+  }, ["renderMoneyIn"]).renderMoneyIn();
+  draw(false);
+  assert.deepEqual([els.incomeMonth.textContent, els.moneyInMonth.textContent], ["$2000.20", "$2000.20"]);
+  assert.equal(els.moneyInNote.textContent, "2 deposits so far. 2031-02 was $900.00.");
+  draw(true);
+  assert.equal(els.incomeMonth.textContent, "-", "a list that did not load is not $0");
+  assert.match(read("app/index.html"), />Income this month<\/div><div class="big" id="incomeMonth">/);
 });

@@ -69,17 +69,9 @@ export function advanceIncomeDate(isoDate, cadence, semimonthlyDay1 = null, semi
   return `${targetYear}-${String(targetMonth).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`;
 }
 
-// Annualized total of active recurring income, for the Log page's Income
-// tile and for the account-eligibility checks that genuinely depend on
-// income (the CARD Act's under-21 rule, and the earned-income cap on IRA
-// contributions).
-//
-// Returns 0 rather than null when nothing is logged. That is deliberate and
-// differs from this project's usual omit-rather-than-fake-a-number rule:
-// "no income recorded" really is zero income as far as every rule here is
-// concerned, and the user explicitly asked the figure to read 0 when
-// nothing has been entered. The UI still says "none recorded yet" alongside
-// it so a real zero and an empty state stay tellable apart.
+// What the active recurring sources come to in a year, for questions like "what
+// is my yearly income". 0 when there are none. The Income tile on Log is not
+// this: it shows what really came in this month.
 //
 // one_time is excluded on purpose: a single past deposit is not an annual
 // rate, and counting it as one would overstate recurring income for a year

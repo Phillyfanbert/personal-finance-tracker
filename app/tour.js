@@ -49,7 +49,7 @@ export const TOUR_STEPS = {
       // one: the card is hidden for both.
       target: "bankStartCard",
       title: "Connecting your accounts",
-      body: "Press this to sign in to your bank, card or investments, and the app reads them for you. New purchases wait in a list, and nothing counts until you save it. What you have invested updates by itself. It can only read, so it can never move your money.",
+      body: "Press this to sign in to your bank or investment company, and the app reads your accounts there for you. New purchases wait in a list, and nothing counts until you save it. What you have invested, and what you owe on a loan, update by themselves. It can only read, so it can never move your money.",
       placement: "bottom",
     },
     {
@@ -79,7 +79,7 @@ export const TOUR_STEPS = {
       target: "banksCard",
       subtab: "logSubSpending",
       title: "Your connected accounts",
-      body: "The banks, cards and investments the app reads for you. New purchases wait in a list, and nothing counts until you save it. Connect adds another.",
+      body: "The banks, cards, investments and loans the app reads for you. New purchases wait in a list, and nothing counts until you save it. Connect adds another.",
       placement: "top",
     },
     {

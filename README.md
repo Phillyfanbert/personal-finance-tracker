@@ -211,9 +211,10 @@ well-known subscription services looked up against public pricing pages for
 everyone, whatever anyone subscribes to.
 
 The one exception is a connected bank, for an account that has chosen it. Plaid
-then handles that company's balances, transactions and holdings on the way here. The key that
-lets this app read them is encrypted with a secret only the Cloudflare Worker
-holds, and tied to that person and that connection, so a copy of the database,
+then handles the accounts ticked there (cards, bank accounts, investments and
+loans, all on one connection) with their balances, transactions and holdings on
+the way here. The key that lets this app read them is encrypted with a secret
+only the Cloudflare Worker holds, and tied to that person and that connection, so a copy of the database,
 or a backup of it, opens nothing. The browser never receives it. Disconnecting
 tells Plaid to stop and erases the key.
 
@@ -244,7 +245,8 @@ committed.
   one means a company in between that can read those accounts, so typing in or
   importing a file stays the normal way, and a connected bank only ever fills a
   waiting list: no purchase counts until it is saved from there. The holdings of
-  a connected investment account are the one thing that updates by itself.
+  a connected investment account, and what is owed on a connected loan, are the
+  only things that update by themselves.
 - **No investment advice.** The app shows you your own numbers and general,
   widely published information. It will not tell you what to buy or sell, and
   it will not invent a score to summarise how you are doing.

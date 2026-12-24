@@ -1,4 +1,4 @@
-// /api/bank/*: connecting a bank and reading new purchases from it.
+// /api/bank/*: connecting a bank and reading what its accounts have.
 //
 // Runs in the Worker, as the signed-in person: every database request carries
 // their own session, so row-level security decides what it can touch, exactly
@@ -84,11 +84,10 @@ async function start({ db, env, account, body, returnTo }) {
     const row = await connection(db, body.id);
     if (!row || !["active", "needs_sign_in"].includes(row.status)) return refuse("not_found", 404);
     if (row.environment !== plaid.environment(env)) return refuse("other_environment", 409);
-    const { url } = await plaid.startLink(env, { returnTo, key: await unseal(env, row.sealed, account, row.id), pick: body.pick === true, kind: row.kind });
+    const { url } = await plaid.startLink(env, { returnTo, key: await unseal(env, row.sealed, account, row.id), pick: body.pick === true });
     return answer({ id: row.id, url });
   }
   const environment = plaid.environment(env);
-  const kind = body.kind === "investments" ? "investments" : "bank";
   if (environment === "production" && (await db("POST", "rpc/bank_slots_used", {})) >= plaid.MAX_CONNECTIONS) return refuse("no_slots", 409);
   // A sign-in page left open is only good for half an hour, so one from
   // yesterday can never finish.
@@ -97,8 +96,8 @@ async function start({ db, env, account, body, returnTo }) {
   // Sealed before the provider is asked, so a missing secret stops here
   // rather than after the person has signed in to their bank.
   await sealingKey(env);
-  const link = await plaid.startLink(env, { returnTo, kind });
-  await db("POST", "bank_connections", { id, environment, kind, status: "linking", sealed: await seal(env, link.session, account, id) });
+  const link = await plaid.startLink(env, { returnTo, investOnly: body.kind === "investments" });
+  await db("POST", "bank_connections", { id, environment, status: "linking", sealed: await seal(env, link.session, account, id) });
   return answer({ id, url: link.url, environment });
 }
 
@@ -128,18 +127,19 @@ async function finish({ db, env, account, body }) {
     const id = crypto.randomUUID();
     const kept = await seal(env, extra.key, account, id);
     await save(() => db("POST", "bank_connections",
-      { id, environment: row.environment, kind: row.kind, status: "active", sealed: kept, institution: extra.institution, bank_ref: extra.ref }));
+      { id, environment: row.environment, status: "active", sealed: kept, institution: extra.institution, bank_ref: extra.ref }));
   }
   return answer({ state: "connected", id: row.id });
 }
 
+const FIRST_READ_MS = 10 * 60 * 1000;
 async function sync({ db, env, account, body }) {
   const row = await connection(db, body.id);
   if (!row || !["active", "needs_sign_in"].includes(row.status)) return refuse("not_found", 404);
   if (row.environment !== plaid.environment(env)) return refuse("other_environment", 409);
   let got;
   try {
-    got = await plaid.fetchChanges(env, await unseal(env, row.sealed, account, row.id), row.sync_cursor, row.kind);
+    got = await plaid.fetchChanges(env, await unseal(env, row.sealed, account, row.id), row.sync_cursor, !(Date.now() - Date.parse(row.created_at) > FIRST_READ_MS));
   } catch (err) {
     if (err instanceof ProviderError && (err.kind === "sign_in_needed" || err.kind === "gone")) {
       if (row.status !== "needs_sign_in") await db("PATCH", `bank_connections?id=eq.${row.id}`, { status: "needs_sign_in" });
@@ -170,7 +170,7 @@ async function sync({ db, env, account, body }) {
 const MOST_HOLDINGS = 200;
 export function fewEnough(holdings) {
   if (holdings.length <= MOST_HOLDINGS) return holdings;
-  const plain = (h) => h.value >= 0 && h.currency === "USD";
+  const plain = (h) => h.value != null && h.value >= 0 && h.currency === "USD";
   const odd = holdings.filter((h) => !plain(h)).slice(0, 50);
   const sorted = holdings.filter(plain).sort((a, b) => b.value - a.value);
   const rest = sorted.slice(MOST_HOLDINGS - 1);

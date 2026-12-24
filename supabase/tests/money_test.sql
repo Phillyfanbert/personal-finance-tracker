@@ -5,7 +5,7 @@
 -- rolls back everything the test wrote, so it cannot leave a row behind
 -- however it is run, autocommit included. Read the error's text:
 --
---   money tests: 81 passed, 0 failed
+--   money tests: N passed, 0 failed
 --
 -- and anything after "failed:" names what broke. Every row it writes is a
 -- test row (named "ZZ test ..."), written as the first signed-in user under
@@ -36,9 +36,10 @@
 --   J  connected banks (98): only someone on the list can connect one, each
 --      person sees only their own, a check left behind by another device saves
 --      nothing, and a purchase from the bank is added once or not at all.
---   K  investments from a connected account (99): the account becomes what the
---      institution lists, all of it or none, and an answer that says nothing
---      changes nothing.
+--   K  investments and loans from a connected account (99, 100): the account
+--      becomes what the institution lists, all of it or none, an answer that
+--      says nothing changes nothing, one with no list goes by its total, and
+--      the day a loan's figure went down is noted.
 --   I  trips (96, 97): a tag on an expense and the amount as paid abroad, a
 --      trip only its owner can see or tag, no mistyped year, and deleting a
 --      trip with its expenses and undoing it, each as one transaction.
@@ -688,9 +689,9 @@ begin
     and exists (select 1 from bank_transactions where id = b_tx and amount = 40 and changed_to = 44 and status = 'added' and expense_id is null)
     then passed := passed + 1; else failed := failed || 'J6 a change by the bank was not kept as it should be'::text; end if;
 
-  -- ---- K. Investments from a connected account (99) ------------------------
+  -- ---- K. Investments from a connected account (99, 100) ------------------------
 
-  insert into bank_connections (environment, kind, sealed, status) values ('sandbox', 'investments', 'v1.zz', 'active') returning id into b_conn;
+  insert into bank_connections (environment, sealed, status) values ('sandbox', 'v1.zz', 'active') returning id into b_conn;
   insert into assets (name, type, value) values ('ZZ test brokerage', 'brokerage', 900) returning id into k_top;
   insert into assets (name, type, value, price_symbol, quantity, purchase_price, parent_asset_id, investment_bucket) values
     ('ZZKA', 'brokerage', 500, 'ZZKA', 10, 450, k_top, 'Other') returning id into k_old;
@@ -758,10 +759,65 @@ begin
   if (select count(*) from assets where parent_asset_id = k_plan and bank_ref = 'whole' and value = 5200) = 1
     and not exists (select 1 from reconcile_balances() where balance_id in (k_plan, k_top))
     then passed := passed + 1; else failed := failed || 'K7 a plan with only a total was not kept as one line'::text; end if;
+  -- A total alone leaves what was typed in (100), and a list that comes later
+  -- takes the place of it.
+  delete from assets where parent_asset_id = k_plan;
+  insert into assets (name, type, value, quantity, purchase_price, parent_asset_id) values ('ZZTYPED', 'traditional_401k', 90, 1, 90, k_plan);
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","name":"ZZ plan","side":"invest","subtype":"401k","balance":5300,"holdings":[]}]', '[]', '[]');
+  if (select array_agg(name) from assets where parent_asset_id = k_plan) = array['ZZTYPED'] then passed := passed + 1; else failed := failed || 'K7 a total alone replaced what was typed in'::text; end if;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","name":"ZZ plan","side":"invest","subtype":"401k","balance":5300,"holdings":[{"ref":"p1","symbol":null,"name":"ZZ Trust","kind":"fund","quantity":10,"cost":null,"value":5300,"currency":"USD"}]}]', '[]', '[]');
+  if (select array_agg(name) from assets where parent_asset_id = k_plan) = array['ZZ Trust'] then passed := passed + 1; else failed := failed || 'K7 a list that came later did not take over'::text; end if;
   -- K8. Letting go of the connection leaves everything it brought, and leaves
   -- it the person's own.
   delete from bank_connections where id = b_conn;
   if (select count(*) from assets where parent_asset_id = k_top and bank_ref is null) = 70 then passed := passed + 1; else failed := failed || 'K8 disconnecting removed holdings'::text; end if;
+
+  -- K9. An account that has never been given a list goes by its total (100),
+  -- that one line is taken up again by the next connection, and what someone
+  -- typed in is never replaced by a total that says nothing.
+  delete from assets where parent_asset_id = k_plan;
+  insert into bank_connections (environment, sealed, status) values ('sandbox', 'v1.zz', 'active') returning id into b_conn;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","side":"invest","subtype":"401k","balance":5000}]', '[]', '[]');
+  update bank_accounts set asset_id = k_plan where connection_id = b_conn;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","side":"invest","subtype":"401k","balance":5100,"unread":"none"}]', '[]', '[]');
+  if (select array_agg(value) from assets where parent_asset_id = k_plan) = array[5100::numeric] and exists (select 1 from assets where parent_asset_id = k_plan and bank_ref = 'whole')
+    then passed := passed + 1; else failed := failed || 'K9 an account with no list did not follow its total'::text; end if;
+  update assets set purchase_price = 4000, investment_bucket = 'Other' where parent_asset_id = k_plan;
+  delete from bank_connections where id = b_conn;
+  insert into bank_connections (environment, sealed, status) values ('sandbox', 'v1.zz', 'active') returning id into b_conn;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","side":"invest","subtype":"401k","balance":6000,"holdings":[]}]', '[]', '[]');
+  update bank_accounts set asset_id = k_plan where connection_id = b_conn;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","side":"invest","subtype":"401k","balance":6100,"holdings":[]}]', '[]', '[]');
+  if (select count(*) from assets where parent_asset_id = k_plan) = 1
+    and exists (select 1 from assets where parent_asset_id = k_plan and bank_ref = 'whole' and value = 6100 and purchase_price = 4000 and investment_bucket = 'Other')
+    then passed := passed + 1; else failed := failed || 'K9 the line left by an earlier connection was not taken up again'::text; end if;
+  delete from bank_connections where id = b_conn;
+  delete from assets where parent_asset_id = k_plan;
+  insert into assets (name, type, value, quantity, purchase_price, parent_asset_id) values ('ZZTYPED', 'traditional_401k', 90, 1, 90, k_plan);
+  insert into bank_connections (environment, sealed, status) values ('sandbox', 'v1.zz', 'active') returning id into b_conn;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","side":"invest","subtype":"401k","balance":0}]', '[]', '[]');
+  update bank_accounts set asset_id = k_plan where connection_id = b_conn;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","side":"invest","subtype":"401k","balance":0}]', '[]', '[]');
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"plan","side":"invest","subtype":"401k","balance":70}]', '[]', '[]');
+  if (select array_agg(name) from assets where parent_asset_id = k_plan) = array['ZZTYPED'] then passed := passed + 1; else failed := failed || 'K9 a total with no list replaced what was typed in'::text; end if;
+  -- K10. The day a loan's figure goes down is noted, and only then.
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"car","side":"debt","subtype":"auto","balance":8000}]', '[]', '[]');
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"car","side":"debt","subtype":"auto","balance":8010}]', '[]', '[]');
+  select count(*) into n from bank_accounts where connection_id = b_conn and bank_ref = 'car' and balance_dropped_at is null;
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"car","side":"debt","subtype":"auto","balance":7600}]', '[]', '[]');
+  if n = 1 and exists (select 1 from bank_accounts where connection_id = b_conn and bank_ref = 'car' and balance_dropped_at is not null)
+    then passed := passed + 1; else failed := failed || 'K10 a payment reaching a loan was not noted'::text; end if;
+  -- K11. Purchases from a card that did not share them until now are history,
+  -- however recent, and the ones after that are not.
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"card","side":"debt","subtype":"credit card","balance":40,"unread":"ask"}]', '[]', '[]');
+  update bank_accounts set started_on = current_date where connection_id = b_conn and bank_ref = 'card';
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"card","side":"debt","subtype":"credit card","balance":40}]',
+    jsonb_build_array(jsonb_build_object('bank_ref', 'k11a', 'account', 'card', 'posted_on', current_date, 'name', 'ZZ', 'amount', 9)), '[]');
+  perform bank_sync_store(b_conn, null, null, 0, '[{"bank_ref":"card","side":"debt","subtype":"credit card","balance":49}]',
+    jsonb_build_array(jsonb_build_object('bank_ref', 'k11b', 'account', 'card', 'posted_on', current_date, 'name', 'ZZ', 'amount', 9)), '[]');
+  if (select array_agg(history order by bank_ref) from bank_transactions where bank_ref in ('k11a', 'k11b')) = array[true, false]
+    then passed := passed + 1; else failed := failed || 'K11 purchases shared for the first time were not kept as history'::text; end if;
+  delete from bank_connections where id = b_conn;
 
   -- G2. The newcomer, signed in, sees none of anyone else's choices: of the
   -- per-symbol market data only the shared rows for the public list, and no

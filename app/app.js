@@ -55,6 +55,7 @@ import {
 import {
   sortBankRows, defaultChoice, choicesFor, otherAccounts, possibleAccounts, likelyAccount, newAccountType,
   expectedBalance, bankAlreadyHas, newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck,
+  isLoan, possibleDebts, paymentReached, loanShouldBe, loanFollows, unexplainedDrop, onlyTotal, listComing, isTypedIn, listSince,
 } from "./bank.js";
 
 const { SUPABASE_URL, SUPABASE_ANON_KEY, GEMMA_ENDPOINT, GEMMA_MODEL, GEMMA_EMBED_MODEL, GEMMA_AUTH_KEY, DEAL_FINDINGS_ENABLED, PRICE_FINDINGS_ENABLED } = window.APP_CONFIG || {};
@@ -468,7 +469,10 @@ function setBackgroundInert(on) {
 function openModal(id) {
   const el = $(id);
   if (!el) return;
-  modalStack.push({ id, returnFocus: document.activeElement });
+  // Opened again while already open (a sheet that redraws itself for its next
+  // step) is still one modal. Counted twice, closing it once left the page
+  // behind locked until it was reloaded.
+  if (!modalStack.some((m) => m.id === id)) modalStack.push({ id, returnFocus: document.activeElement });
   el.classList.remove("hidden");
   setBackgroundInert(true);
   const first = modalFocusable(el)[0];
@@ -5064,6 +5068,7 @@ $("debtDetailsSaveBtn").onclick = async () => {
 // traceable reason" - a logged adjustment satisfies that, an untracked
 // typed number would not.
 let activeDebtId = null;
+let payDropDay = null;
 
 function currentDebtTab() {
   return $("debtOwedMode").classList.contains("hidden") ? "paying" : "owed";
@@ -5096,6 +5101,13 @@ function openDebtBalanceForm(debtId, tab) {
   $("debtOwedSet").value = String(debt.balance);
   $("debtOwedAmount").value = "";
   $("payAmount").value = "";
+  // A connected loan whose bank already shows a payment this app knows nothing
+  // about: most likely the one about to be written down.
+  const loan = loanBankOf(debt);
+  payDropDay = loan && unexplainedDrop({ bankAccount: loan, liabilityId: debt.id, activity: accountActivity, today: localDateISO() });
+  $("payInBankRow").classList.toggle("hidden", !payDropDay);
+  $("payInBank").checked = !!payDropDay;
+  $("payInBankSays").textContent = payDropDay ? `This is the payment ${bankConnectionOf(loan)?.institution || "your bank"} already showed on ${shortDay(payDropDay)}` : "";
   setDebtTab(effectiveTab);
   modal.classList.remove("hidden");
 }
@@ -5199,7 +5211,8 @@ $("payConfirmBtn").onclick = async () => {
   // added the whole $500 back to the debt, inflating it. Real cards refuse
   // an overpayment rather than quietly absorbing it, and this app has no
   // concept of a negative liability (a credit balance) to put it in.
-  if (amount > Number(debt.balance)) {
+  const inBank = !!payDropDay && $("payInBank").checked;
+  if (amount > Number(debt.balance) && !inBank) {
     flagField("payAmount");
     return toast(`${debt.name} only owes ${fmt(debt.balance)}, paying more than that isn't possible here.`);
   }
@@ -5220,10 +5233,12 @@ $("payConfirmBtn").onclick = async () => {
   // at all - undoActivity() needs a reliable way to find it either way.
   const fundingAccountId = accounts.find((a) => a.linked_asset_id === asset.id)?.id ?? null;
   const debtAccountId = accounts.find((a) => a.linked_liability_id === debt.id)?.id ?? null;
+  // Dated the day before the bank showed it, which is what says it is in there.
+  const paidOn = inBank ? localDateISO(new Date(new Date(`${payDropDay}T12:00:00`).getTime() - 86400000)) : localDateISO();
   const { message } = await moneyTx([
     assetMove(asset, -amount, { floor: 0 }),
-    debtMove(debt, -amount),
-    activityStep("liability_payment", `Paid ${fmt(amount)} to ${debt.name} from ${asset.name}`, amount, undefined, fundingAccountId, debtAccountId, debt.id),
+    ...payDebtSteps(debt, amount, paidOn),
+    activityStep("liability_payment", `Paid ${fmt(amount)} to ${debt.name} from ${asset.name}`, amount, paidOn, fundingAccountId, debtAccountId, debt.id),
   ]);
   if (message) { flagField("payAmount"); return toast(message, "error"); }
   $("payAmount").value = "";
@@ -8839,7 +8854,8 @@ function renderInvestments() {
   const parents = investmentAssets.filter((a) => !a.parent_asset_id);
   const keptBy = (id) => {
     const c = bankKeeperOf(id);
-    return !c ? "" : ` · ${c.status === "needs_sign_in" ? `waiting for you to sign in to ${esc(c.institution || "it")} again` : `kept up to date by ${esc(c.institution || "your connection")}`}`;
+    const since = c && listSince(bankInUse().find((b) => b.asset_id === id), c.last_synced_at);
+    return !c ? "" : ` · ${c.status === "needs_sign_in" ? `waiting for you to sign in to ${esc(c.institution || "it")} again` : since ? `last read from ${esc(c.institution || "your connection")} on ${shortDay(since)}` : `kept up to date by ${esc(c.institution || "your connection")}`}`;
   };
   // Modelled on a phone's Stocks list: symbol, company name, the recent shape,
   // then the figure and a filled change badge. What differs is deliberate -
@@ -12832,9 +12848,9 @@ function payBillTowardDebt(sub, occurredAt) {
     paid: pay,
     steps: [
       assetMove(asset, -pay, { floor: spendFloor(asset) }),
-      debtMove(debt, -pay),
+      ...payDebtSteps(debt, pay, occurredAt, "bill"),
       activityStep("liability_payment", `Paid ${fmt(pay)} to ${debt.name} from ${asset.name} (${sub.name})`,
-        pay, occurredAt, account.id, debtAccountId, debt.id),
+        pay, occurredAt, account.id, debtAccountId, debt.id, null, "bill"),
     ],
   };
 }
@@ -13162,13 +13178,15 @@ async function autoAccrueLoanInterest() {
       continue;
     }
 
-    const { payments, lastPaid, total, capped } = loanInterestAccruals(debt, today, GRACE_PERIOD_LIABILITY_TYPES);
+    let { payments, lastPaid, total, capped } = loanInterestAccruals(debt, today, GRACE_PERIOD_LIABILITY_TYPES);
     if (!lastPaid) continue;
+    const debtAccountId = accounts.find((a) => a.linked_liability_id === debt.id)?.id ?? null;
+    // A connected loan's balance already has its interest in it.
+    if (debtAccountId && bankReports(debtAccountId)) { payments = []; total = 0; capped = false; }
 
     const newBalance = Math.round((Number(debt.balance) + total) * 100) / 100;
     // Balance, marker and history rows in one transaction, conditional on the
     // marker and balance this device read: the same shape as deposit interest.
-    const debtAccountId = accounts.find((a) => a.linked_liability_id === debt.id)?.id ?? null;
     const historyRows = payments.map((pmt) => ({
       kind: "owed_adjust",
       description: `Interest on ${debt.name} (${debt.interest_rate}% a year, estimated)`,
@@ -14547,8 +14565,9 @@ $("checkinSave").onclick = async () => {
 // ten connections for the whole app.
 const BANK_SERVICE = { name: "Plaid", manage: "https://my.plaid.com/" };
 // Never the sealed key, which nothing in the browser has a use for.
-const BANK_CONNECTION_COLUMNS = "id,environment,kind,status,institution,pending_count,last_synced_at,created_at";
+const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,pending_count,last_synced_at,created_at";
 const BANK_CHECK_EVERY_MS = 60 * 60 * 1000;
+const BANK_ASK_AGAIN_MS = 5 * 60 * 1000;
 const BANK_ROWS_KEPT_DAYS = 120;
 const BANK_ADD_AT_ONCE = 25;
 const BANK_CONNECTIONS_MAX = 10;  // the free plan's, for the whole app and for good
@@ -14588,16 +14607,32 @@ const bankUnmatched = () => bankInUse().filter((b) => !bankPlaceOf(b) && !bankSt
 // there are still none, which is a card that has not been used lately.
 const BANK_ADDED_WAIT_MS = 15 * 60 * 1000;
 function bankStillReading(b) {
-  // What an investment account holds comes with the account itself.
-  if (b.side === "invest" || b.account_id || bankRows.some((r) => r.bank_account_id === b.id)) return false;
+  // An investment account's holdings and a loan's balance come with it, and one
+  // that does not share its purchases has none to wait for.
+  if (b.side === "invest" || isLoan(b) || b.unread || b.account_id || bankRows.some((r) => r.bank_account_id === b.id)) return false;
   const came = Date.parse(b.created_at);
   const first = Math.min(...bankAccounts.filter((x) => x.connection_id === b.connection_id).map((x) => Date.parse(x.created_at)));
   // Everything in one read is stored at the same moment, so any later is added.
   return came - first > 1000 && Date.parse(bankConnectionOf(b)?.last_synced_at) - came < BANK_ADDED_WAIT_MS;
 }
 // Whether a bank reports on this account, so the app must not work out its
-// interest as well.
-const bankReports = (accountId) => bankInUse().some((b) => b.account_id === accountId);
+// interest as well. A loan is only reported on through its balance, and anything
+// else through its purchases.
+const bankReports = (accountId) => bankInUse().some((b) => b.account_id === accountId && !(isLoan(b) ? b.bank_balance == null : b.unread));
+// The connection that says what is owed on this debt, or undefined.
+const loanBankOf = (debt) => bankInUse().find((b) => isLoan(b) && b.bank_balance != null && bankConnectionOf(b)?.status === "active" && debtOfAccount(b.account_id)?.id === debt.id);
+// Taking a payment off a debt, as steps. When a connected loan's figure already
+// has the payment in it, the record is written and what is owed ends where it
+// was: taken off again, the same money would count twice.
+function payDebtSteps(debt, size, date, source = null) {
+  const b = loanBankOf(debt);
+  if (!b || !paymentReached(b, { occurred_at: date, source })) return [debtMove(debt, -size)];
+  return [
+    debtMove(debt, size),
+    activityStep("owed_adjust", `${bankConnectionOf(b)?.institution || "Your bank"} had already taken this ${fmt(size)} payment off ${acctLabel(bankAccountOf(b))}`, size, date, b.account_id, null, debt.id, null, "bank"),
+    debtMove(debt, -size),
+  ];
+}
 const bankList = () => sortBankRows({ rows: bankRows, bankAccounts: bankInUse(), accounts, expenses: allExpenses, activity: accountActivity, userRules });
 
 async function loadBanks() {
@@ -14659,34 +14694,38 @@ async function bankApi(action, body) {
 }
 
 // ---- Checking for new purchases
-// Reads every connected bank that has not been read in the last hour, then
-// settles what needs no decision. Runs after the app has loaded, and again on
+// Reads every connected bank that has not been read in the last hour, or sooner
+// when something from it is still on its way, then settles what needs no decision. Runs after the app has loaded, and again on
 // each full load; "Check now" passes everything.
 async function checkBanksIfDue() {
-  const due = bankConnections.filter((c) => c.status === "active" && !bankPractice(c)
-    && c.last_synced_at && (Date.now() - Date.parse(c.last_synced_at) >= BANK_CHECK_EVERY_MS
-      || bankAccounts.some((b) => b.connection_id === c.id && !b.left_out && bankStillReading(b))));
+  const due = bankConnections.filter((c) => {
+    if (c.status !== "active" || bankPractice(c) || !c.last_synced_at) return false;
+    const ago = Date.now() - Date.parse(c.last_synced_at);
+    return ago >= BANK_CHECK_EVERY_MS || bankAccounts.some((b) => b.connection_id === c.id && !b.left_out
+      && (bankStillReading(b) || (listComing(b) && ago >= BANK_ASK_AGAIN_MS)));
+  });
   for (const c of due) await bankApi("sync", { id: c.id });
-  if (due.length) await Promise.all([loadBanks(), loadBankHoldings(due)]);
+  if (due.length) await Promise.all([loadBanks(), loadBankHoldings()]);
   await settleBankMatches();
   // Connected but never read, because the page went away during the first read,
   // which takes up to a minute. Practice banks too: left out, one that was cut
   // short stayed empty for good while its card said it worked.
   const unread = bankConnections.filter((c) => c.status === "active" && !c.last_synced_at);
   for (const c of unread) await firstBankRead(c.id);
-  if (unread.length) { await loadBanks(); await settleBankMatches(); await loadBankHoldings(unread); }
+  if (unread.length) { await loadBanks(); await settleBankMatches(); await loadBankHoldings(); }
   // A sign-in finished after this page was closed still has to be collected.
   const open = bankConnections.find((c) => c.status === "linking" && Date.now() - Date.parse(c.created_at) < 6 * 3600_000);
   if (open && !bankConnectOpen()) {
     const { data } = await bankApi("finish", { id: open.id });
-    if (data?.state === "connected") { await bankApi("sync", { id: open.id }); await loadBanks(); await loadBankHoldings([open]); }
+    if (data?.state === "connected") { await bankApi("sync", { id: open.id }); await loadBanks(); }
   }
 }
 
 // The database has already made each matched investment account the same as
-// the institution's list. This is the app catching up with it.
-async function loadBankHoldings(read) {
-  if (!read.some((c) => c.kind === "investments")) return;
+// the institution's list. This is the app catching up with it. `kept` is
+// whether a connection keeps an account here, or did until a moment ago.
+async function loadBankHoldings(kept = bankAccounts.some((b) => b.asset_id)) {
+  if (!kept) return;
   await loadAssets();
   await syncHoldingsIntoWatchlist();
   if (pricesGood()) await syncAllParentAssetValues();
@@ -14695,11 +14734,12 @@ async function loadBankHoldings(read) {
 }
 
 // The first read of a new connection. The provider needs up to a minute to
-// fetch anything at all, so this asks again until it has.
+// fetch anything at all, so this asks again until it has, and twice more past a
+// failure that is usually over in a moment.
 async function firstBankRead(id) {
   for (let i = 0; ; i++) {
     const { data, problem } = await bankApi("sync", { id });
-    if (data?.state !== "getting_ready" || i >= 11) return { state: data?.state, problem };
+    if (problem ? i >= 2 : data?.state !== "getting_ready" || i >= 11) return { state: data?.state, problem };
     await new Promise((done) => setTimeout(done, 5000));
   }
 }
@@ -14722,6 +14762,35 @@ async function settleBankMatches() {
     if (error) break;
   }
   if (steps.length) await loadBanks();
+  await followLoans();
+}
+
+// A connected loan has nothing to look through: what is owed is simply what the
+// bank says, each time it is read. Every change leaves a line in Recent History.
+async function followLoans() {
+  const loans = bankInUse().filter((b) => isLoan(b) && bankAccountOf(b) && bankConnectionOf(b).status === "active");
+  if (!loans.length) return;
+  // Read again first: a payment written down on a phone is not known to a laptop
+  // that has been open since before it, and would be undone.
+  await Promise.all([loadDebts(), loadAccountActivity()]);
+  if (!loadsGood(["debts", "activity"])) return;
+  let moved = false;
+  for (const b of loans) {
+    const account = bankAccountOf(b), debt = debtOfAccount(account.id);
+    if (!debt) continue;
+    const to = loanFollows({ bankAccount: b, owed: debt.balance, liabilityId: debt.id, activity: accountActivity });
+    if (to == null) continue;
+    // Only while it is still what was just read. Losing that race is no error:
+    // the next check works it out again.
+    const { error } = await moneyTx([
+      { op: "update", table: "liabilities", id: debt.id, set: { balance: to }, expect: { balance: debt.balance } },
+      activityStep("owed_adjust", `${bankConnectionOf(b)?.institution || "Your bank"} says ${fmt(b.bank_balance)} is owed on ${acctLabel(account)}${cents(to - Math.max(0, b.bank_balance)) ? ", less a payment it has not had yet" : ""}`, to - Number(debt.balance), undefined, account.id, null, debt.id, null, "bank"),
+    ]);
+    moved ||= !error;
+  }
+  if (moved) await loadDebts();
+  renderRecentTransactions();
+  renderBankCard();
 }
 
 $("bankCheckBtn").onclick = async () => {
@@ -14734,7 +14803,7 @@ $("bankCheckBtn").onclick = async () => {
     notReady ||= r.data?.state === "getting_ready";
   }
   await loadBanks();
-  await loadBankHoldings(live);
+  await loadBankHoldings();
   await settleBankMatches();
   if (problem) return toast(problem, "error");
   if (notReady) return toast("Your bank is still getting your accounts ready. Try again in a few minutes.");
@@ -14795,6 +14864,9 @@ function bankConnectionHtml(c, list) {
   </div>`;
 }
 
+// Two at one company can share a name, so the kind is said as well.
+const investLabel = (a) => (a.name.toLowerCase().includes(assetTypeLabel(a.type).toLowerCase()) ? a.name : `${a.name} ${assetTypeLabel(a.type)}`);
+
 // An investment account's line: which one here it keeps, and anything its list
 // has that this app can't hold, or its total has that the list does not.
 function bankInvestmentSays(b, change) {
@@ -14803,10 +14875,18 @@ function bankInvestmentSays(b, change) {
   const { left, short } = holdingsCheck(b);
   const where = esc(bankConnectionOf(b)?.institution || "it");
   const notes = [];
-  if (left.length) notes.push(`${left.length === 1 ? "One thing" : `${left.length} things`} on its list can't be kept here (${esc(nameList(left.map((h) => h.name || "unnamed")))}), because ${left.length === 1 ? "it is" : "they are"} owed or not in US dollars.`);
+  const typed = assets.some((a) => a.parent_asset_id === asset.id && isTypedIn(a));
+  const since = listSince(b, bankConnectionOf(b)?.last_synced_at);
+  if (left.length) notes.push(`${left.length === 1 ? "One thing" : `${left.length} things`} on its list can't be kept here (${esc(nameList(left.map((h) => h.name || "unnamed")))}), because ${left.length === 1 ? "it is" : "they are"} owed, not in US dollars, or came with no value.`);
   else if (short != null) notes.push(short > 0 ? `${where} says it is worth ${fmt(short)} more than the things it lists add up to. What you see here is only what it lists.` : `The things ${where} lists add up to ${fmt(-short)} more than the total it gives.`);
-  if (!bankKeeperOf(asset.id)) notes.push("Its holdings have not come through, so what you have here is unchanged.");
-  return { says: `Keeps ${esc(asset.name)} up to date. ${change("Change")}`, off: notes.map((n) => `<p class="text-sm">${n}</p>`).join("") };
+  if (since) notes.push(`${where} has not said what is in it since ${shortDay(since)}, so what is here is from then.`);
+  if (b.unread === "ask") notes.push(`${where} needs your OK before it shares what is in it. Press Add an account and sign in, and it asks you.`);
+  else if (b.unread === "none") notes.push(`${where} doesn't share what is in it, only what it is worth.${typed ? " What you typed in stays." : ""}`);
+  else if (since) { /* said above */ }
+  else if (onlyTotal(b) && assets.some((a) => a.parent_asset_id === asset.id && a.bank_ref && a.bank_ref !== "whole")) notes.push(`${where} didn't say what is in it this time, so what is here is from the last time it did.`);
+  else if (onlyTotal(b)) notes.push(`${where} has only sent the total so far, not what is in it. The app asks again each time it checks.${typed ? " What you typed in stays until the list comes, and then the list takes its place." : ""}`);
+  else if (!bankKeeperOf(asset.id)) notes.push("Its holdings have not come through, so what you have here is unchanged.");
+  return { says: `${bankKeeperOf(asset.id) && !since ? `Keeps ${esc(investLabel(asset))} up to date` : `Goes into ${esc(investLabel(asset))}`}. ${change("Change")}`, off: notes.map((n) => `<p class="text-sm">${n}</p>`).join("") };
 }
 
 function bankAccountHtml(b, list) {
@@ -14818,8 +14898,17 @@ function bankAccountHtml(b, list) {
   else if (b.side === "invest") ({ says, off } = bankInvestmentSays(b, change));
   else if (!account && bankStillReading(b)) says = "Added. Its purchases are still being fetched, which can take a few minutes.";
   else if (!account) says = `Not matched to an account yet. ${change("Choose")}`;
-  else {
+  else if (isLoan(b)) {
+    const owed = accountCurrentBalance(account), should = bankBalanceShouldBe(b, list);
+    says = `Keeps ${esc(acctLabel(account))} up to date. ${change("Change")}`;
+    if (should == null) off = `<p class="text-sm">The bank doesn't say what is owed on it, so that stays yours to update.</p>`;
+    else if (cents(owed - Math.max(0, b.bank_balance))) {
+      off = `<p class="text-sm">It has ${fmt(owed)} here, ${cents(owed - should) ? "because it was changed here since the bank was last read. The next read puts back what the bank says"
+        : "because a payment you wrote down may not have reached the bank yet"}.</p>`;
+    }
+  } else {
     says = `Goes into ${esc(acctLabel(account))}. ${change("Change")}`;
+    if (b.bank_balance == null) off = `<p class="text-sm">The bank doesn't give a balance for it, so what you have here comes from your purchases and payments.</p>`;
     const should = bankBalanceShouldBe(b, list);
     const has = accountCurrentBalance(account);
     if (should != null && cents(should - has)) {
@@ -14827,12 +14916,18 @@ function bankAccountHtml(b, list) {
         <button type="button" class="secondary btn-sm" data-bank-balance="${esc(b.id)}" aria-label="Set ${esc(acctLabel(account))} to ${fmt(should)}">Use ${fmt(should)}</button>`;
     } else if (should != null) says += " Matches the bank.";
   }
+  // Without this a card that can never bring anything in looks like one not used.
+  if (b.unread && b.side !== "invest" && !b.left_out) {
+    const from = esc(bankConnectionOf(b)?.institution || "Your bank");
+    off = `<p class="text-sm">${b.unread === "ask" ? `${from} needs your OK before it shares its purchases, so none come in yet. Press Add an account and sign in, and it asks you.` : `${from} doesn't share its purchases, only its balance.`}</p>${off}`;
+  }
   return `<li><div class="bank-line"><span>${esc(bankAccountName(b))}</span><span class="amt">${b.bank_balance == null ? "" : `${fmt(b.bank_balance)}${b.side === "debt" ? " owed" : ""}`}</span></div>
     <div class="muted text-sm">${says}</div>${off}</li>`;
 }
 
 // The app cannot hold a card that owes the person money, so that reads as $0.
 function bankBalanceShouldBe(b, list = bankList()) {
+  if (isLoan(b)) return loanShouldBe({ bankAccount: b, liabilityId: debtOfAccount(b.account_id)?.id, activity: accountActivity });
   const should = expectedBalance({ bankAccount: b, rows: bankRows, items: list.all, expenses: allExpenses, activity: accountActivity, today: localDateISO() });
   return should != null && b.side === "debt" ? Math.max(0, should) : should;
 }
@@ -14856,7 +14951,7 @@ function bankSetupItems() {
     items.push({
       key: `banksignin:${again.id.slice(0, 8)}:${localDateISO().slice(0, 7)}`,
       title: `${again.institution || "Your bank"} needs you to sign in again`,
-      detail: `${again.kind === "investments" ? "What you hold" : "New purchases"} can't be read until you do. Banks ask for this now and then.`,
+      detail: "Nothing new can be read from it until you do. Banks ask for this now and then.",
       action: "Sign in again",
       run: () => openBankConnect(again.id),
     });
@@ -14887,37 +14982,26 @@ function bankSetupItems() {
 
 // ---- Connecting: the sign-in happens on the provider's page
 // `pick` with a connection adds an account to it instead of just signing in.
-async function openBankConnect(againId = null, pick = false, kind = null) {
-  // What is asked for decides which companies are listed on the sign-in page,
-  // so a new connection starts by asking.
-  const choosing = !againId && !kind;
-  $("bankKindChoice").classList.toggle("hidden", !choosing);
-  $("bankConnectStatus").classList.toggle("hidden", choosing);
-  if (choosing) {
-    bankLinking = null;
-    $("bankConnectTitle").textContent = "Connect an account";
-    $("bankConnectLead").textContent = "What do you want to connect?";
-    for (const id of ["bankConnectLink", "bankConnectDone", "bankPracticeNote"]) $(id).classList.add("hidden");
-    return openModal("bankConnectModal");
-  }
+// `investOnly` is for a company where the person has nothing but investments,
+// offered only after the ordinary sign-in has ended with nothing connected.
+async function openBankConnect(againId = null, pick = false, investOnly = false) {
   const c = againId ? bankConnections.find((x) => x.id === againId) : null;
   const have = c ? [] : bankConnections.filter((x) => bankLive(x) && !bankPractice(x) && x.institution).map((x) => x.institution);
   bankLinking = null;
-  $("bankConnectTitle").textContent = pick ? `Add an account at ${c?.institution || "your bank"}` : c ? `Sign in to ${c.institution || "your bank"} again` : kind === "investments" ? "Connect investments" : "Connect a bank or card";
+  $("bankConnectTitle").textContent = pick ? `Add an account at ${c?.institution || "your bank"}` : c ? `Sign in to ${c.institution || "your bank"} again` : "Connect an account";
   $("bankConnectLead").textContent = pick
-    ? "Sign in and tick the card or account to add. Leave the ones you already use ticked, or the app stops getting them. This uses the same connection, not another one."
+    ? "Sign in and tick the account to add, of any kind: a card, savings, investments, retirement or a loan. Leave the ones you already use ticked, or the app stops getting them. This uses the same connection, not another one."
     : c
     ? "Your bank asks for this now and then. It uses the same connection, not another one."
-    : `You sign in on a page run by ${BANK_SERVICE.name}, the company that reads the bank for the app, or on your bank's own page. This app never sees your password, and it can only read ${kind === "investments" ? "what you hold and spend. It can't buy, sell or move money. If your card or cash account is there too, tick those as well." : "your transactions. It can't move money."}${have.length ? ` For another card or account at ${nameList(have)}, close this and press Add an account instead, which doesn't use up a connection.` : ""}`;
-  $("bankConnectLink").classList.add("hidden");
-  $("bankConnectDone").classList.add("hidden");
-  $("bankPracticeNote").classList.add("hidden");
+    : `You sign in on a page run by ${BANK_SERVICE.name}, the company that reads accounts for the app, or on your bank's own page. ${investOnly ? "Tick every account you want" : "Tick every account you want there, of any kind: cards, checking, savings, investments, retirement and loans"}. They all share one connection. This app never sees your password, and it can only read, never move money.${have.length ? ` For anything else at ${nameList(have)}, close this and press Add an account instead, which doesn't use up a connection.` : ""}`;
+  for (const el of ["bankConnectLink", "bankConnectDone", "bankConnectOther", "bankPracticeNote"]) $(el).classList.add("hidden");
   $("bankConnectStatus").textContent = "Getting the sign-in page ready...";
   openModal("bankConnectModal");
-  const { data, problem } = await bankApi("start", againId ? { id: againId, pick } : { kind });
+  const { data, problem } = await bankApi("start", againId ? { id: againId, pick } : investOnly ? { kind: "investments" } : {});
   const href = safeHref(data?.url);
   if (problem || !href) { $("bankConnectStatus").textContent = problem || BANK_PROBLEMS.busy; return; }
-  bankLinking = { id: data.id, again: !!againId, pick, had: new Set(bankAccounts.filter((b) => b.connection_id === data.id).map((b) => b.id)) };
+  const had = bankAccounts.filter((b) => b.connection_id === data.id);
+  bankLinking = { id: data.id, again: !!againId, pick, investOnly, had: new Set(had.map((b) => b.id)), asking: had.filter((b) => b.unread === "ask" && !b.left_out).map((b) => b.id) };
   // A real link, not a window opened from here: a phone blocks a page that
   // opens after waiting for an answer, and the home-screen app always does.
   $("bankConnectLink").href = href;
@@ -14928,15 +15012,14 @@ async function openBankConnect(againId = null, pick = false, kind = null) {
   if (!againId) {
     const { data: used } = await sb.rpc("bank_slots_used");
     if (data.environment === "production" && Number.isFinite(used)) {
-      $("bankConnectStatus").textContent += ` This will be connection ${used + 1} of the ${BANK_CONNECTIONS_MAX} the free plan allows, and one can't be got back once used, so connect only banks you mean to keep.`;
+      $("bankConnectStatus").textContent += ` This will be connection ${used + 1} of the ${BANK_CONNECTIONS_MAX} the free plan allows, and one can't be got back once used, so connect only what you mean to keep.`;
     }
   }
 }
 $("bankConnectBtn").onclick = () => openBankConnect();
 $("bankStartBtn").onclick = () => openBankConnect();
-$("investConnectBtn").onclick = () => openBankConnect(null, false, "investments");
-$("bankKindBank").onclick = () => openBankConnect(null, false, "bank");
-$("bankKindInvest").onclick = () => openBankConnect(null, false, "investments");
+$("investConnectBtn").onclick = () => openBankConnect();
+$("bankConnectOther").onclick = () => openBankConnect(null, false, true);
 $("bankConnectClose").onclick = () => closeModal("bankConnectModal");
 $("bankConnectDone").onclick = () => finishBankConnect(true);
 const bankConnectOpen = () => bankLinking && !$("bankConnectModal").classList.contains("hidden");
@@ -14947,18 +15030,25 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && ba
 async function finishBankConnect(asked) {
   if (!bankLinking || bankFinishing) return;
   bankFinishing = true;
-  const { id, again } = bankLinking;
+  const { id, again, investOnly } = bankLinking;
   const say = (text) => { $("bankConnectStatus").textContent = text; };
   try {
     if (bankLinking.pick) return await finishBankAdd(say);
     if (!again) {
       const { data, problem } = await bankApi("finish", { id });
       if (problem) return say(problem);
-      if (data.state === "not_connected") return say("The sign-in ended before a bank was connected. Close this and start again.");
-      if (data.state !== "connected") { if (asked) say("Nothing has come back from the sign-in page yet. Finish there first, then press this again."); return; }
+      if (data.state !== "connected") {
+        const over = data.state === "not_connected";
+        if (!over && !asked) return;
+        // Only once this sign-in can't be finished any more. Offered while it
+        // was still open, both could be, and that is two of the ten gone.
+        if (!over) return say(`Nothing has come back from the sign-in page yet. Finish there first, then press I have signed in again.${investOnly ? "" : " If it says none of your accounts can be used, leave that page with its own close button first."}`);
+        for (const el of ["bankConnectLink", "bankConnectDone"]) $(el).classList.add("hidden");
+        $("bankConnectOther").classList.toggle("hidden", investOnly);
+        return say(`The sign-in ended before anything was connected. Close this and start again.${investOnly ? "" : " If investments or retirement are all you have at that company, use the button below: they have to be asked for differently."}`);
+      }
     }
-    $("bankConnectLink").classList.add("hidden");
-    $("bankConnectDone").classList.add("hidden");
+    for (const el of ["bankConnectLink", "bankConnectDone", "bankConnectOther"]) $(el).classList.add("hidden");
     say("Signed in. Reading your accounts, which can take a minute the first time...");
     const { state, problem } = await firstBankRead(id);
     if (again && state === "needs_sign_in") {
@@ -14968,13 +15058,13 @@ async function finishBankConnect(asked) {
     }
     bankLinking = null;
     await loadBanks();
-    if (state !== "done") return say(problem || "Connected. Your accounts are still being got ready, so they will appear here later.");
+    if (state !== "done") return say(`${again ? "Signed in" : "Connected"}, but your accounts are not here yet. The app looks again by itself, so there is nothing to connect a second time.${problem ? ` (${problem})` : ""}`);
     await settleBankMatches();
-    if (again) await loadBankHoldings(bankConnections.filter((c) => c.id === id));
+    if (again) await loadBankHoldings();
     closeModal("bankConnectModal");
     const unmatched = bankUnmatched().filter((b) => again || b.connection_id === id || !bankPlaceOf(b));
     if (unmatched.length) openBankMatch(unmatched);
-    else toast(again ? "Signed in again" : "Bank connected");
+    else toast(again ? "Signed in again" : "Connected");
   } finally {
     bankFinishing = false;
   }
@@ -14983,7 +15073,9 @@ async function finishBankConnect(asked) {
 // The sign-in page does not say whether an account was added, so this looks for
 // one that was not here before.
 async function finishBankAdd(say) {
-  const { id, had } = bankLinking;
+  const { id, had, asking } = bankLinking;
+  // One already here that now shares the rest of itself is what was wanted too.
+  const opened = () => bankAccounts.filter((b) => asking.includes(b.id) && !b.unread);
   say("Looking for the new account...");
   let added = [], shared = null;
   for (let i = 0; i < 12 && bankConnectOpen(); i++) {
@@ -14994,17 +15086,28 @@ async function finishBankAdd(say) {
     shared = data.shared || shared;
     await loadBanks();
     added = bankAccounts.filter((b) => b.connection_id === id && !had.has(b.id));
-    if (added.length ? !added.some(bankStillReading) : i >= 2) break;
+    if (added.length ? !added.some(bankStillReading) : opened().length || (i >= 2 && data.state !== "getting_ready")) break;
   }
   const gone = shared ? bankAccounts.filter((b) => b.connection_id === id && (b.account_id || b.asset_id) && !shared.includes(b.bank_ref)) : [];
   if (gone.length) return say(`${nameList(gone.map(bankAccountName))} was unticked, so the app no longer gets it. Open the page again and tick it as well.`);
   if (!bankConnectOpen()) return;
-  if (!added.length) return say("No new account has come through yet. If you have ticked it on the sign-in page, wait a minute, then press I have signed in.");
+  const more = opened();
+  if (!added.length && !more.length) return say("No new account has come through yet. If you have ticked it on the sign-in page, wait a minute, then press I have signed in.");
   bankLinking = null;
   await settleBankMatches();
+  if (more.length) {
+    await loadBankHoldings();
+    // What came with it is from before, so its balance starts from the bank's,
+    // the same as when an account is first matched.
+    for (const b of more) if (b.side !== "invest" && bankAccountOf(b)) await setToBankBalance(b);
+    await Promise.all([loadAssets(), loadDebts()]);
+    renderRecentTransactions();
+    renderBanks();
+  }
   closeModal("bankConnectModal");
   const ready = added.filter((b) => bankUnmatched().includes(b));
   if (ready.length) openBankMatch(ready);
+  else if (!added.length) toast(`Everything in ${nameList(more.map(bankAccountName))} can be read now`);
   else toast(`${nameList(added.map(bankAccountName))} was added. Its purchases are still being fetched, so look again in a few minutes.`);
 }
 
@@ -15014,13 +15117,16 @@ function openBankMatch(list) {
   $("bankMatchList").innerHTML = list.map((b) => {
     const invest = b.side === "invest", from = bankConnectionOf(b)?.institution;
     const options = invest ? possibleInvestments(b, allInvestmentAssets().filter((a) => !a.parent_asset_id), bankInUse()) : possibleAccounts(b, accounts, bankInUse());
-    const chosen = bankPlaceOf(b)?.id ?? (invest ? suggestInvestment(b, from, options) : likelyAccount(b, from, options)?.id ?? "new");
+    // A loan could be a debt typed in on its own, so having either means asking.
+    const owed = isLoan(b) ? possibleDebts(countableDebts(), accounts) : [];
+    const chosen = bankPlaceOf(b)?.id ?? (invest ? suggestInvestment(b, from, options) : likelyAccount(b, from, options)?.id ?? (isLoan(b) && options.length + owed.length ? "" : "new"));
     const opt = (value, label) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(label)}</option>`;
     return `<div class="checkin-item">
       <label for="bankmatch-${esc(b.id)}">${esc(bankAccountName(b))}<small>${b.bank_balance == null ? "" : `The bank says ${fmt(b.bank_balance)}${b.side === "debt" ? " owed" : ""}`}</small></label>
       <select id="bankmatch-${esc(b.id)}">
         ${chosen ? "" : opt("", "Is it one of these?")}
-        ${options.map((a) => opt(a.id, invest ? `${a.name} (${ASSET_TYPE_LABEL[a.type] || a.type})` : acctLabel(a))).join("")}
+        ${options.map((a) => opt(a.id, invest ? investLabel(a) : acctLabel(a))).join("")}
+        ${owed.map((d) => opt(`debt:${d.id}`, `${d.name}, ${fmt(d.balance)} owed`)).join("")}
         ${opt("new", "Add it as a new account")}
         ${opt("none", "Don't use this one")}
       </select>
@@ -15039,15 +15145,17 @@ async function openInvestmentForBank(b) {
   return message ? { message } : { id };
 }
 
-// A new account for one at the bank: the same transaction Add account makes.
-async function openAccountForBank(b) {
-  const type = newAccountType(b);
+// A new account for one at the bank: the same transaction Add account makes. For
+// a loan already typed in as something owed, that debt gets the account.
+async function openAccountForBank(b, debtId = null) {
+  const known = debtId ? debts.find((d) => d.id === debtId) : null;
+  const type = known && AUTO_LIABILITY_TYPE[known.type] ? known.type : newAccountType(b);
   const bank_name = bankConnectionOf(b)?.institution || "My bank";
   const product = type === "credit" ? String(b.name || "").replace(/\s*[-–]?\s*\d{4}$/, "").trim() : "";
-  const id = crypto.randomUUID(), linked = crypto.randomUUID();
+  const id = crypto.randomUUID(), linked = debtId || crypto.randomUUID();
   const debt = AUTO_LIABILITY_TYPE[type];
   const { message } = await moneyTx([
-    { op: "insert", table: debt ? "liabilities" : "assets", row: debt
+    debtId ? null : { op: "insert", table: debt ? "liabilities" : "assets", row: debt
       ? { id: linked, name: bank_name, type: debt, balance: 0 } : { id: linked, name: bank_name, type: AUTO_ASSET_TYPE[type], value: 0 } },
     { op: "insert", table: "accounts", row: { id, name: ACCOUNT_TYPE_NAME[type], bank_name, type,
       linked_asset_id: debt ? null : linked, linked_liability_id: debt ? linked : null,
@@ -15073,10 +15181,17 @@ $("bankMatchSave").onclick = async () => {
   // the institution's own list.
   for (const { b, value } of picks) {
     if (b.side !== "invest" || ["new", "none"].includes(value) || value === b.asset_id) continue;
-    const going = typedInOnly(b, assets.filter((a) => a.parent_asset_id === value));
-    if (!going.length) continue;
+    const inIt = assets.filter((a) => a.parent_asset_id === value && isTypedIn(a));
     const from = bankConnectionOf(b)?.institution || "The company";
-    const why = b.holdings.length ? `${from} doesn't list ${nameList(going.map((a) => a.name))} in ${bankAccountName(b)}` : `${from} only gives one total for ${bankAccountName(b)}, not what is in it`;
+    if (listComing(b) && inIt.length) {
+      if (!(await confirmModal(b.unread === "none" ? `${from} doesn't share what is in ${bankAccountName(b)}, only what it is worth, so what you typed in stays as it is.`
+        : `${from} hasn't sent the list of what is in ${bankAccountName(b)} yet. What you typed in stays for now. When ${from}'s own list comes, it takes the place of yours.`,
+        { title: b.unread === "none" ? "It only gives a total" : "Its list is still coming", confirmLabel: "OK", danger: false }))) return;
+      continue;
+    }
+    const going = typedInOnly(b, inIt);
+    if (!going.length) continue;
+    const why = b.holdings.length ? `${from} doesn't list ${nameList(going.map((a) => a.name))} in ${bankAccountName(b)}` : `${from} says there is nothing in ${bankAccountName(b)}`;
     if (!(await confirmModal(`${why}, so ${going.length === 1 ? "it comes" : `those ${going.length} come`} out of ${assets.find((a) => a.id === value)?.name}. After that it always shows what ${from} says.`,
       { title: "Replace what you typed in?", confirmLabel: "Replace" }))) return;
   }
@@ -15097,8 +15212,8 @@ $("bankMatchSave").onclick = async () => {
       continue;
     }
     let account_id = null;
-    if (value === "new") {
-      const made = await openAccountForBank(b);
+    if (value === "new" || value.startsWith("debt:")) {
+      const made = await openAccountForBank(b, value === "new" ? null : value.slice(5));
       if (made.message) { flagField(field, made.message); return toast(made.message, "error"); }
       account_id = made.id;
       // So that saving again after a later one fails does not open it twice.
@@ -15121,7 +15236,7 @@ $("bankMatchSave").onclick = async () => {
     if (account_id) matched.push(b.id);
   }
   await loadAccounts(); await Promise.all([loadAssets(), loadDebts(), loadAccountActivity(), loadBanks()]);
-  if (picks.some(({ b }) => b.side === "invest")) await loadBankHoldings([{ kind: "investments" }]);
+  if (picks.some(({ b }) => b.side === "invest")) await loadBankHoldings(true);
   await settleBankMatches();
   const refusals = [];
   for (const id of matched) {
@@ -15282,7 +15397,7 @@ function bankItemSteps(item, { choice, other }) {
   return [
     toDebt ? log("liability_payment", `Paid ${fmt(size)} to ${toDebt.name} from ${fromAsset.name}`, size, from.id, to.id, toDebt.id)
       : log("transfer", `Transferred ${fmt(size)} from ${acctLabel(from)} to ${acctLabel(to)}`, size, from.id, to.id),
-    ...asReported([assetMove(fromAsset, -size, { floor: spendFloor(fromAsset) }), toDebt ? debtMove(toDebt, -size) : assetMove(toAsset, size)]),
+    ...asReported([assetMove(fromAsset, -size, { floor: spendFloor(fromAsset) }), toDebt ? payDebtSteps(toDebt, size, date, source) : assetMove(toAsset, size)]),
     ...done(both),
   ];
 }
@@ -15405,14 +15520,15 @@ async function disconnectBank(id) {
   const c = bankConnections.find((x) => x.id === id);
   if (!c) return;
   const name = c.institution || "this bank";
+  const kept = bankAccounts.some((b) => b.connection_id === id && b.asset_id);
   const ok = await confirmModal(
-    `The app stops reading ${name}, and anything still waiting to be added goes. ${c.kind === "investments" ? "Your holdings stay as they are now, and are yours to update from then on." : "Purchases already added stay in your records."}${c.environment === "production" ? " This does not give back one of the 10 free connections." : ""}`,
+    `The app stops reading ${name}, and anything still waiting to be added goes. What is already in your records stays${kept ? ", and what you hold there is yours to update from then on" : ""}.${c.environment === "production" ? " This does not give back one of the 10 free connections." : ""}`,
     { title: `Disconnect ${name}?`, confirmLabel: "Disconnect" });
   if (!ok) return;
   const { data, problem } = await bankApi("remove", { id });
   if (problem) return toast(problem, "error");
   await loadBanks();
-  await loadBankHoldings([c]);
+  await loadBankHoldings(kept);
   toast(data.told_bank ? "Disconnected" : `Disconnected here, but ${BANK_SERVICE.name} could not be told. Remove it at ${BANK_SERVICE.manage} as well.`, data.told_bank ? "info" : "error");
 }
 
@@ -16163,7 +16279,7 @@ $("exportLogBtn").onclick = () => exportPage(
     // headline in the file is the one on the card rather than a second
     // total summed from the rows below it.
     netWorth: computeNetWorth(netWorthAssets(), countableDebts()),
-    banks: bankInUse().map((b) => ({ bank: bankConnectionOf(b)?.institution, name: bankAccountName(b), account_id: b.account_id, keeps: bankAssetOf(b)?.name, balance: b.bank_balance })),
+    banks: bankInUse().map((b) => ({ bank: bankConnectionOf(b)?.institution, name: bankAccountName(b), account_id: b.account_id, keeps: bankAssetOf(b) && investLabel(bankAssetOf(b)), balance: b.bank_balance })),
   }, acctName),
   allExpenses.length || accountActivity.length || subscriptions.length || accounts.length
     || assets.length || debts.length || incomeSources.length,

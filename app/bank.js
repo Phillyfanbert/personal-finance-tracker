@@ -14,6 +14,7 @@
 // ============================================================================
 
 import { categorize, matchRules, CATEGORIES } from "./categorize.js";
+import { localDateISO } from "./dates.js";
 
 const cents = (n) => Math.round(Number(n) * 100);
 const dayNumber = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000;
@@ -81,19 +82,38 @@ export function sameName(a, b) {
   return x.some((w) => y.includes(w)) || joined(x).includes(joined(y)) || joined(y).includes(joined(x));
 }
 
-const ACCOUNT_TYPES_FOR = { debt: new Set(["credit", "charge_card", "secured_credit_card", "store_card"]), asset: new Set(["debit", "savings", "money_market", "cash_management", "second_chance_checking"]) };
+// What the bank calls a loan, and what it is here. Its balance is all there is
+// to read from one: no purchases, and a payment made from a connected account
+// is already read there.
+const LOAN_TYPE = {
+  mortgage: "mortgage", construction: "mortgage", auto: "auto_loan", student: "student_loan", "home equity": "heloc", "home equity loan": "home_equity_loan",
+  "line of credit": "personal_line_of_credit", "commercial line of credit": "personal_line_of_credit", overdraft: "overdraft_line", "buy now pay later": "bnpl",
+  loan: "personal_loan", consumer: "personal_loan", business: "personal_loan", commercial: "personal_loan", other: "personal_loan",
+};
+export const isLoan = (bankAccount) => bankAccount.side === "debt" && Object.hasOwn(LOAN_TYPE, String(bankAccount.subtype || "").toLowerCase());
+const LOAN_TYPES = new Set([...Object.values(LOAN_TYPE), "credit_builder_loan", "retirement_plan_loan", "payday_loan", "title_loan"]);
+
+const ACCOUNT_TYPES_FOR = { debt: new Set(["credit", "charge_card", "secured_credit_card", "store_card", "medical_credit_card"]),
+  asset: new Set(["debit", "savings", "money_market", "cash_management", "second_chance_checking", "cd", "hsa", "prepaid_card", "payroll_card", "digital_wallet"]) };
 // The app's accounts one at the bank could be: the same side, still open, and
 // not already matched to another.
 export function possibleAccounts(bankAccount, accounts, bankAccounts) {
   const taken = new Set(bankAccounts.filter((b) => b.id !== bankAccount.id && b.account_id).map((b) => b.account_id));
-  return accounts.filter((a) => !a.archived_at && !taken.has(a.id) && ACCOUNT_TYPES_FOR[bankAccount.side].has(a.type)
+  const fits = isLoan(bankAccount) ? LOAN_TYPES : ACCOUNT_TYPES_FOR[bankAccount.side];
+  return accounts.filter((a) => !a.archived_at && !taken.has(a.id) && fits.has(a.type)
     && (bankAccount.side === "debt" ? a.linked_liability_id : a.linked_asset_id));
 }
 // The account type a new one would be opened as.
 export function newAccountType(bankAccount) {
+  if (isLoan(bankAccount)) return LOAN_TYPE[bankAccount.subtype.toLowerCase()];
   if (bankAccount.side === "debt") return "credit";
-  return { savings: "savings", "money market": "money_market", "cash management": "cash_management" }[bankAccount.subtype] || "debit";
+  return { savings: "savings", "money market": "money_market", "cash management": "cash_management", cd: "cd", hsa: "hsa",
+    prepaid: "prepaid_card", ebt: "prepaid_card", paypal: "digital_wallet" }[bankAccount.subtype] || "debit";
 }
+// A debt typed in on its own, with no account, that a loan could be. Offered so
+// the same mortgage is not added a second time.
+export const possibleDebts = (debts, accounts) => debts.filter((d) => !accounts.some((a) => a.linked_liability_id === d.id)
+  && (LOAN_TYPES.has(d.type) || d.type === "loan" || d.type === "other"));
 // The one it most likely is, or null: exactly one of the right type at a bank of
 // the same name, or none is suggested and a new account is.
 export function likelyAccount(bankAccount, institution, options) {
@@ -204,6 +224,55 @@ function activityOut(a, accountId) {
     case "owed_adjust": return a.account_id === accountId ? amount : null;
     default: return null;
   }
+}
+
+// ---- A connected loan -------------------------------------------------------
+// It is worth what the bank says, less any payment written down here that has
+// not reached the bank yet. What a loan's own figure does tells which are which:
+// only a payment ever makes it go down (balance_dropped_at, 100).
+const dayOf = (stamp) => localDateISO(new Date(stamp));
+const paidOn = (bankAccount, liabilityId) => (a) => a.kind === "liability_payment" && a.occurred_at
+  && (a.liability_id === liabilityId || (a.related_account_id && a.related_account_id === bankAccount.account_id));
+
+// Whether a payment is already in the bank's figure. A bill's date, and the day
+// it left the other account, can each be a few days after the loan was credited.
+// One typed in is dated by the person, so only what came after it counts.
+const LOAN_CREDITED_BEFORE_DAYS = 3;
+export function paymentReached(bankAccount, payment) {
+  if (!bankAccount.balance_dropped_at) return false;
+  const day = dayOf(bankAccount.balance_dropped_at);
+  if (payment.source === "bank" || payment.source === "bill") return dayNumber(payment.occurred_at) - dayNumber(day) <= LOAN_CREDITED_BEFORE_DAYS;
+  return day > payment.occurred_at || (day === payment.occurred_at && !!payment.created_at && Date.parse(bankAccount.balance_dropped_at) > Date.parse(payment.created_at));
+}
+
+// What is owed on it, or null when the bank gives no figure. A payment the bank
+// had a week to show and never did is not waited for any longer, and that week is
+// counted to when the bank was last READ: a connection that has stopped says nothing.
+export function loanShouldBe({ bankAccount, liabilityId, activity }) {
+  if (bankAccount.bank_balance == null || !bankAccount.balance_at || !isLoan(bankAccount)) return null;
+  const read = dayNumber(dayOf(bankAccount.balance_at));
+  const waiting = activity.filter(paidOn(bankAccount, liabilityId))
+    .filter((a) => read - dayNumber(a.occurred_at) <= NOT_POSTED_DAYS && !paymentReached(bankAccount, a));
+  return Math.max(0, cents(bankAccount.bank_balance) - waiting.reduce((sum, a) => sum + cents(a.amount), 0)) / 100;
+}
+
+// What to set it to, or null to leave it. A figure corrected by hand stands
+// until the bank has been read again.
+export function loanFollows({ bankAccount, owed, liabilityId, activity }) {
+  const to = loanShouldBe({ bankAccount, liabilityId, activity });
+  if (to == null || cents(to) === cents(owed) || cents(Math.max(0, bankAccount.bank_balance)) === cents(owed)) return null;
+  const corrected = activity.some((a) => a.kind === "owed_adjust" && a.liability_id === liabilityId && a.source !== "bank"
+    && a.created_at && Date.parse(a.created_at) >= Date.parse(bankAccount.balance_at));
+  return corrected ? null : to;
+}
+
+// The day the bank's figure last went down with no payment here to explain it,
+// within the last week: the payment about to be written down is probably that one.
+export function unexplainedDrop({ bankAccount, liabilityId, activity, today }) {
+  if (bankAccount.bank_balance == null || !bankAccount.balance_dropped_at || !isLoan(bankAccount)) return null;
+  const day = dayOf(bankAccount.balance_dropped_at);
+  if (daysApart(day, today) > NOT_POSTED_DAYS) return null;
+  return activity.some((a) => paidOn(bankAccount, liabilityId)(a) && daysApart(a.occurred_at, day) <= NOT_POSTED_DAYS) ? null : day;
 }
 
 // Which record each row already is, one record to one row, closest date first.
@@ -372,17 +441,28 @@ export function suggestInvestment(bankAccount, institution, options) {
   return named.length === 1 ? named[0].id : same.length ? "" : "new";
 }
 
-const canHold = (h) => Number(h.value) >= 0 && Number(h.quantity ?? 0) >= 0 && (h.currency || "USD") === "USD";
+const canHold = (h) => h.value != null && Number(h.value) >= 0 && Number(h.quantity ?? 0) >= 0 && (h.currency || "USD") === "USD";
+// The institution gives what an account is worth and nothing that is in it: one
+// just connected whose list is still coming, or a plan that never gives one.
+export const onlyTotal = (bankAccount) => bankAccount.side === "invest" && !bankAccount.holdings?.length && Number(bankAccount.bank_balance) > 0;
+// Typed in here by hand. The one line a total is kept as is not, though it loses
+// its mark when its connection goes (99, 100).
+export const isTypedIn = (holding) => !holding.bank_ref && !(holding.name === "Everything in this account" && !holding.price_symbol);
+// Since when the list of what is in it has not come, or null when it is current.
+export const listSince = (bankAccount, lastRead) => (bankAccount.holdings_at && lastRead && Date.parse(lastRead) - Date.parse(bankAccount.holdings_at) > 86400000
+  ? dayOf(bankAccount.holdings_at) : null);
+// Either that, or nothing has been said about its holdings at all yet.
+export const listComing = (bankAccount) => bankAccount.side === "invest" && (bankAccount.holdings == null || onlyTotal(bankAccount));
 // What matching this one would take away: typed in here, and not on its list.
 export function typedInOnly(bankAccount, children) {
   const listed = new Set((bankAccount.holdings || []).filter(canHold).map((h) => h.symbol).filter(Boolean));
-  if (!bankAccount.holdings || (bankAccount.holdings.length && !bankAccount.holdings.some(canHold))) return [];
-  return children.filter((a) => !a.bank_ref && !listed.has(String(a.price_symbol || "").trim().toUpperCase()));
+  if (listComing(bankAccount) || !bankAccount.holdings || (bankAccount.holdings.length && !bankAccount.holdings.some(canHold))) return [];
+  return children.filter((a) => isTypedIn(a) && !listed.has(String(a.price_symbol || "").trim().toUpperCase()));
 }
 // How the list compares with the total the institution gives for the account.
 // `short` is what its total has that the list does not, null when they agree
 // closely enough or there is nothing to compare. `left` are the entries that
-// can't be kept here: something owed, or not in US dollars.
+// can't be kept here: something owed, not in US dollars, or with no value given.
 export function holdingsCheck(bankAccount) {
   const list = bankAccount.holdings || [];
   const left = list.filter((h) => !canHold(h));

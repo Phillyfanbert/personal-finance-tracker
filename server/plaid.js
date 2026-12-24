@@ -2,14 +2,14 @@
 // database and the app deal only in the plain shapes returned here, so another
 // provider means writing this file again and nothing else:
 //
-//   startLink(env, { returnTo, key, pick, kind }) -> { url, session }
-//   finishLink(env, session)              -> { done: [{ key, ref, institution }], tried }
-//   fetchChanges(env, key, cursor, kind)  -> { cursor, accounts, changed, removed, pending, ready, shared }
+//   startLink(env, { returnTo, key, pick, investOnly }) -> { url, session }
+//   finishLink(env, session)        -> { done: [{ key, ref, institution }], tried }
+//   fetchChanges(env, key, cursor)  -> { cursor, accounts, changed, removed, pending, ready, shared }
 //   forget(env, key)
 //
-// kind is what the person said they are connecting: "bank" reads purchases and
-// balances, "investments" reads what an investment account holds, and purchases
-// as well if the same sign-in has a card or a cash account.
+// One sign-in covers every kind of account a company has: what is read from
+// each (purchases, holdings, or only what is owed on a loan) follows from the
+// account itself, never from what the person said they were connecting.
 //
 // Read only: the products asked for are transactions and investments, neither
 // of which can move money. The person signs in on Plaid's own page ("Hosted Link") or the
@@ -40,6 +40,7 @@ export class ProviderError extends Error {
 const SIGN_IN_AGAIN = new Set(["ITEM_LOGIN_REQUIRED", "ACCESS_NOT_GRANTED", "ITEM_LOCKED", "USER_PERMISSION_REVOKED", "INSUFFICIENT_CREDENTIALS"]);
 const GONE = new Set(["ITEM_NOT_FOUND", "INVALID_ACCESS_TOKEN"]);
 const SETUP = new Set(["INVALID_API_KEYS", "MISSING_FIELDS", "UNAUTHORIZED_ENVIRONMENT", "INVALID_PRODUCT", "PRODUCTS_NOT_SUPPORTED"]);
+const NOT_OFFERED = new Set(["PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "ADDITIONAL_CONSENT_REQUIRED"]);
 function kindOf(code, status) {
   if (SIGN_IN_AGAIN.has(code)) return "sign_in_needed";
   if (GONE.has(code)) return "gone";
@@ -63,18 +64,13 @@ async function call(env, path, body) {
   return data;
 }
 
-const USABLE_ACCOUNTS = {
-  credit: { account_subtypes: ["credit card"] },
-  depository: { account_subtypes: ["checking", "savings", "money market", "cash management"] },
-};
-
 // `key` given means signing in again at a bank already connected, which uses
 // the same connection rather than another of the ten. `pick` as well lets the
-// person change which accounts it shares, which is how a card is added.
-export async function startLink(env, { returnTo, key, pick, kind }) {
-  // What an investment company calls its accounts varies too much to list, and
-  // naming some leaves the rest out, so there it is Plaid's own choice.
-  const only = kind === "investments" ? undefined : USABLE_ACCOUNTS;
+// person change which accounts it shares, which is how one is added.
+//
+// NO account_filters, ever: any kind of account not named there is left off the
+// sign-in page, which is how one company came to need two connections.
+export async function startLink(env, { returnTo, key, pick, investOnly }) {
   const body = {
     client_name: "Personal Finance Tracker",
     language: "en",
@@ -86,20 +82,44 @@ export async function startLink(env, { returnTo, key, pick, kind }) {
   };
   if (key) {
     body.access_token = key;
-    if (pick) { body.update = { account_selection_enabled: true }; body.account_filters = only; }
+    if (pick) {
+      body.update = { account_selection_enabled: true };
+      // One connected for its card alone never agreed to share investments, and
+      // the other way round, so what is missing is asked for here. A company
+      // that refuses the question is asked without it.
+      const missing = await notAgreedTo(env, key);
+      if (missing.length) {
+        try { return linkFrom(await call(env, "/link/token/create", { ...body, additional_consented_products: missing })); }
+        catch (err) { if (!["other", "setup"].includes(err.kind)) throw err; console.error(`bank consent: ${err.code}`); }
+      }
+    }
   } else {
-    // The first list decides which companies and accounts are offered, and
-    // each needs an account that fits it. Asking for purchases there would shut
-    // out someone whose only account is a 401(k), so they are optional: read
-    // when there is a card or a cash account, no obstacle when there isn't.
-    body.products = [kind === "investments" ? "investments" : "transactions"];
-    if (kind === "investments") body.optional_products = ["transactions"];
+    // The first list decides which companies are offered, and at least one
+    // account ticked has to fit it. Every company with investments is on the
+    // purchases list too, so that covers all of them, except for someone whose
+    // only account there is a 401(k): no purchases, so the sign-in is refused.
+    // For them it is asked the other way round.
+    body.products = [investOnly ? "investments" : "transactions"];
+    body.optional_products = [investOnly ? "transactions" : "investments"];
     body.transactions = { days_requested: 30 };
-    body.account_filters = only;
   }
-  const data = await call(env, "/link/token/create", body);
+  return linkFrom(await call(env, "/link/token/create", body));
+}
+
+function linkFrom(data) {
   if (!data.hosted_link_url || !data.link_token) throw new ProviderError("other", "NO_LINK_URL", data.request_id);
   return { url: data.hosted_link_url, session: data.link_token };
+}
+
+const agreed = (item) => new Set([...(item?.products || []), ...(item?.consented_products || [])]);
+// Not being able to tell is never "nothing is missing": the account would be
+// added without its purchases or holdings and nobody told. A passing failure is
+// passed on, to try again; anything else, like needing a new sign-in, asks for both.
+async function notAgreedTo(env, key) {
+  let has;
+  try { has = agreed((await call(env, "/accounts/get", { access_token: key })).item); }
+  catch (err) { if (err.kind === "busy") throw err; has = new Set(); }
+  return ["transactions", "investments"].filter((p) => !has.has(p));
 }
 
 // Asked when the person comes back. `tried` says a sign-in was started and
@@ -118,12 +138,43 @@ export async function finishLink(env, session) {
 
 const MAX_PAGES = 20; // 10,000 changes, far past 30 days at one bank
 
-// Everything since `cursor`. Pages have to be read as one set: when the bank's
-// data moves in the middle Plaid says so, and the reading starts again from
-// where it began.
-export async function fetchChanges(env, key, cursor, kind) {
-  if (kind === "investments") return fetchInvestments(env, key, cursor);
-  return fetchPurchases(env, key, cursor);
+// Everything since `cursor`. Which accounts there are comes first, because it
+// says what else can be asked for: purchases for one that is spent from, and
+// holdings for an investment account. A loan has neither, only what is owed.
+export async function fetchChanges(env, key, cursor, justConnected = true) {
+  const got = await everyAccount(env, key, !cursor);
+  const listed = got?.accounts?.length ? got.accounts : null;
+  const has = (...sides) => !listed || listed.some((a) => sides.includes(sideOf(a)) && !isLoan(a));
+  const said = agreed(got?.item);
+  const spends = has("asset", "debt") && (!said.size || said.has("transactions"));
+  // Why part of an account can't be read, said beside it: never agreed to, or
+  // not something this company gives.
+  const why = (code) => (code === "ADDITIONAL_CONSENT_REQUIRED" ? "ask" : "none");
+  let noPurchases = has("asset", "debt") && !spends ? "ask" : null;
+  const { lists, refused } = listed && has("invest") ? await fetchHoldings(env, key, spends || listed.some(isLoan)) : { lists: new Map() };
+  // A first read waits a few minutes for all of it to be there. After that a
+  // slow investment answer must not hold up the rest.
+  if (!lists && !cursor && justConnected) return { ready: false };
+  let bought = { cursor, changed: [], removed: [], pending: 0, ready: true, accounts: [] };
+  // Agreed to when an account was added, and only now asked for the first time:
+  // a company can turn out not to offer it, which must not stop the rest.
+  if (spends) {
+    try { bought = await fetchPurchases(env, key, cursor); }
+    catch (err) { if (!said.size || got.item.products?.includes("transactions") || !NOT_OFFERED.has(err.code)) throw err; console.error(`bank purchases: ${err.code}`); noPurchases = why(err.code); }
+  }
+  const accounts = new Map((listed || []).map((a) => [a.account_id, a]));
+  // Read last, so theirs is the newer balance.
+  for (const a of bought.accounts) accounts.set(a.account_id, a);
+  const loans = new Set([...accounts.values()].filter(isLoan).map((a) => a.account_id));
+  return {
+    cursor: bought.cursor, pending: bought.pending, removed: bought.removed, ready: bought.ready,
+    changed: bought.changed.filter((t) => !loans.has(t.account)),
+    accounts: [...accounts.values()].map(account).filter(Boolean)
+      .map((a) => (a.side === "invest" ? { ...a, holdings: onePerSecurity(lists?.get(a.bank_ref)), unread: refused ? why(refused) : null }
+        : { ...a, unread: loans.has(a.bank_ref) ? null : noPurchases })),
+    // What the bank shares today, or null when that could not be read.
+    shared: listed && listed.map((a) => a.account_id),
+  };
 }
 
 async function fetchPurchases(env, key, cursor) {
@@ -147,8 +198,7 @@ async function readAll(env, key, start) {
     if (cursor) body.cursor = cursor;
     const data = await call(env, "/transactions/sync", body);
     // Each page lists only the accounts with something on THAT page, so they
-    // are gathered. Keeping the last page's alone left out the others, and a
-    // purchase whose account is not known here is not stored.
+    // are gathered. A purchase whose account is not known here is not stored.
     for (const a of data.accounts || []) accounts.set(a.account_id, a);
     status = data.transactions_update_status || status;
     for (const t of [...(data.added || []), ...(data.modified || [])]) {
@@ -161,58 +211,47 @@ async function readAll(env, key, start) {
     for (const t of data.removed || []) { removed.add(t.transaction_id); changed.delete(t.transaction_id); pending.delete(t.transaction_id); }
     cursor = data.next_cursor || cursor;
     if (!data.has_more) {
-      const ready = status !== "NOT_READY";
-      const every = ready ? await everyAccount(env, key) : null;
-      for (const a of every || []) accounts.set(a.account_id, a);
-      return {
-        cursor, pending: pending.size, removed: [...removed], changed: [...changed.values()],
-        // An investment account seen in a bank's sign-in came without its
-        // holdings, so there is nothing here to keep it up to date with.
-        accounts: [...accounts.values()].map(account).filter((a) => a && a.side !== "invest"),
-        ready,
-        // What the bank shares today, or null when that could not be read.
-        shared: every?.length ? every.map((a) => a.account_id) : null,
-      };
+      return { cursor, pending: pending.size, removed: [...removed], changed: [...changed.values()], accounts: [...accounts.values()], ready: status !== "NOT_READY" };
     }
   }
   throw new ProviderError("other", "TOO_MANY_PAGES");
 }
 
-// Every account the person shared, with its balance now. The purchases above
-// name only accounts that have some, so a card not used in the last 30 days
-// was missing until it was next used, and a balance stood still between
-// purchases. A failure here must not lose the purchases already read.
-async function everyAccount(env, key) {
-  try { return (await call(env, "/accounts/get", { access_token: key })).accounts || []; }
-  catch (err) { console.error(`bank accounts: ${err.code || "error"}`); return null; }
+// Every account the person shared, with its balance now. The purchases name only
+// accounts that have some, so a card not used in the last 30 days was missing
+// until it was next used. A failure here must not lose the purchases, once some
+// have been read before. Until then it is not known what there is to read, and
+// going on would look like wrong settings, or leave accounts out without a word.
+async function everyAccount(env, key, needed) {
+  try { return await call(env, "/accounts/get", { access_token: key }); }
+  catch (err) {
+    if (needed || err.code === "ITEM_LOGIN_REQUIRED" || err.kind === "gone" || err.kind === "setup") throw err;
+    console.error(`bank accounts: ${err.code || "error"}`);
+    return null;
+  }
 }
 
-// Which accounts there are comes first here, because it says what else can be
-// asked for: a sign-in with no card or cash account has no purchases to read.
-async function fetchInvestments(env, key, cursor) {
-  const got = await call(env, "/accounts/get", { access_token: key });
-  const accounts = got.accounts || [];
+// What each investment account holds: `lists` is null when it is not ready yet,
+// and an account with no entry was not answered about, which is not the same as
+// one that holds nothing. `refused` is the code when it never will be answered
+// as things are. `others` says the same sign-in has more to read, which a
+// problem with this part must not stop.
+async function fetchHoldings(env, key, others) {
   const lists = new Map();
-  if (accounts.some((a) => sideOf(a) === "invest")) {
-    try {
-      const data = await call(env, "/investments/holdings/get", { access_token: key });
-      const securities = new Map((data.securities || []).map((s) => [s.security_id, s]));
-      // Every account it answered about has a list, empty or not. One it did
-      // not mention has none, which is not the same as holding nothing.
-      for (const a of data.accounts || []) lists.set(a.account_id, []);
-      for (const h of data.holdings || []) lists.get(h.account_id)?.push(holding(h, securities.get(h.security_id)));
-    } catch (err) {
-      if (err.code === "PRODUCT_NOT_READY") return { ready: false };
-      if (err.code !== "NO_INVESTMENT_ACCOUNTS") throw err;
-    }
+  let refused = null;
+  try {
+    const data = await call(env, "/investments/holdings/get", { access_token: key });
+    const securities = new Map((data.securities || []).map((s) => [s.security_id, s]));
+    for (const a of data.accounts || []) if (sideOf(a) === "invest") lists.set(a.account_id, []);
+    for (const h of data.holdings || []) lists.get(h.account_id)?.push(holding(h, securities.get(h.security_id)));
+  } catch (err) {
+    if (err.code === "PRODUCT_NOT_READY") return { lists: null };
+    if (err.code === "NO_INVESTMENT_ACCOUNTS") return { lists };
+    if (NOT_OFFERED.has(err.code)) refused = err.code;
+    else if (!others || err.code === "ITEM_LOGIN_REQUIRED") throw err;
+    console.error(`bank holdings: ${err.code || "error"}`);
   }
-  const spends = (got.item?.products || []).includes("transactions") && accounts.some((a) => ["asset", "debt"].includes(sideOf(a)));
-  const bought = spends ? await fetchPurchases(env, key, cursor) : { cursor, changed: [], removed: [], pending: 0, ready: true };
-  return {
-    ...bought,
-    accounts: accounts.map(account).filter(Boolean).map((a) => (a.side === "invest" ? { ...a, holdings: onePerSecurity(lists.get(a.bank_ref)) } : a)),
-    shared: accounts.length ? accounts.map((a) => a.account_id) : null,
-  };
+  return { lists, refused };
 }
 
 const KIND = { equity: "stock", etf: "fund", "mutual fund": "fund", "fixed income": "bond", cash: "cash", cryptocurrency: "crypto", derivative: "option" };
@@ -258,11 +297,13 @@ function onePerSecurity(list) {
     const sum = (k) => (had[k] == null || h[k] == null ? null : had[k] + h[k]);
     by.set(h.ref, { ...had, quantity: sum("quantity"), cost: sum("cost"), value: sum("value") });
   }
-  // A position closed out can stay listed as nothing worth nothing.
-  return [...by.values()].filter((h) => h.value != null && (h.value !== 0 || h.quantity > 0));
+  // A position closed out can stay listed as nothing worth nothing. One with no
+  // value given is kept, so the app can say it is there.
+  return [...by.values()].filter((h) => h.quantity > 0 || (h.value == null ? h.quantity !== 0 : h.value !== 0));
 }
 
-const sideOf = (a) => ({ credit: "debt", depository: "asset", investment: "invest", brokerage: "invest" }[a.type] || null);
+const isLoan = (a) => a.type === "loan";
+const sideOf = (a) => ({ credit: "debt", loan: "debt", depository: "asset", investment: "invest", brokerage: "invest" }[a.type] || null);
 
 function account(a) {
   const side = sideOf(a);
@@ -270,7 +311,7 @@ function account(a) {
   const balance = Number(a.balances?.current);
   return {
     bank_ref: a.account_id, name: a.name || a.official_name || null, mask: a.mask || null, side,
-    subtype: a.subtype || null, currency: a.balances?.iso_currency_code || null,
+    subtype: a.subtype || (isLoan(a) ? "loan" : null), currency: a.balances?.iso_currency_code || null,
     balance: a.balances?.current == null || !Number.isFinite(balance) ? null : balance,
   };
 }

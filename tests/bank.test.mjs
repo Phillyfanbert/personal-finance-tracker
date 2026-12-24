@@ -9,7 +9,7 @@ import { APP, read, slice, evaluate } from "./source.mjs";
 import {
   kindOf, suggestCategory, sameName, possibleAccounts, likelyAccount, newAccountType, sortBankRows,
   otherAccounts, defaultChoice, choicesFor, expectedBalance, bankAlreadyHas,
-  newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck,
+  newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck, isLoan, onlyTotal, listComing, isTypedIn, listSince, paymentReached, loanShouldBe, loanFollows, unexplainedDrop, possibleDebts,
 } from "../app/bank.js";
 
 const CHK = { id: "chk", name: "Checking", bank_name: "Oakline Bank", type: "debit", linked_asset_id: "a1" };
@@ -218,12 +218,13 @@ const assets = [{ id: "a1", name: "Oakline Checking", type: "bank", value: 100 }
 const debts = [{ id: "l1", name: "Oakline Card", type: "credit_card", balance: 300, credit_limit: 310 }];
 function steps(item, pick, { rows = [item.row], expenses = [] } = {}) {
   const money = slice(APP, "const cents = (n) =>", "// Taking one cycle of a bill or pay day")
-    + slice(APP, "const bankMark = (row, set)", "// Ties each row that is certainly")
+    + slice(APP, "const loanBankOf =", "const bankList =") + slice(APP, "const bankMark = (row, set)", "// Ties each row that is certainly")
     + slice(APP, "const asReported = (steps)", "// Saves every row that has a choice.");
   const scope = {
     accounts, assets, debts, bankRows: rows, allExpenses: expenses, crypto: { randomUUID: () => "new-id" }, localDateISO: () => "2031-03-11",
     overdraftAllowance: () => 0, CREDIT_LIMIT_LIABILITY_TYPES: new Set(["credit_card"]), fmt: (x) => `$${x}`,
     acctLabel: (a) => `${a.bank_name} ${a.name}`, isImported: (r) => r.source === "import",
+    bankInUse: () => [], isLoan, paymentReached, bankConnectionOf: () => undefined,
   };
   return evaluate(money, scope, ["bankItemSteps"]).bankItemSteps(item, pick)?.filter(Boolean);
 }
@@ -325,7 +326,7 @@ test("98 keeps each person's bank to themselves, and only the server decides who
 });
 
 test("the app never asks for the locked key, and nothing from a practice bank reaches real records", () => {
-  assert.match(APP, /const BANK_CONNECTION_COLUMNS = "id,environment,kind,status,institution,pending_count,last_synced_at,created_at";/);
+  assert.match(APP, /const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,pending_count,last_synced_at,created_at";/);
   assert.match(APP, /const USER_DATA_COLUMNS = \{ bank_connections: BANK_CONNECTION_COLUMNS \};/);
   assert.doesNotMatch(APP, /sealed["',]/);
   assert.match(APP, /const bankInUse = \(\) => bankAccounts\.filter\(\(b\) => !b\.left_out && [^;]*!bankPractice\(/);
@@ -397,12 +398,13 @@ test("a connection whose first read was cut short is read on the next load, prac
   const code = "const bankAccounts = [];\n" + slice(APP, "const bankPractice =", ";\n") + ";\n" + slice(APP, "async function checkBanksIfDue() {", "\n}\n") + "\n}\n"
     + slice(APP, "async function firstBankRead(id) {", "\n}\n") + "\n}\n";
   const hourAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
-  const run = async (conns, answers = {}) => {
+  const run = async (conns, answers = {}, accts = []) => {
     const asked = [];
-    await evaluate(code, {
+    await evaluate(code.replace("const bankAccounts = [];", ""), {
+      bankAccounts: accts, bankStillReading: () => false, listComing, BANK_ASK_AGAIN_MS: 300_000,
       bankConnections: conns, BANK_CHECK_EVERY_MS: 3600_000, location: { hostname: "app.example" },
       setTimeout: (fn) => fn(), loadBanks: async () => {}, loadBankHoldings: async () => {}, settleBankMatches: async () => {}, bankConnectOpen: () => false,
-      bankApi: async (_, { id }) => { asked.push(id); return { data: { state: answers[id]?.shift() || "done" } }; },
+      bankApi: async (_, { id }) => { asked.push(id); const next = answers[id]?.shift(); return next === null ? { problem: "busy" } : { data: { state: next || "done" } }; },
     }, ["checkBanksIfDue"]).checkBanksIfDue();
     return asked;
   };
@@ -414,6 +416,16 @@ test("a connection whose first read was cut short is read on the next load, prac
   assert.deepEqual(await run([c("r", "production", null, "needs_sign_in")]), []);
   assert.deepEqual(await run([c("p", "sandbox", null)], { p: ["getting_ready", "getting_ready"] }), ["p", "p", "p"], "asked again until it is ready");
   assert.equal((await run([c("p", "sandbox", null)], { p: Array(50).fill("getting_ready") })).length, 12, "but not for ever");
+  assert.deepEqual(await run([c("p", "sandbox", null)], { p: [null, "done"] }), ["p", "p"], "a failure that passes is tried again");
+  assert.equal((await run([c("p", "sandbox", null)], { p: Array(50).fill(null) })).length, 3, "twice");
+  // Investments whose list has not come are asked about again within minutes,
+  // not an hour, and one marked not used is not.
+  const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
+  const inv = (over) => [{ connection_id: "r", side: "invest", bank_balance: 900, holdings: [], ...over }];
+  assert.deepEqual(await run([c("r", "production", ago(6))], {}, inv()), ["r"]);
+  assert.deepEqual(await run([c("r", "production", ago(4))], {}, inv()), []);
+  assert.deepEqual(await run([c("r", "production", ago(6))], {}, inv({ left_out: true })), []);
+  assert.deepEqual(await run([c("r", "production", ago(6))], {}, inv({ holdings: [H()] })), []);
 });
 
 test("a practice bank only says it works once something came through", () => {
@@ -458,12 +470,13 @@ test("an account added later waits for its purchases before it can be matched", 
   const old = { id: "chk", connection_id: "c", account_id: "a", created_at: at(-9000) };
   const still = (over, { rows = [], synced = 1, others = [old] } = {}) => {
     const b = { id: "card", connection_id: "c", account_id: null, created_at: at(0), ...over };
-    return evaluate(STILL, { bankAccounts: [...others, b], bankRows: rows, bankConnectionOf: () => ({ last_synced_at: at(synced) }) }, ["bankStillReading"]).bankStillReading(b);
+    return evaluate(STILL, { isLoan, bankAccounts: [...others, b], bankRows: rows, bankConnectionOf: () => ({ last_synced_at: at(synced) }) }, ["bankStillReading"]).bankStillReading(b);
   };
   assert.equal(still({}), true, "just added, nothing in yet");
   assert.equal(still({}, { rows: [{ bank_account_id: "card" }] }), false, "its purchases are in");
   assert.equal(still({}, { synced: 16 }), false, "asked again much later and still none: a card not used lately");
   assert.equal(still({ account_id: "x" }), false, "already matched");
+  assert.equal(still({ unread: "ask" }), false, "it shares none, so there is nothing to wait for");
   assert.equal(still({}, { others: [{ ...old, created_at: at(0) }] }), false, "came with the first read, which waits until everything is in");
   assert.equal(still({}, { others: [] }), false);
   assert.equal(still({}, { others: [{ ...old, created_at: at(-0.2) }] }), true, "added seconds after connecting still waits");
@@ -475,7 +488,7 @@ test("adding an account finds it, says when there is none, and says when one was
     const box = { accounts: [{ id: "1", connection_id: "c", bank_ref: "chk", account_id: "a", name: "Checking" }], reads: 0 };
     const seen = { said: "", matched: null, toast: null };
     await evaluate(code.replaceAll("bankAccounts", "box.accounts"), {
-      box, bankLinking: { id: "c", had: new Set(["1"]) }, bankConnectOpen: () => true, setTimeout: (fn) => fn(),
+      box, bankLinking: { id: "c", had: new Set(["1"]), asking: [] }, bankConnectOpen: () => true, setTimeout: (fn) => fn(),
       bankApi: async () => { const r = reads[Math.min(box.reads++, reads.length - 1)]; box.next = r.accounts; return r.problem ? { problem: r.problem } : { data: { state: r.state || "done", shared: r.shared || null } }; },
       loadBanks: async () => { if (box.next) box.accounts = [box.accounts[0], ...box.next]; }, settleBankMatches: async () => {}, closeModal: () => {},
       bankStillReading: (b) => !!b.still, bankUnmatched: () => box.accounts.filter((b) => !b.account_id && !b.still),
@@ -518,7 +531,8 @@ test("an investment account goes to one of the same kind at the same company, or
 test("what someone typed in is named before their own list is replaced", () => {
   const typed = [{ name: "ZZA", price_symbol: "zza" }, { name: "ZZOLD", price_symbol: "ZZOLD" }, { name: "Cash", bank_ref: "s9" }];
   assert.deepEqual(typedInOnly({ holdings: [H()] }, typed).map((a) => a.name), ["ZZOLD"]);
-  assert.equal(typedInOnly({ holdings: [] }, typed).length, 2, "a plan that gives only a total replaces them all");
+  assert.equal(typedInOnly({ side: "invest", bank_balance: 0, holdings: [] }, typed).length, 2, "it says there is nothing in it");
+  assert.equal(typedInOnly({ side: "invest", bank_balance: 900, holdings: [] }, typed).length, 0, "money in it and no list: the list is still coming, so nothing goes");
   assert.equal(typedInOnly({ holdings: null }, typed).length, 0, "nothing came through, so nothing is replaced");
   assert.equal(typedInOnly({ holdings: [H({ currency: "EUR" })] }, typed).length, 0);
 });
@@ -566,6 +580,305 @@ test("a yearly limit is never stated for an account whose payments in are not re
   assert.equal(run({ id: "c" }), "Made Up Roth");
   assert.equal(run(undefined), null);
   assert.equal(APP.split("contributionLimitUsage(").length - 1, 3 + APP.split("contributionLimitUsage()").length - 1, "one place works it out for showing, two for refusing");
+});
+
+test("a window opened again for its next step still closes in one go, and the page works again", () => {
+  // Counted twice, it left everything behind it locked until a reload: after
+  // connecting an account no button on the page worked.
+  const code = "const modalStack = [];\n" + slice(APP, "function openModal(id) {", "\n}\n") + "\n}\n" + slice(APP, "function closeModal(id) {", "\n}\n") + "\n}\n";
+  const button = { isConnected: true, focused: 0, focus() { this.focused++; } };
+  const locks = [];
+  const els = {};
+  const $ = (id) => (els[id] ||= { classList: { add() {}, remove() {} }, focus() {}, tabIndex: 0 });
+  const document = { activeElement: button };
+  const t = evaluate(code, { $, document, modalFocusable: () => [], setBackgroundInert: (on) => locks.push(on) }, ["openModal", "closeModal"]);
+  t.openModal("connect");
+  document.activeElement = { isConnected: false };
+  t.openModal("connect");
+  t.openModal("confirm");
+  t.closeModal("confirm");
+  assert.equal(locks.at(-1), true, "another window is still open");
+  t.closeModal("connect");
+  assert.equal(locks.at(-1), false, "the page is still locked");
+  assert.equal(button.focused, 1, "and focus goes back to the button that started it");
+});
+
+test("one sign-in covers every kind of account, and asking for investments alone is only a way out", async () => {
+  const start = slice(APP, "async function openBankConnect(", "\n}\n") + "\n}\n";
+  const finish = slice(APP, "async function finishBankConnect(asked) {", "\n}\n") + "\n}\n";
+  const hidden = {}, els = {};
+  const $ = (id) => (els[id] ||= { textContent: "", classList: { add: () => { hidden[id] = true; }, remove: () => { hidden[id] = false; }, toggle: (_, on) => { hidden[id] = !!on; } } });
+  const asked = [];
+  let state = "waiting";
+  const t = evaluate("let bankLinking = null, bankFinishing = false;\n" + start + finish, {
+    $, bankConnections: [], bankAccounts: [], bankLive: () => true, bankPractice: () => false, BANK_SERVICE: { name: "Plaid" }, BANK_PROBLEMS: {}, BANK_CONNECTIONS_MAX: 10,
+    nameList: String, openModal() {}, safeHref: (u) => u, sb: { rpc: async () => ({ data: 1 }) },
+    bankApi: async (action, body) => { asked.push([action, body]); return { data: action === "start" ? { id: "c", url: "https://x" } : { state } }; },
+  }, ["openBankConnect", "finishBankConnect"]);
+  await t.openBankConnect();
+  assert.deepEqual(asked.at(-1), ["start", {}], "nothing to choose first");
+  assert.match(els.bankConnectLead.textContent, /of any kind: cards, checking, savings, investments, retirement and loans/);
+  assert.equal(hidden.bankConnectOther, true);
+  await t.finishBankConnect(false);
+  assert.equal(hidden.bankConnectOther, true, "coming back before the sign-in is finished offers nothing yet");
+  await t.finishBankConnect(true);
+  assert.equal(hidden.bankConnectOther, true, "nor does saying so too early: both could then be finished, and two of the ten used");
+  assert.equal(hidden.bankConnectLink, false, "it can still be finished");
+  assert.match(els.bankConnectStatus.textContent, /^Nothing has come back/);
+  state = "not_connected";
+  await t.finishBankConnect(false);
+  assert.equal(hidden.bankConnectOther, false);
+  await t.openBankConnect(null, false, true);
+  assert.deepEqual(asked.at(-1), ["start", { kind: "investments" }]);
+  await t.finishBankConnect(true);
+  assert.equal(hidden.bankConnectOther, true, "not offered a second time");
+  // The button that starts an investment account is the same sign-in.
+  assert.match(APP, /\$\("investConnectBtn"\)\.onclick = \(\) => openBankConnect\(\);/);
+  assert.doesNotMatch(read("app/index.html") + APP, /bankKindChoice/);
+});
+
+const LOAN = (over = {}) => ({ id: "ba", side: "debt", subtype: "auto", bank_balance: 8000, account_id: "car", ...over });
+
+test("a loan is known by its kind, and goes only where a loan can", () => {
+  for (const [subtype, type] of [["mortgage", "mortgage"], ["auto", "auto_loan"], ["student", "student_loan"], ["home equity", "heloc"], ["home equity loan", "home_equity_loan"], ["line of credit", "personal_line_of_credit"], ["overdraft", "overdraft_line"], ["loan", "personal_loan"], ["other", "personal_loan"]]) {
+    assert.equal(isLoan(LOAN({ subtype })), true, subtype);
+    assert.equal(newAccountType(LOAN({ subtype })), type);
+  }
+  assert.equal(isLoan({ side: "debt", subtype: "credit card" }), false);
+  assert.equal(isLoan({ side: "asset", subtype: "other" }), false);
+  assert.equal(isLoan({ side: "debt", subtype: "constructor" }), false);
+  const here = [{ id: "card", type: "credit", linked_liability_id: "1" }, { id: "home", type: "mortgage", linked_liability_id: "2" }, { id: "gone", type: "auto_loan", linked_liability_id: "3", archived_at: "x" }, CHK];
+  assert.deepEqual(possibleAccounts(LOAN(), here, []).map((a) => a.id), ["home"]);
+  assert.deepEqual(possibleAccounts({ side: "debt", subtype: "credit card" }, here, []).map((a) => a.id), ["card"]);
+  // One typed in on its own is offered too, or the same loan would be added twice.
+  const debts = [{ id: "2", type: "mortgage" }, { id: "9", type: "loan" }, { id: "8", type: "student_loan" }, { id: "7", type: "credit_card" }];
+  assert.deepEqual(possibleDebts(debts, here).map((d) => d.id), ["9", "8"]);
+  // Every kind it can open is one the app has, and is a debt there.
+  const all = slice(APP, "const ACCOUNT_TYPES = {", "\n};\n");
+  for (const type of ["mortgage", "auto_loan", "student_loan", "heloc", "home_equity_loan", "personal_line_of_credit", "overdraft_line", "bnpl", "personal_loan"]) {
+    assert.match(all, new RegExp(`^\\s+${type}:\\s*\\{[^}]*?kind: "liability"`, "m"), type);
+  }
+  for (const type of ["cd", "hsa", "prepaid_card", "digital_wallet"]) assert.match(all, new RegExp(`^\\s+${type}:\\s*\\{[^}]*kind: "asset"`, "m"), type);
+  assert.equal(newAccountType({ side: "asset", subtype: "hsa" }), "hsa");
+});
+
+// Midday, so the day is the same wherever the tests run.
+const noon = (day) => new Date(`${day}T12:00:00`).toISOString();
+const paid = (over = {}) => ({ kind: "liability_payment", occurred_at: "2026-12-20", created_at: noon("2026-12-20"), liability_id: "l", related_account_id: "car", amount: 300, ...over });
+const loanRead = (day, over = {}) => LOAN({ balance_at: noon(day), ...over });
+
+test("a payment is in the bank's figure once that has gone down, and never before", () => {
+  const drop = (day, time = "12:00") => loanRead("2026-12-23", { balance_dropped_at: day && new Date(`${day}T${time}:00`).toISOString() });
+  assert.equal(paymentReached(drop(null), paid()), false);
+  assert.equal(paymentReached(drop("2026-12-21"), paid()), true);
+  assert.equal(paymentReached(drop("2026-12-19"), paid()), false, "that was an earlier one");
+  // On the same day, whichever came last says which it was.
+  assert.equal(paymentReached(drop("2026-12-20", "09:00"), paid()), false);
+  assert.equal(paymentReached(drop("2026-12-20", "18:00"), paid()), true);
+  // A bill is dated the day it is due and a bank's line the day it left, both of
+  // which can be after the loan was credited.
+  for (const source of ["bank", "bill"]) {
+    assert.equal(paymentReached(drop("2026-12-17"), paid({ source })), true, source);
+    assert.equal(paymentReached(drop("2026-12-16"), paid({ source })), false, source);
+  }
+});
+
+test("a loan is what the bank says, less what has not reached it yet", () => {
+  const to = (b, activity = []) => loanShouldBe({ bankAccount: b, liabilityId: "l", activity });
+  assert.equal(to(loanRead("2026-12-23")), 8000);
+  assert.equal(to(loanRead("2026-12-23", { bank_balance: null })), null, "not said is not zero");
+  assert.equal(to(loanRead("2026-12-23", { bank_balance: -5 })), 0);
+  assert.equal(to(loanRead("2026-12-23", { subtype: "credit card" })), null, "a card is followed by its purchases");
+  assert.equal(to(loanRead("2026-12-23"), [paid(), paid({ related_account_id: null, amount: 200 })]), 7500);
+  assert.equal(to(loanRead("2026-12-23"), [paid({ liability_id: "other", related_account_id: "else" }), paid({ kind: "owed_adjust" })]), 8000);
+  assert.equal(to(loanRead("2026-12-23", { account_id: null }), [paid({ liability_id: "other", related_account_id: null })]), 8000);
+  assert.equal(to(loanRead("2026-12-23", { bank_balance: 7700, balance_dropped_at: noon("2026-12-22") }), [paid()]), 7700, "it has it now");
+  assert.equal(to(loanRead("2026-12-28"), [paid()]), 8000, "a week of reading it and it never came");
+  // Finding: a connection that had stopped was taken as that week passing.
+  assert.equal(to(loanRead("2026-12-21"), [paid()]), 7700, "however long ago that was, if it has not been read since");
+});
+
+test("a loan follows the bank without undoing what was written down since it was read", () => {
+  const to = (b, owed, activity = []) => loanFollows({ bankAccount: b, owed, liabilityId: "l", activity });
+  assert.equal(to(loanRead("2026-12-23"), 8300), 8000);
+  assert.equal(to(loanRead("2026-12-23"), 8000), null, "nothing to change, so nothing is written down");
+  assert.equal(to(loanRead("2026-12-23"), 7700, [paid()]), null, "its figure would undo the payment");
+  assert.equal(to(loanRead("2026-12-23", { bank_balance: 7690, balance_dropped_at: noon("2026-12-22") }), 7700, [paid()]), 7690);
+  const typed = (day, over = {}) => ({ kind: "owed_adjust", liability_id: "l", created_at: noon(day), amount: 50, ...over });
+  assert.equal(to(loanRead("2026-12-23"), 8050, [typed("2026-12-24")]), null, "corrected by hand since");
+  assert.equal(to(loanRead("2026-12-25"), 8050, [typed("2026-12-24")]), 8000, "and read again after that");
+  assert.equal(to(loanRead("2026-12-23"), 8050, [typed("2026-12-24", { source: "bank" })]), 8000, "its own line is not a correction by hand");
+});
+
+test("a drop nobody wrote down is offered when a payment is", () => {
+  const b = loanRead("2026-12-23", { balance_dropped_at: noon("2026-12-21") });
+  const day = (activity, today = "2026-12-23", bank = b) => unexplainedDrop({ bankAccount: bank, liabilityId: "l", activity, today });
+  assert.equal(day([]), "2026-12-21");
+  assert.equal(day([paid()]), null, "that is the one");
+  assert.equal(day([paid({ occurred_at: "2026-11-20" })]), "2026-12-21");
+  assert.equal(day([], "2026-12-30"), null, "too long ago to be this one");
+  assert.equal(day([], "2026-12-23", loanRead("2026-12-23")), null);
+});
+
+// The real app code that writes a loan down, over a small set of books that does
+// what apply_money() does.
+function loanBooks({ bank = {}, owed = 8000, activity = [], fresh = null, status = "active" } = {}) {
+  const b = loanRead("2026-12-23", bank);
+  const books = { debt: { id: "l", name: "Car", balance: owed }, asset: { id: "a1", name: "Checking", value: 5000 }, activity: [...activity] };
+  const seen = { debts: [{ ...books.debt }], activity: [...activity] };
+  if (fresh) { books.debt.balance = fresh.owed; books.activity = fresh.activity; }
+  const wrote = [], tried = [];
+  const env = {
+    isLoan, paymentReached, loanShouldBe, loanFollows, loadsGood: () => true, fmt: (n) => `$${n}`, acctLabel: () => "Oakline Auto Loan", localDateISO: () => "2026-12-23",
+    bankInUse: () => [b, { id: "c", side: "debt", subtype: "credit card", bank_balance: 5, account_id: "card" }], bankConnectionOf: () => ({ institution: "Oakline", status }),
+    bankAccountOf: (x) => ({ id: x.account_id }), debtOfAccount: (id) => (id === "car" ? seen.debts[0] : null), cents: (n) => Math.round(Number(n) * 100) / 100,
+    renderRecentTransactions() {}, renderBankCard() {},
+    loadDebts: async () => { seen.debts = [{ ...books.debt }]; }, loadAccountActivity: async () => { env.setActivity(books.activity); },
+    moneyTx: async (steps) => {
+      tried.push(steps);
+      for (const s of steps.flat().filter(Boolean)) {
+        if (s.op === "update") { if (s.expect.balance !== books.debt.balance) return { error: { message: "money_stale" } }; books.debt.balance = s.set.balance; }
+        if (s.op === "liability") { books.debt.balance += s.delta; assert.ok(books.debt.balance >= 0, "below zero is refused"); }
+        if (s.op === "insert") { books.activity.push({ ...s.row, created_at: noon("2026-12-23") }); wrote.push([s.row.kind, s.row.amount, s.row.description, s.row.source]); }
+      }
+      return {};
+    },
+  };
+  const code = `let accountActivity = ACT;\nconst setActivity = (x) => { accountActivity = x; };\n`
+    + slice(APP, "function debtMove(", "\n}\n") + "\n}\n" + slice(APP, "function activityStep(", "\n}\n") + "\n}\n" + slice(APP, "const loanBankOf =", ";\n") + ";\n"
+    + slice(APP, "function payDebtSteps(", "\n}\n") + "\n}\n" + slice(APP, "async function followLoans() {", "\n}\n") + "\n}\n";
+  const app = evaluate(code, { ...env, ACT: seen.activity, loadAccountActivity: async () => app.setActivity(books.activity) }, ["followLoans", "payDebtSteps", "activityStep", "setActivity"]);
+  const pay = async (size, date, source = null) => {
+    const { error } = await env.moneyTx([...app.payDebtSteps(seen.debts[0], size, date, source), app.activityStep("liability_payment", "Paid", size, date, "chk", "car", "l", null, source)]);
+    assert.equal(error, undefined);
+    await app.followLoans();
+  };
+  return { ...app, pay, books, wrote, tried };
+}
+
+test("a connected loan is set from the bank with a line saying why, and its interest is not added twice", async () => {
+  const one = loanBooks({ owed: 8300 });
+  await one.followLoans();
+  assert.equal(one.books.debt.balance, 8000);
+  assert.deepEqual(one.wrote, [["owed_adjust", -300, "Oakline says $8000 is owed on Oakline Auto Loan", "bank"]]);
+  const stopped = loanBooks({ owed: 8300, status: "needs_sign_in" });
+  await stopped.followLoans();
+  assert.equal(stopped.books.debt.balance, 8300, "a connection that has stopped says nothing");
+  assert.match(slice(APP, "async function autoAccrueLoanInterest() {", "\n}\n"), /if \(debtAccountId && bankReports\(debtAccountId\)\) \{ payments = \[\]; total = 0; capped = false; \}/);
+  const reports = (b) => evaluate(slice(APP, "const bankReports =", ";\n") + ";", { bankInUse: () => [b], isLoan }, ["bankReports"]).bankReports("car");
+  assert.equal(reports(LOAN()), true);
+  assert.equal(reports(LOAN({ bank_balance: null })), false, "a loan the bank gives no figure for still has its interest worked out here");
+  assert.equal(reports({ side: "debt", subtype: "credit card", bank_balance: null, account_id: "car" }), true, "a card's interest comes as one of its purchases");
+  assert.equal(reports({ side: "debt", subtype: "credit card", unread: "ask", account_id: "car" }), false, "unless none of those come");
+});
+
+test("a payment comes off a connected loan once, whichever side is seen first", async () => {
+  // The bank had it already, and the loan had followed.
+  const seenFirst = { bank: { bank_balance: 7600, balance_dropped_at: noon("2026-12-22") }, owed: 7600 };
+  for (const source of ["bank", "bill"]) {
+    const t = loanBooks(seenFirst);
+    await t.pay(400, "2026-12-21", source);
+    assert.equal(t.books.debt.balance, 7600, source);
+    assert.deepEqual(t.wrote.map((w) => [w[0], w[1]]), [["owed_adjust", 400], ["liability_payment", 400]], "every record still adds up to the balance");
+  }
+  // Paid off: the last payment can still be saved.
+  const last = loanBooks({ bank: { bank_balance: 0, balance_dropped_at: noon("2026-12-22") }, owed: 0 });
+  await last.pay(400, "2026-12-21", "bank");
+  assert.equal(last.books.debt.balance, 0);
+  // The bank has not had it yet.
+  const early = loanBooks();
+  await early.pay(400, "2026-12-23");
+  assert.equal(early.books.debt.balance, 7600);
+  // Not connected at all: as it always was.
+  const plain = loanBooks({ bank: { bank_balance: null } });
+  await plain.pay(400, "2026-12-21", "bank");
+  assert.equal(plain.books.debt.balance, 7600);
+  // Every place that pays a debt down goes through it.
+  assert.equal(APP.split("payDebtSteps(").length - 1, 4);
+  assert.doesNotMatch(APP, /debtMove\((?:toDebt|debt), -(?:size|pay|amount)\)(?!\];|,\n  \];)/);
+});
+
+test("a laptop left open does not undo a payment made on a phone", async () => {
+  const t = loanBooks({ owed: 8000, fresh: { owed: 7500, activity: [paid({ amount: 500, occurred_at: "2026-12-23", created_at: noon("2026-12-23") })] } });
+  await t.followLoans();
+  assert.equal(t.books.debt.balance, 7500);
+  assert.deepEqual([t.wrote, t.tried], [[], []], "it read the books again first, so there was nothing to try");
+  // And one made in the moment between is refused by the database.
+  assert.match(slice(APP, "async function followLoans() {", "\n}\n"), /set: \{ balance: to \}, expect: \{ balance: debt\.balance \}/);
+});
+
+test("a loan connected just after paying it keeps the payment", () => {
+  const should = (activity) => evaluate(slice(APP, "function bankBalanceShouldBe(", "\n}\n") + "\n}\n", {
+    isLoan, loanShouldBe, expectedBalance: () => assert.fail("a loan has no purchases"), debtOfAccount: () => ({ id: "l" }), accountActivity: activity, bankList: () => ({}),
+  }, ["bankBalanceShouldBe"]).bankBalanceShouldBe(loanRead("2026-12-23"));
+  assert.equal(should([paid({ occurred_at: "2026-12-22", amount: 400 })]), 7600);
+  assert.equal(should([]), 8000);
+});
+
+test("an account whose list has not come is asked about again, and keeps what was typed in", () => {
+  const inv = (over) => ({ side: "invest", bank_balance: 900, holdings: [], ...over });
+  assert.equal(onlyTotal(inv()), true);
+  assert.equal(onlyTotal(inv({ holdings: null })), true, "never given a list at all: the same");
+  assert.equal(onlyTotal(inv({ bank_balance: 0 })), false, "empty and worth nothing is an empty account");
+  assert.equal(onlyTotal(inv({ holdings: [H()] })), false);
+  assert.deepEqual([inv(), inv({ holdings: null }), inv({ holdings: [H()] }), { side: "debt" }].map(listComing), [true, true, false, false]);
+  assert.deepEqual(holdingsCheck({ bank_balance: 100, holdings: [H({ value: null, name: "No price" })] }).left.map((h) => h.name), ["No price"]);
+  // The one line a total was kept as is nobody's typing, connected or not.
+  const line = { name: "Everything in this account", bank_ref: null, price_symbol: null };
+  assert.deepEqual([line, { ...line, bank_ref: "whole" }, { ...line, name: "My fund" }, { ...line, price_symbol: "ZZA" }].map(isTypedIn), [false, false, true, true]);
+  assert.deepEqual(typedInOnly(inv({ holdings: [H()] }), [line]), [], "so it is not named as something being taken away");
+});
+
+test("a list that has stopped coming is said, with the day it is from", () => {
+  const b = { holdings_at: noon("2026-12-16") };
+  assert.equal(listSince(b, noon("2026-12-23")), "2026-12-16");
+  assert.equal(listSince(b, noon("2026-12-16")), null);
+  assert.equal(listSince({ holdings_at: null }, noon("2026-12-23")), null);
+  const says = (b, assets) => evaluate(slice(APP, "function bankInvestmentSays(", "\n}\n") + "\n}\n", {
+    bankAssetOf: () => ({ id: "p" }), holdingsCheck, onlyTotal, isTypedIn, listSince, esc: String, fmt: String, nameList: String, investLabel: () => "Roth", shortDay: String, assets,
+    bankConnectionOf: () => ({ institution: "Oakline", last_synced_at: noon("2026-12-23") }), bankKeeperOf: () => (assets.some((a) => a.bank_ref) ? {} : undefined),
+  }, ["bankInvestmentSays"]).bankInvestmentSays({ side: "invest", bank_balance: 900, holdings: [H({ value: 900 })], holdings_at: noon("2026-12-23"), ...b }, () => "");
+  const held = [{ parent_asset_id: "p", bank_ref: "s1", name: "ZZA" }], line = [{ parent_asset_id: "p", bank_ref: "whole", name: "Everything in this account" }], typed = [{ parent_asset_id: "p", name: "ZZT", price_symbol: "ZZT" }];
+  assert.match(says({}, held).says, /^Keeps Roth up to date/);
+  assert.equal(says({}, held).off, "");
+  const old = says({ holdings_at: noon("2026-12-16") }, held);
+  assert.match(old.says, /^Goes into Roth/);
+  assert.match(old.off, /Oakline has not said what is in it since 2026-12-16/);
+  assert.match(says({ holdings: null, holdings_at: null, unread: "ask" }, line).off, /needs your OK before it shares what is in it\. Press Add an account/);
+  assert.match(says({ holdings: null, holdings_at: null, unread: "none" }, typed).off, /doesn't share what is in it, only what it is worth\. What you typed in stays\./);
+  assert.match(says({ holdings: null, holdings_at: null }, line).off, /has only sent the total so far/);
+  assert.match(APP, /since \? `last read from /, "and on the Investments page");
+});
+
+test("adding an account counts what an account already here now shares", async () => {
+  const code = slice(APP, "async function finishBankAdd(say) {", "\n}\n") + "\n}\n";
+  const run = async ({ states = ["done"], after = {} }) => {
+    const said = [], did = [];
+    const box = { accounts: [{ id: "card", connection_id: "c", bank_ref: "card", side: "debt", unread: "ask", account_id: "x" }] };
+    let n = 0;
+    await evaluate(`let bankLinking = LINK;\n${code.replaceAll("bankAccounts", "box.accounts")}`, {
+      LINK: { id: "c", had: new Set(["card"]), asking: ["card"] }, box, bankConnectOpen: () => true, setTimeout: (fn) => fn(), bankStillReading: () => false,
+      bankApi: async () => { const state = states[Math.min(n++, states.length - 1)]; if (state === "done") box.accounts = [{ ...box.accounts[0], ...after }]; return { data: { state, shared: ["card"] } }; },
+      loadBanks: async () => {}, settleBankMatches: async () => {}, loadBankHoldings: async () => did.push("holdings"), bankAccountOf: () => ({}), setToBankBalance: async (b) => did.push(`balance ${b.id}`),
+      loadAssets: async () => {}, loadDebts: async () => {}, renderRecentTransactions() {}, renderBanks() {}, closeModal: () => did.push("closed"), bankUnmatched: () => [], openBankMatch() {}, bankAccountName: (b) => b.id, nameList: String, toast: (x) => said.push(x),
+    }, ["finishBankAdd"]).finishBankAdd((x) => said.push(x));
+    return { said: said.at(-1), did, asked: n };
+  };
+  assert.deepEqual(await run({ after: { unread: null } }), { said: "Everything in card can be read now", did: ["holdings", "balance card", "closed"], asked: 1 });
+  assert.equal((await run({ states: ["getting_ready", "getting_ready", "getting_ready", "getting_ready", "done"], after: { unread: null } })).asked, 5, "its purchases take a while the first time");
+  assert.match((await run({})).said, /^No new account has come through yet/);
+});
+
+test("100 changes only what it says in the functions it replaces, and keeps them running as the person", () => {
+  const sql = read("supabase/100_connected_loans_and_totals.sql"), before = read("supabase/99_bank_investments.sql");
+  const fn = (text, name) => text.slice(text.indexOf(`create or replace function public.${name}(`), text.indexOf(`revoke all on function public.${name}(`));
+  const changed = (name, from, to) => { const old = new Set(fn(from, name).split("\n")); return fn(to, name).split("\n").filter((l) => l.trim() && !/^\s*--/.test(l) && !old.has(l)); };
+  assert.ok(changed("bank_apply_holdings", before, sql).every((l) => /not found then return 0|coalesce\(src\.holdings|src\.holdings is null|Everything in this account|is distinct from 'whole'|= item\.symbol\)$/.test(l)));
+  assert.ok(changed("bank_apply_holdings", sql, before).every((l) => /src\.holdings|src\.bank_balance|<> 'whole'|= item\.symbol\)\)/.test(l)));
+  assert.ok(changed("bank_sync_store", before, sql).every((l) => /unread|opened|holdings is null|balance_dropped_at/.test(l)));
+  assert.ok(changed("bank_sync_store", sql, before).every((l) => /holdings|b\.started_on - 7/.test(l)), "nothing else went");
+  assert.doesNotMatch(sql, /security definer/i);
+  assert.equal(sql.match(/^revoke all on function/gm).length, 2);
 });
 
 test("99 changes only what it says in the functions it replaces", () => {

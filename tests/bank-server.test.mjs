@@ -107,7 +107,8 @@ test("connecting stores the key sealed, and no answer ever carries it", async ()
   const start = await ask("start");
   assert.equal(start.body.url, "https://secure.plaid.com/hl/1");
   const sent = calls.find((c) => c.path === "/link/token/create").body;
-  assert.deepEqual(sent.products, ["transactions"], "anything but transactions could do more than read");
+  assert.deepEqual([sent.products, sent.optional_products], [["transactions"], ["investments"]], "anything but these could do more than read, or cost money");
+  assert.equal(sent.account_filters, undefined, "naming some kinds of account leaves out the rest, so one company would need two connections");
   assert.equal(sent.hosted_link.completion_redirect_uri, "https://app.example/bank-done.html");
   assert.doesNotMatch(JSON.stringify(sent), /user-a|@/, "the bank service was told who this is");
   const done = await ask("finish", { id: start.body.id });
@@ -169,11 +170,12 @@ test("a check reads every page, keeps only finished US dollar purchases, and say
   const tx = (id, over = {}) => ({ transaction_id: id, account_id: "acc", amount: 12.5, date: "2031-03-04", authorized_date: "2031-03-02", name: "SHOP 1", merchant_name: "Shop", pending: false, iso_currency_code: "USD", personal_finance_category: { primary: "FOOD_AND_DRINK", detailed: "FOOD_AND_DRINK_COFFEE" }, ...over });
   const pages = [
     { added: [tx("a"), tx("b", { pending: true }), tx("eur", { iso_currency_code: "EUR" })], modified: [], removed: [], next_cursor: "c1", has_more: true,
-      accounts: [{ account_id: "acc", type: "credit", subtype: "credit card", name: "Card", mask: "1234", balances: { current: 40, iso_currency_code: "USD" } }, { account_id: "inv", type: "investment", balances: {} }] },
+      accounts: [{ account_id: "acc", type: "credit", subtype: "credit card", name: "Card", mask: "1234", balances: { current: 40, iso_currency_code: "USD" } }, { account_id: "odd", type: "other", balances: {} }] },
     { added: [tx("c")], modified: [tx("a", { amount: 14 })], removed: [{ transaction_id: "z" }, { transaction_id: "c" }], next_cursor: "c2", has_more: false, accounts: [], transactions_update_status: "HISTORICAL_UPDATE_COMPLETE" },
   ];
   let i = 0;
   plaid["/transactions/sync"] = () => pages[i++];
+  plaid["/accounts/get"] = () => ({ accounts: [] });
   const r = await ask("sync", { id: row.id });
   assert.deepEqual(r.body, { state: "done", waiting: 3, shared: null });
   const stored = calls.find((c) => c.path.endsWith("bank_sync_store")).body;
@@ -182,7 +184,7 @@ test("a check reads every page, keeps only finished US dollar purchases, and say
   assert.equal(stored.p_pending, 1);
   assert.deepEqual(stored.p_changed, [{ bank_ref: "a", account: "acc", posted_on: "2031-03-04", bought_on: "2031-03-02", name: "SHOP 1", merchant: "Shop", amount: 14, category: "FOOD_AND_DRINK_COFFEE" }]);
   assert.deepEqual(stored.p_removed, ["z", "c"]);
-  assert.deepEqual(stored.p_accounts, [{ bank_ref: "acc", name: "Card", mask: "1234", side: "debt", subtype: "credit card", currency: "USD", balance: 40 }]);
+  assert.deepEqual(stored.p_accounts, [{ bank_ref: "acc", name: "Card", mask: "1234", side: "debt", subtype: "credit card", currency: "USD", balance: 40, unread: null }]);
   // The next check carries on from the place this one got to, and says so.
   row.sync_cursor = "c2";
   plaid["/transactions/sync"] = (asked) => { assert.equal(asked.cursor, "c2"); return { accounts: [], added: [], modified: [], removed: [], next_cursor: "c3", has_more: false }; };
@@ -194,9 +196,10 @@ test("every account the person shared is stored, used lately or not", async () =
   const acct = (id, type, current) => ({ account_id: id, type, name: id, balances: { current, iso_currency_code: "USD" } });
   const tx = (id, account_id) => ({ transaction_id: id, account_id, amount: 5, date: "2031-03-04", name: "SHOP", pending: false, iso_currency_code: "USD" });
   const page = (over) => ({ added: [], modified: [], removed: [], next_cursor: "c", has_more: false, accounts: [], transactions_update_status: "HISTORICAL_UPDATE_COMPLETE", ...over });
-  const read = async (pages, everything) => {
+  const read = async (pages, everything, cursor = null) => {
     reset();
     const row = await connect();
+    row.sync_cursor = cursor;
     let i = 0;
     plaid["/transactions/sync"] = () => pages[i++];
     plaid["/accounts/get"] = everything;
@@ -208,35 +211,62 @@ test("every account the person shared is stored, used lately or not", async () =
   // Plaid names only the accounts with something on that page.
   const pages = [page({ added: [tx("1", "chk")], accounts: [acct("chk", "depository", 10)], has_more: true }), page({ added: [tx("2", "sav")], accounts: [acct("sav", "depository", 20)] })];
   assert.deepEqual(await read(pages, () => ({ accounts: [acct("chk", "depository", 11), acct("sav", "depository", 20), acct("card", "credit", 0)] })),
-    { state: "done", asked: 1, accounts: [["chk", 11], ["sav", 20], ["card", 0]], changed: ["chk", "sav"] }, "the unused card too, and today's balance");
-  // Failing to get the full list still keeps every purchase and its account.
-  assert.deepEqual(await read(pages, plaidError("INTERNAL_SERVER_ERROR", 500)),
+    { state: "done", asked: 1, accounts: [["chk", 10], ["sav", 20], ["card", 0]], changed: ["chk", "sav"] }, "the unused card too, and the balance read last");
+  // Failing to get the full list still keeps every purchase and its account,
+  // except the first time, when what is left out would never be noticed.
+  assert.deepEqual(await read(pages, plaidError("INTERNAL_SERVER_ERROR", 500)), { state: undefined, asked: 1, accounts: undefined, changed: undefined });
+  assert.deepEqual(await read(pages, plaidError("INTERNAL_SERVER_ERROR", 500), "c0"),
     { state: "done", asked: 1, accounts: [["chk", 10], ["sav", 20]], changed: ["chk", "sav"] });
-  assert.equal((await read([page({ transactions_update_status: "NOT_READY" })], () => ({ accounts: [] }))).asked, 0);
+  // An empty answer is not "no accounts": the purchases are still asked for.
+  assert.deepEqual((await read(pages, () => ({ accounts: [] }))).changed, ["chk", "sav"]);
 });
 
-test("adding an account uses the connection already there, and asks to choose accounts only then", async () => {
+test("adding an account of any kind uses the connection already there, and asks to choose accounts only then", quiet(async () => {
   reset();
   const row = await connect();
-  const sent = async (body) => { calls = []; await ask("start", body); return calls.find((c) => c.path === "/link/token/create").body; };
+  const sent = async (body) => { calls = []; await ask("start", body); return calls.filter((c) => c.path === "/link/token/create").at(-1).body; };
   const add = await sent({ id: row.id, pick: true });
   assert.equal(add.access_token, ACCESS);
   assert.deepEqual(add.update, { account_selection_enabled: true });
-  assert.deepEqual(add.account_filters.credit, { account_subtypes: ["credit card"] });
+  assert.equal(add.account_filters, undefined, "it would hide every other kind of account");
   assert.equal(add.products, undefined, "Plaid refuses products on a connection already made");
   const again = await sent({ id: row.id });
   assert.equal(again.update, undefined);
-  assert.equal(again.account_filters, undefined, "Plaid refuses it without the choice of accounts");
+  // One connected for its card alone never agreed to share investments, so that
+  // is asked for as well, but only what is missing.
+  const more = async (products, over = {}) => {
+    plaid["/accounts/get"] = () => ({ accounts: [], item: { products, ...over } });
+    return (await sent({ id: row.id, pick: true })).additional_consented_products;
+  };
+  assert.deepEqual(await more(["transactions"]), ["investments"]);
+  assert.deepEqual(await more(["investments"]), ["transactions"]);
+  assert.equal(await more(["transactions"], { consented_products: ["investments"] }), undefined);
+  assert.deepEqual(await more([]), ["transactions", "investments"], "not known is never nothing missing");
+  // Nor is a check that failed: one that passes is for trying again, and one
+  // that needs a new sign-in is asked for both, since that is what comes next.
+  plaid["/accounts/get"] = plaidError("INTERNAL_SERVER_ERROR", 500);
+  assert.equal((await ask("start", { id: row.id, pick: true })).status, 503);
+  plaid["/accounts/get"] = plaidError("ITEM_LOGIN_REQUIRED");
+  assert.deepEqual((await sent({ id: row.id, pick: true })).additional_consented_products, ["transactions", "investments"]);
+  // A company that offers no investments refuses the extra: asked without it.
+  plaid["/link/token/create"] = (b) => { if (b.additional_consented_products) throw { code: "INVALID_PRODUCT", status: 400 }; return { link_token: "l", hosted_link_url: "https://secure.plaid.com/hl/2" }; };
+  assert.equal(await more(["transactions"]), undefined);
+  assert.equal((await ask("start", { id: row.id, pick: true })).body.url, "https://secure.plaid.com/hl/2");
   assert.equal(db.bank_connections.length, 1, "no second connection");
   // What is shared today comes back, so an account unticked by mistake is seen.
   plaid["/accounts/get"] = () => ({ accounts: [{ account_id: "card", type: "credit", balances: { current: 1 } }] });
   assert.deepEqual((await ask("sync", { id: row.id })).body.shared, ["card"]);
   plaid["/accounts/get"] = plaidError("INTERNAL_SERVER_ERROR", 500);
+  // Nothing has been read from this one before, so what there is to read is not
+  // known. Going on said the settings were wrong, or left accounts out.
+  assert.deepEqual([(await ask("sync", { id: row.id })).status, (await ask("sync", { id: row.id })).body.error], [503, "busy"]);
+  row.sync_cursor = "c0";
   assert.equal((await ask("sync", { id: row.id })).body.shared, null, "not known is not nothing");
-});
+}));
 
 const INV = (id, over = {}) => ({ account_id: id, type: "investment", subtype: "brokerage", name: "Individual", mask: "77", balances: { current: 900, iso_currency_code: "USD" }, ...over });
 const stored = () => calls.filter((c) => c.path.endsWith("bank_sync_store")).at(-1).body;
+// The way round for a company where all the person has is investments.
 async function connectInvestments() {
   const { body } = await ask("start", { kind: "investments" });
   const asked = calls.find((c) => c.path === "/link/token/create").body;
@@ -245,12 +275,11 @@ async function connectInvestments() {
   return { row: db.bank_connections[0], asked };
 }
 
-test("connecting investments asks for them first, and for purchases only if there are any", async () => {
+test("where all there is is investments, they are asked for first, and purchases only if there are any", async () => {
   reset();
   const { row, asked } = await connectInvestments();
   assert.deepEqual([asked.products, asked.optional_products], [["investments"], ["transactions"]]);
   assert.equal(asked.account_filters, undefined, "naming some kinds of account would leave out the rest");
-  assert.equal(row.kind, "investments");
   // Only a retirement plan behind it: asking for purchases would be refused.
   plaid["/accounts/get"] = () => ({ accounts: [INV("k", { subtype: "401k" })], item: { products: ["investments"] } });
   plaid["/transactions/sync"] = plaidError("PRODUCTS_NOT_SUPPORTED");
@@ -293,7 +322,8 @@ test("a holding comes through as what it is, and nothing is guessed", async () =
   assert.deepEqual([got.rsu.quantity, got.rsu.value, got.rsu.cost], [25, 500, 100], "shares not vested yet are not theirs");
   assert.deepEqual([got.eur.currency, got.coin.currency], ["EUR", "other"]);
   assert.equal(got.priced.value, 200);
-  assert.ok(!("novalue" in got) && !("closed" in got));
+  assert.equal(got.novalue.value, null, "kept so the app can say it is there");
+  assert.ok(!("closed" in got));
 });
 
 test("holdings that can't be read are not an empty account", quiet(async () => {
@@ -305,18 +335,108 @@ test("holdings that can't be read are not an empty account", quiet(async () => {
   plaid["/investments/holdings/get"] = plaidError("INTERNAL_SERVER_ERROR", 500);
   assert.equal((await ask("sync", { id: row.id })).status, 503);
   assert.ok(!calls.some((c) => c.path.endsWith("bank_sync_store")));
+  // Not for ever: ten minutes on, the account is kept without its list.
+  plaid["/investments/holdings/get"] = plaidError("PRODUCT_NOT_READY");
+  row.created_at = new Date(Date.now() - 11 * 60_000).toISOString();
+  assert.equal((await ask("sync", { id: row.id })).body.state, "done");
+  assert.equal(stored().p_accounts[0].holdings, null);
   plaid["/investments/holdings/get"] = plaidError("ITEM_LOGIN_REQUIRED");
   assert.equal((await ask("sync", { id: row.id })).body.state, "needs_sign_in");
 }));
 
-test("an investment account seen in a bank's sign-in is left out, since its holdings were never asked for", async () => {
+const CARD = { account_id: "card", type: "credit", subtype: "credit card", name: "Card", balances: { current: 40, iso_currency_code: "USD" } };
+const LOAN = { account_id: "car", type: "loan", subtype: "auto", name: "Auto Loan", balances: { current: 8000, iso_currency_code: "USD" } };
+const buys = (...accounts) => ({ accounts: [CARD], modified: [], removed: [], next_cursor: "c1", has_more: false, transactions_update_status: "HISTORICAL_UPDATE_COMPLETE",
+  added: accounts.map((account_id, i) => ({ transaction_id: `t${i}`, account_id, amount: 9, date: "2031-03-04", iso_currency_code: "USD" })) });
+
+test("one connection reads a card, investments and a loan together", async () => {
   reset();
   const row = await connect();
-  plaid["/accounts/get"] = () => ({ accounts: [INV("i"), { account_id: "chk", type: "depository", subtype: "checking", balances: { current: 5 } }] });
-  await ask("sync", { id: row.id });
-  assert.deepEqual(stored().p_accounts.map((a) => a.bank_ref), ["chk"]);
-  assert.equal(row.kind, "bank");
+  plaid["/accounts/get"] = () => ({ accounts: [CARD, INV("i"), LOAN], item: { products: ["transactions", "investments"] } });
+  plaid["/investments/holdings/get"] = () => ({ accounts: [INV("i")], holdings: [{ account_id: "i", security_id: "s", quantity: 2, institution_value: 90, iso_currency_code: "USD" }], securities: [{ security_id: "s", type: "equity", ticker_symbol: "ZZA" }] });
+  // A loan's own lines are left out: its balance is what the app follows, and a
+  // payment made from a connected account is read there.
+  plaid["/transactions/sync"] = () => buys("card", "car");
+  const r = await ask("sync", { id: row.id });
+  assert.deepEqual(r.body.shared, ["card", "i", "car"]);
+  assert.deepEqual(stored().p_accounts.map((a) => [a.bank_ref, a.side, a.subtype, a.holdings?.length ?? null]), [["card", "debt", "credit card", null], ["i", "invest", "brokerage", 1], ["car", "debt", "auto", null]]);
+  assert.deepEqual(stored().p_changed.map((c) => c.account), ["card"]);
+  assert.equal(db.bank_connections.length, 1);
 });
+
+test("one part that can't be read never holds up the rest for good", quiet(async () => {
+  reset();
+  const row = await connect();
+  const read = async () => { calls = []; const r = await ask("sync", { id: row.id }); return [r.status, r.body.state, calls.some((c) => c.path.endsWith("bank_sync_store")) ? stored().p_changed.length : null]; };
+  plaid["/accounts/get"] = () => ({ accounts: [CARD, INV("i")], item: { products: ["transactions", "investments"] } });
+  plaid["/transactions/sync"] = () => buys("card");
+  plaid["/investments/holdings/get"] = plaidError("PRODUCT_NOT_READY");
+  assert.deepEqual(await read(), [200, "getting_ready", null], "a first read waits for both");
+  row.sync_cursor = "c0";
+  assert.deepEqual(await read(), [200, "done", 1], "later, the purchases come without the holdings");
+  assert.equal(stored().p_accounts.find((a) => a.bank_ref === "i").holdings, null, "and the list is not known, not empty");
+  for (const code of ["INTERNAL_SERVER_ERROR", "ADDITIONAL_CONSENT_REQUIRED"]) {
+    plaid["/investments/holdings/get"] = plaidError(code);
+    assert.deepEqual(await read(), [200, "done", 1], code);
+  }
+  plaid["/investments/holdings/get"] = plaidError("ITEM_LOGIN_REQUIRED");
+  assert.deepEqual(await read(), [200, "needs_sign_in", null], "except a sign-in, which only the person can do");
+  row.status = "active";
+  // The other way round: purchases it never agreed to give don't stop holdings,
+  // and purchases it did agree to give are never quietly skipped.
+  plaid["/investments/holdings/get"] = () => ({ accounts: [INV("i")], holdings: [], securities: [] });
+  plaid["/transactions/sync"] = plaidError("PRODUCTS_NOT_SUPPORTED");
+  assert.equal((await read())[1], undefined);
+  plaid["/accounts/get"] = () => ({ accounts: [CARD, INV("i")] });
+  assert.equal((await read())[1], undefined, "what it agreed to is not known, so nothing is skipped");
+  plaid["/accounts/get"] = () => ({ accounts: [CARD, INV("i")], item: { products: ["investments"], consented_products: ["transactions"] } });
+  assert.deepEqual(await read(), [200, "done", 0]);
+}));
+
+test("a connection that shares only a loan is asked for nothing but what is owed", async () => {
+  reset();
+  const row = await connect();
+  plaid["/accounts/get"] = () => ({ accounts: [LOAN], item: { products: ["transactions"] } });
+  assert.equal((await ask("sync", { id: row.id })).body.state, "done");
+  assert.ok(!calls.some((c) => ["/transactions/sync", "/investments/holdings/get"].includes(c.path)));
+  assert.deepEqual(stored().p_accounts.map((a) => [a.bank_ref, a.balance]), [["car", 8000]]);
+});
+
+test("a loan is read when the investments beside it can't be", quiet(async () => {
+  reset();
+  const row = await connect();
+  plaid["/accounts/get"] = () => ({ accounts: [LOAN, INV("i")], item: { products: ["investments"] } });
+  plaid["/investments/holdings/get"] = plaidError("INSTITUTION_DOWN");
+  assert.equal((await ask("sync", { id: row.id })).body.state, "done");
+  assert.deepEqual(stored().p_accounts.map((a) => [a.bank_ref, a.balance, a.holdings]), [["car", 8000, undefined], ["i", 900, null]]);
+}));
+
+test("what an account can't share is said: never asked for, or not offered", quiet(async () => {
+  reset();
+  const row = await connect();
+  const unread = async () => { calls = []; const r = await ask("sync", { id: row.id }); assert.equal(r.body.state, "done"); return Object.fromEntries(stored().p_accounts.map((a) => [a.bank_ref, a.unread])); };
+  const share = (item) => { plaid["/accounts/get"] = () => ({ accounts: [CARD, LOAN, INV("i")], item }); };
+  plaid["/investments/holdings/get"] = () => ({ accounts: [INV("i")], holdings: [], securities: [] });
+  plaid["/transactions/sync"] = () => buys("card");
+  share({ products: ["transactions", "investments"] });
+  assert.deepEqual(await unread(), { card: null, car: null, i: null });
+  share({ products: ["investments"] });
+  assert.deepEqual(await unread(), { card: "ask", car: null, i: null }, "a loan has nothing more to share");
+  share({ products: ["investments"], consented_products: ["transactions"] });
+  for (const [code, why] of [["ADDITIONAL_CONSENT_REQUIRED", "ask"], ["PRODUCTS_NOT_SUPPORTED", "none"]]) {
+    plaid["/transactions/sync"] = plaidError(code);
+    plaid["/investments/holdings/get"] = plaidError(code);
+    assert.deepEqual(await unread(), { card: why, car: null, i: why }, code);
+  }
+  // Also where the investments are all there is.
+  plaid["/accounts/get"] = () => ({ accounts: [INV("i")], item: { products: ["investments"] } });
+  assert.deepEqual(await unread(), { i: "none" });
+  // A failure that passes says nothing about what is shared.
+  share({ products: ["transactions", "investments"] });
+  plaid["/transactions/sync"] = () => buys("card");
+  plaid["/investments/holdings/get"] = plaidError("INTERNAL_SERVER_ERROR", 500);
+  assert.deepEqual(await unread(), { card: null, car: null, i: null });
+}));
 
 test("an account with hundreds of holdings keeps its total", () => {
   const many = Array.from({ length: 500 }, (_, i) => ({ ref: `r${i}`, value: i + 1, cost: 1, quantity: 1, currency: "USD" }));
@@ -327,6 +447,10 @@ test("an account with hundreds of holdings keeps its total", () => {
   assert.equal(few.find((h) => h.ref === "rest").cost, 301);
   assert.ok(few.some((h) => h.ref === "owed"));
   assert.equal(fewEnough(many.slice(0, 200)).length, 200);
+  // One that came with no value must not take the small ones down with it.
+  const odd = fewEnough([...many, { ref: "none", value: null, cost: 1, quantity: 1, currency: "USD" }]);
+  assert.equal(total(odd), total(many));
+  assert.ok(odd.some((h) => h.ref === "none"), "and is still there to be named");
 });
 
 test("pages that shift while being read are read again from the start", async () => {

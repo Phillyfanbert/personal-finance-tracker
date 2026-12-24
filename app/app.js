@@ -4657,7 +4657,7 @@ $("adjustSetBtn").onclick = async () => {
   if (refusal) { flagField("adjustNewBalance"); return toast(refusal, "error"); }
   const result = await setAssetBalance(asset, newValue, adjustingAccountId);
   if (result.error) { flagField("adjustNewBalance"); return toast(result.error, "error"); }
-  if (!result.changed) { closeAssetAdjust(); return toast("That is already the balance"); }
+  if (!result.changed) { sameBalanceTyped(adjustingAccountId); closeAssetAdjust(); return toast("That is already the balance"); }
   await loadAssets(); renderRecentTransactions(); closeAssetAdjust(); toast("Balance updated");
 };
 
@@ -5188,6 +5188,7 @@ $("debtOwedSetConfirm").onclick = async () => {
   if (result.error) { flagField("debtOwedSet"); return toast(result.error, "error"); }
   await loadDebts();
   renderRecentTransactions();
+  if (!result.changed) sameBalanceTyped(accounts.find((a) => a.linked_liability_id === debt.id)?.id);
   closeDebtBalanceForm();
   toast(result.changed ? "Amount owed updated" : "That is already what you owe");
 };
@@ -14959,8 +14960,11 @@ function bankAccountHtml(b, list) {
     says = `Goes into ${esc(acctLabel(account))}. ${change("Change")}`;
     // Purchases first: "doesn't say what you owe" alone was read as the
     // connection not bringing anything in.
-    if (b.bank_balance == null) off = `<p class="text-sm">New purchases and payments come in by themselves. The one thing ${esc(bankConnectionOf(b)?.institution || "your bank")} doesn't send is ${b.side === "debt" ? "the total you owe" : "the total in it"}, so ${bankNeedsBalance().includes(b) ? "type that in once and they keep it up to date" : "that goes by what you typed in and everything since"}.</p>
-      <button type="button" class="secondary btn-sm" data-bank-type="${esc(b.id)}" aria-label="Type in ${b.side === "debt" ? "what you owe on" : "what is in"} ${esc(acctLabel(account))}">${b.side === "debt" ? "Type in what you owe" : "Type in the balance"}</button>`;
+    if (b.bank_balance == null) {
+      const typed = !bankNeedsBalance().includes(b);
+      off = `<p class="text-sm">New purchases and payments come in by themselves. The one thing ${esc(bankConnectionOf(b)?.institution || "your bank")} doesn't send is ${b.side === "debt" ? "the total you owe" : "the total in it"}, so ${typed ? `that goes by what you typed in and everything since. To correct it, tap the ${b.side === "debt" ? "card" : "account"} on the Overview tab` : "type that in once and they keep it up to date"}.</p>
+        ${typed ? "" : `<button type="button" class="secondary btn-sm" data-bank-type="${esc(b.id)}" aria-label="Type in ${b.side === "debt" ? "what you owe on" : "what is in"} ${esc(acctLabel(account))}">${b.side === "debt" ? "Type in what you owe" : "Type in the balance"}</button>`}`;
+    }
     const should = bankBalanceShouldBe(b, list);
     const has = accountCurrentBalance(account);
     if (should != null && cents(should - has)) {
@@ -15594,11 +15598,21 @@ function typeBankBalance(b) {
   if (debt) openDebtBalanceForm(debt.id, "owed");
   else if (account) openAssetAdjust(account.id);
 }
-// Matched, with no balance from the bank, and never typed in either.
+// Matched, with no balance from the bank, and not typed in since. A payment the
+// bank sent is not someone typing, and a figure from before it was matched says
+// nothing about what the bank has sent since.
+const bankTypedKey = (b) => `bankTyped:${b.id}:${b.started_on || ""}`;
 const bankNeedsBalance = () => bankInUse().filter((b) => {
   const account = b.side !== "invest" && b.bank_balance == null && bankAccountOf(b);
-  return account && !accountActivity.some((a) => (a.kind === "owed_adjust" || a.kind === "asset_adjust") && a.account_id === account.id);
+  return account && !prefGet(bankTypedKey(b)) && !accountActivity.some((a) => (a.kind === "owed_adjust" || a.kind === "asset_adjust")
+    && a.account_id === account.id && a.source !== "bank" && a.occurred_at >= (b.started_on || ""));
 });
+// Typing the figure already here (a card paid off, at $0) changes nothing and so
+// writes nothing down. It still answers the question.
+function sameBalanceTyped(accountId) {
+  for (const b of bankInUse()) if (b.account_id === accountId && b.bank_balance == null) prefSet(bankTypedKey(b), "1");
+  renderBanks();
+}
 
 async function useBankBalance(id) {
   const problem = await setToBankBalance(bankAccounts.find((b) => b.id === id));

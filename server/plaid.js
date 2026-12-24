@@ -242,8 +242,9 @@ async function fetchHoldings(env, key, others) {
   try {
     const data = await call(env, "/investments/holdings/get", { access_token: key });
     const securities = new Map((data.securities || []).map((s) => [s.security_id, s]));
-    for (const a of data.accounts || []) if (sideOf(a) === "invest") lists.set(a.account_id, []);
-    for (const h of data.holdings || []) lists.get(h.account_id)?.push(holding(h, securities.get(h.security_id)));
+    const plans = new Set();
+    for (const a of data.accounts || []) if (sideOf(a) === "invest") { lists.set(a.account_id, []); if (VESTS.test(a.subtype || "")) plans.add(a.account_id); }
+    for (const h of data.holdings || []) lists.get(h.account_id)?.push(holding(h, securities.get(h.security_id), plans.has(h.account_id)));
   } catch (err) {
     if (err.code === "PRODUCT_NOT_READY") return { lists: null };
     if (err.code === "NO_INVESTMENT_ACCOUNTS") return { lists };
@@ -257,13 +258,18 @@ async function fetchHoldings(env, key, others) {
 const KIND = { equity: "stock", etf: "fund", "mutual fund": "fund", "fixed income": "bond", cash: "cash", cryptocurrency: "crypto", derivative: "option" };
 const number = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 
+// Accounts an employer puts shares in, where "none vested" can be true. In any
+// other a company saying 0 has no such thing as vesting, and believing it would
+// throw away everything in the account.
+const VESTS = /401|403|457|stock plan|profit sharing|pension|thrift|retirement|keogh/i;
+
 // One position. Shares not vested yet are not the person's, so only the vested
 // part counts, with the same share of what was paid.
-function holding(h, s = {}) {
+function holding(h, s = {}, vests = false) {
   let quantity = number(h.quantity), value = number(h.institution_value), cost = number(h.cost_basis);
   if (value == null && quantity != null && number(h.institution_price) != null) value = quantity * Number(h.institution_price);
   const vested = number(h.vested_quantity);
-  if (vested != null && quantity > 0 && vested < quantity) {
+  if (vested != null && quantity > 0 && vested < quantity && (vested > 0 || vests)) {
     if (cost != null) cost *= vested / quantity;
     if (value != null) value = number(h.vested_value) ?? value * (vested / quantity);
     quantity = vested;

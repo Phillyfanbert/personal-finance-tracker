@@ -29,13 +29,13 @@ export const TOUR_STEPS = {
       target: "logView",
       diagram: "helpDiagramLog",
       title: "Welcome",
-      body: "This app keeps track of your money: what you spend, what you have, and what you owe. Nothing here is shared with anyone, and nothing happens automatically to your real bank accounts, you are just keeping a record. This page is called Log, and here is what is on it, top to bottom.",
+      body: "This app keeps track of your money: what you spend, what you have, and what you owe. Nobody else who uses it can see yours, and it can never move your real money. This page is called Log, and here is what is on it, top to bottom.",
       placement: "center",
     },
     {
       target: "nav",
       title: "The four pages",
-      body: "Log is the one you are on: your day-to-day money, including bills. Plan is for deciding what happens next: a spending limit, the order to clear what you owe, and where your balance is heading. Reports turns what you have entered into charts. Investments shows how the stock market is doing, and any money you have invested. Whichever page you leave off on is the one you come back to. A blue dot beside a name means something on that page is new or needs a look.",
+      body: "Log is the one you are on: your day-to-day money, including bills. Plan is for deciding what happens next: a spending limit, money to put aside for something big, and where your balance is heading. Reports turns what you have entered into charts. Investments shows how the stock market is doing, and any money you have invested. Whichever page you leave off on is the one you come back to. A blue dot beside a name means something on that page is new or needs a look.",
       placement: "bottom",
     },
     {
@@ -100,7 +100,7 @@ export const TOUR_STEPS = {
       target: "incomeSourcesCard",
       subtab: "logSubIncome",
       title: "Telling the app about your pay",
-      body: "Add your paycheck once: how much, how often it arrives (weekly, every two weeks, twice a month, monthly, or one time only), which account it lands in, and when it is next due. After that the app adds it for you each time, so you do not have to remember.",
+      body: "Add your paycheck once: how much, how often it arrives (weekly, every two weeks, twice a month, monthly, or one time only), which account it lands in, and when it is next due. After that the app adds it for you each time, so you do not have to remember. If that account is connected, the deposit comes from your bank instead, so it is never counted twice.",
       placement: "top",
     },
     {
@@ -114,7 +114,7 @@ export const TOUR_STEPS = {
       target: "netWorthCard",
       subtab: "logSubOverview",
       title: "Net worth, in plain terms",
-      body: "Net worth is just everything you have, minus everything you owe. If you have $500 in the bank and owe $200 on a card, your net worth is $300. It can be a negative number, which is normal and very common, especially with student loans. This updates itself from what you enter below. Once a month, press Check balances to compare each figure with your bank and correct any that have drifted.",
+      body: "Net worth is just everything you have, minus everything you owe. If you have $500 in the bank and owe $200 on a card, your net worth is $300. It can be a negative number, which is normal and very common, especially with student loans. This updates itself from everything listed below it. Once a month, press Check balances to compare each figure with your bank and correct any that have drifted.",
       placement: "top",
     },
     {
@@ -144,7 +144,7 @@ export const TOUR_STEPS = {
       target: "planView",
       diagram: "helpDiagramPlan",
       title: "Planning ahead",
-      body: "The other pages record what already happened. This one is about what happens next: a limit you want to stick to, the order to pay off what you owe, and where your balance is heading. Nothing here moves any of your money on its own. It only does the arithmetic and shows you.",
+      body: "The other pages record what already happened. This one is about what happens next: a limit you want to stick to, money to put aside for something big, and where your balance is heading. Nothing here moves any of your money on its own. It only does the arithmetic and shows you.",
       placement: "center",
     },
     {
@@ -174,7 +174,7 @@ export const TOUR_STEPS = {
     {
       target: "helpPlanBtn",
       title: "More on this page",
-      body: "Help explains each of these three in more detail, and you can replay this walkthrough from there any time.",
+      body: "Help explains each card in more detail, and you can replay this walkthrough from there any time.",
       placement: "bottom",
     },
   ],
@@ -195,14 +195,20 @@ export const TOUR_STEPS = {
     },
     {
       target: "monthSel",
-      title: "Pick a month",
-      body: "Most of this page shows whichever month you choose here, so you can look back at any point. A few things at the bottom always describe right now instead, because they are about your current balances rather than a past month.",
+      title: "Pick a month, or a whole year",
+      body: "Most of this page shows whichever month you choose here, so you can look back at any point. Press Year to see a whole year added up instead. The three charts at the bottom do not follow it, because they show how things have moved over time.",
       placement: "bottom",
     },
     {
       target: "reportTotals",
       title: "The three totals",
       body: "What you spent in the month you picked, how much of that was subscriptions, and a third that changes with what you have recorded: what a normal month costs you, or what you have left over after paying for everything once the app knows about any money coming in. The small line underneath always says how many months it is based on, so a figure resting on very little is obvious.",
+      placement: "bottom",
+    },
+    {
+      target: "insightsCard",
+      title: "A report for each month",
+      body: "On the evening of a month's last day, the app writes that month up for you: what you spent, the biggest category, and anything that stood out. Every figure is counted from your own records. Only the suggestion at the end is written by an AI model.",
       placement: "bottom",
     },
     {
@@ -218,6 +224,12 @@ export const TOUR_STEPS = {
       placement: "top",
     },
     {
+      target: "breakdownCard",
+      title: "Where it went",
+      body: "The same spending as a picture. The buttons on this card switch between what it went on, which account it came from, and how you paid.",
+      placement: "top",
+    },
+    {
       target: "budgetActualCard",
       title: "How a past month went",
       body: "The Budgets card on the Plan page is always about the month you are in. This one looks back: pick any month above and it shows what you actually spent against the limits you had set at the time. It uses that month's own limits, not the ones you have now, so raising a limit today never makes a past month look better than it was. Pick a whole year and it adds up the months that were recorded, and tells you how many that was. A month from before you started budgeting has no record, and says so rather than guessing.",
@@ -225,8 +237,8 @@ export const TOUR_STEPS = {
     },
     {
       target: "trendCard",
-      title: "The charts",
-      body: "Where your money goes, which you can switch between by type, by account and by how you paid. Then what came in against what went out over the last six months, one account's balance over time, and your net worth over time. The last three ignore the month picker on purpose. They are about the whole run of your history, not one month.",
+      title: "How things have moved",
+      body: "What came in against what went out over the last six months. Under it, one account's balance over time, and your net worth over time. These three ignore the month picker on purpose. They are about the whole run of your history, not one month.",
       placement: "top",
     },
     {
@@ -267,7 +279,7 @@ export const TOUR_STEPS = {
       target: "marketOverviewCard",
       subtab: "investTabMarket",
       title: "The market today",
-      body: "How the big parts of the US stock market did today. Under it are the companies you track, and the largest moves anywhere in the market. Tapping any company name on this page opens a chart of its price.",
+      body: "How the big parts of the US stock market did today. Under it are the companies you track, and the day's biggest moves among about 500 large US companies. Tap a company you own or track to see a chart of its price.",
       placement: "bottom",
     },
     {
@@ -297,7 +309,7 @@ export const TOUR_STEPS = {
       target: "investHoldingsCard",
       subtab: "investTabPortfolio",
       title: "What you own",
-      body: "One row per thing you own, under the account holding it: its short name, what it is worth now, a small picture of the last month, and how much it moved today. Tap a row to see what you have made or lost on it. Drag a row by its handle, or tap the handle and use the arrow keys, to change the order you see them in. In an account with a yearly limit on what you can put in, like an IRA, buying something counts towards that limit on its own and the app stops you going over it. Something you already owned only counts if you say the money went in this year. What you have sold, and how much more a retirement account can take this year, appear under this card once there is something to show.",
+      body: "One row per thing you own, under the account holding it: what it is worth now, a small picture of the last month, how much it moved today, and what you have made or lost on it. An account you have connected fills this in by itself. Tap a name for a chart of its price. To change the order, drag a row by its handle, or tap the handle and use the arrow keys. What you have sold, how much more a retirement account can take this year, and a target mix you can set appear under this card once there is something to show.",
       placement: "bottom",
     },
     {

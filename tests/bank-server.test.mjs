@@ -326,6 +326,19 @@ test("a holding comes through as what it is, and nothing is guessed", async () =
   assert.ok(!("closed" in got));
 });
 
+test("an ordinary account said to have nothing vested still has its shares", async () => {
+  reset();
+  const { row } = await connectInvestments();
+  const accounts = [INV("roth", { subtype: "roth" }), INV("brk", { subtype: "brokerage" }), INV("plan", { subtype: "stock plan" })];
+  plaid["/accounts/get"] = () => ({ accounts, item: { products: ["investments"] } });
+  plaid["/investments/holdings/get"] = () => ({
+    accounts, holdings: accounts.map((a) => ({ account_id: a.account_id, security_id: "s", quantity: 10, vested_quantity: 0, vested_value: 0, institution_price: 20, institution_value: 200, cost_basis: 150, iso_currency_code: "USD" })),
+    securities: [{ security_id: "s", type: "equity", ticker_symbol: "ZZA", name: "s name", is_cash_equivalent: false }],
+  });
+  await ask("sync", { id: row.id });
+  assert.deepEqual(stored().p_accounts.map((a) => [a.bank_ref, a.holdings.map((h) => [h.quantity, h.value, h.cost])]), [["roth", [[10, 200, 150]]], ["brk", [[10, 200, 150]]], ["plan", []]]);
+});
+
 test("holdings that can't be read are not an empty account", quiet(async () => {
   reset();
   const { row } = await connectInvestments();

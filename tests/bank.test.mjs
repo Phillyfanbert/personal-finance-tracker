@@ -946,3 +946,22 @@ test("a bank account's last digits are said once", () => {
   assert.equal(bankAccountName({ name: null, mask: "1234" }), "Account ending 1234");
   assert.equal(bankAccountName({ name: "Savings", mask: null }), "Savings");
 });
+
+test("a card whose bank gives no balance asks for it once, until someone has typed it", () => {
+  const card = { id: "b1", side: "debt", bank_balance: null, account_id: "visa", started_on: "2031-03-10" };
+  const prefs = {};
+  const make = (activity, over = {}) => evaluate(slice(APP, "const bankTypedKey =", "function sameBalanceTyped") + slice(APP, "function sameBalanceTyped", "\n}\n") + "\n}\n", {
+    bankInUse: () => [{ ...card, ...over }], bankAccountOf: (b) => ({ id: b.account_id }), accountActivity: activity, prefGet: (k) => prefs[k], prefSet: (k, v) => { prefs[k] = v; }, renderBanks() {},
+  }, ["bankNeedsBalance", "sameBalanceTyped"]);
+  const asks = (activity, over) => make(activity, over).bankNeedsBalance().length === 1;
+  const row = (over) => ({ kind: "owed_adjust", account_id: "visa", occurred_at: "2031-03-10", source: null, ...over });
+  assert.equal(asks([]), true);
+  assert.equal(asks([row()]), false);
+  assert.equal(asks([row({ source: "bank" })]), true, "a payment from the bank is not someone typing");
+  assert.equal(asks([row({ occurred_at: "2031-02-01" })]), true, "a figure from before it was matched");
+  assert.equal(asks([row({ account_id: "other" })]), true);
+  assert.equal(asks([], { bank_balance: 0 }), false, "the bank does say");
+  make([]).sameBalanceTyped("visa");
+  assert.equal(asks([]), false, "typing the figure already there counts");
+  assert.equal(asks([], { started_on: "2031-05-01" }), true, "but not for a later connection");
+});

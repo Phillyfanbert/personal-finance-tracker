@@ -108,7 +108,7 @@ const INTERVAL_BUCKETS = [
   { cycle: "annual", label: "year", days: 365, tolerance: 15 },
 ];
 
-function matchInterval(gaps) {
+export function matchInterval(gaps) {
   return INTERVAL_BUCKETS.find((b) => gaps.every((g) => Math.abs(g - b.days) <= b.tolerance)) || null;
 }
 

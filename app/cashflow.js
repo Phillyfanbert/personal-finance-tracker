@@ -58,6 +58,12 @@ export function forecastCashFlow(account, currentBalance, subscriptions, incomeS
     if (!sub.is_active || !sub.next_renewal || sub.account_id !== account.id) continue;
     let renewal = sub.next_renewal;
     let occurrences = 0;
+    // Past its date and not in from the bank yet, so it is still to leave.
+    if (sub.awaited && renewal <= todayStr) {
+      const tomorrow = new Date(today);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      add(localDateISO(tomorrow), sign * -Number(sub.amount));
+    }
     while (renewal <= horizonStr && occurrences < MAX_OCCURRENCES) {
       add(renewal, sign * -Number(sub.amount));
       const next = advanceRenewal(renewal, sub.billing_cycle);

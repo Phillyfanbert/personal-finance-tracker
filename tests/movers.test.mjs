@@ -132,7 +132,7 @@ test("the evening job finds no movers itself, and says so when the list has stop
 
 test("the server asks between the close and the next open, once a trading day, and hourly until it works", () => {
   const SYNC = read("tools/sync-server.sh");
-  const code = slice(SYNC, 'MOVERS_DONE="$RUN_DIR/.movers-done-on"', "# The monthly report (monthly-report.js)");
+  const code = slice(SYNC, 'MOVERS_DONE="$RUN_DIR/.movers-done-for"', "# The monthly report (monthly-report.js)");
   const dir = mkdtempSync(join(tmpdir(), "sync-"));
   writeFileSync(join(dir, ".env.deal-agent"), "");
   const go = (clock, exit) => {

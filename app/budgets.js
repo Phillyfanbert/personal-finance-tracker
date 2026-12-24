@@ -284,7 +284,10 @@ export function safeToSpend(statuses, subscriptions, fundsMonthly = 0, today = n
   // still charged on 28 November, and reading the stored date alone left
   // that out and overstated what was safe to spend. Stepped with the real
   // date function, so it lands on the day the loop itself would.
+  // A bill a connected bank records (`awaited`) is the one kind that can be past
+  // its date and still to come: the charge has not been saved from the bank yet.
   const nextCharge = (s) => {
+    if (s.awaited && s.next_renewal <= todayStr) return todayStr;
     let date = s.next_renewal;
     for (let i = 0; date <= todayStr && i < 600; i++) {
       const next = advanceRenewal(date, s.billing_cycle);

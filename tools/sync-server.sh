@@ -218,7 +218,10 @@ run_reconcile_if_due() {
 # hour in all, so it runs once each trading day between 17:00 New York time and
 # 09:00 the next morning, before those prices start being about the next day. Once
 # the day is stored nothing more is asked, and until then it is tried hourly.
-MOVERS_DONE="$RUN_DIR/.movers-done-on"
+# (Not .movers-done-on: the scan before this one left that behind each morning,
+# naming the day it ran rather than the evening the list is for, and reading it
+# skipped the first evening.)
+MOVERS_DONE="$RUN_DIR/.movers-done-for"
 MOVERS_TRIED="$RUN_DIR/.movers-tried"
 run_movers_if_due() {
   local now day hour evening

@@ -15,6 +15,7 @@
 
 import { categorize, matchRules, CATEGORIES } from "./categorize.js";
 import { localDateISO } from "./dates.js";
+import { loanBillFor } from "./bills.js";
 
 const cents = (n) => Math.round(Number(n) * 100);
 const dayNumber = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000;
@@ -157,7 +158,7 @@ const isWaiting = (row) => row.status === "new"
 //   passed    earlier rows with nothing to add (payments, transfers, interest)
 //   changes   something already dealt with that the bank has since changed
 //   all       every one of the above that is waiting, for expectedBalance()
-export function sortBankRows({ rows, bankAccounts, accounts, expenses, activity, userRules = {} }) {
+export function sortBankRows({ rows, bankAccounts, accounts, expenses, activity, userRules = {}, bills = [] }) {
   const bankById = new Map(bankAccounts.map((b) => [b.id, b]));
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const usable = (r) => {
@@ -201,6 +202,16 @@ export function sortBankRows({ rows, bankAccounts, accounts, expenses, activity,
     const end = items.find((o) => o.history && o.account.id !== i.account.id && cents(o.amount) === -cents(i.amount)
       && daysApart(o.row.posted_on, i.row.posted_on) <= SAME_TRANSFER_DAYS);
     if (end) i.otherDone = end.account.id;
+  }
+
+  // A payment one of the person's bills makes to a loan is that, whatever the
+  // bank calls it: filed under housing it would never lower what is owed.
+  for (const i of items) {
+    if (i.match || i.maybe || i.history || i.other || i.otherDone || joined.has(i) || i.side !== "asset" || !(i.amount > 0)) continue;
+    const bill = loanBillFor({ accountId: i.account.id, amount: i.amount, text: `${i.row.merchant || ""} ${i.row.name || ""}`, code: i.row.bank_category }, bills);
+    if (!bill) continue;
+    i.kind = "moved";
+    i.other = accounts.find((a) => !a.archived_at && a.linked_liability_id === bill.pays_liability_id)?.id ?? debtOnItsOwn(bill.pays_liability_id);
   }
 
   for (const i of items) if (i.kind === "moved" && !i.other && !i.otherDone) i.other = likelyOther(i, accounts);
@@ -366,6 +377,15 @@ export function otherAccounts(item, accounts) {
     && (item.amount > 0 ? a.linked_asset_id || a.linked_liability_id : a.linked_asset_id));
 }
 
+// A debt with no account of its own (a loan typed in under Things you owe), as
+// a place money can go. Its value in the box says it is a debt, not an account.
+export const debtOnItsOwn = (id) => `debt:${id}`;
+export function debtsOnTheirOwn(item, accounts, debts) {
+  if (!(item.amount > 0) || item.side !== "asset") return [];
+  const linked = new Set(accounts.map((a) => a.linked_liability_id).filter(Boolean));
+  return debts.filter((d) => !linked.has(d.id));
+}
+
 // What the list suggests for one row, as the value its box holds. Empty when
 // it could as easily be a purchase already typed in: that one is asked about.
 export function defaultChoice(item) {
@@ -388,7 +408,7 @@ export function choicesFor(item) {
   const other = [];
   if (back && item.side === "asset") other.push({ value: "income", label: "Money received" });
   if (!item.history) {
-    if (back || item.side === "asset") other.push({ value: "moved", label: item.side === "debt" ? "Payment to this card" : back ? "Moved from another account" : "Moved to another account, or paid a card" });
+    if (back || item.side === "asset") other.push({ value: "moved", label: item.side === "debt" ? "Payment to this card" : back ? "Moved from another account" : "Moved to another account, or paid a card or loan" });
     if (item.kind === "interest") other.push({ value: "interest", label: "Interest" });
   }
   const cats = CATEGORIES.map((c) => ({ value: `cat:${c}`, label: c }));

@@ -225,7 +225,7 @@ function steps(item, pick, { rows = [item.row], expenses = [] } = {}) {
     accounts, assets, debts, bankRows: rows, allExpenses: expenses, crypto: { randomUUID: () => "new-id" }, localDateISO: () => "2031-03-11",
     overdraftAllowance: () => 0, CREDIT_LIMIT_LIABILITY_TYPES: new Set(["credit_card"]), fmt: (x) => `$${x}`,
     acctLabel: (a) => `${a.bank_name} ${a.name}`, isImported: (r) => r.source === "import",
-    bankInUse: () => [], isLoan, paymentReached, bankConnectionOf: () => undefined,
+    bankInUse: () => [], isLoan, paymentReached, bankConnectionOf: () => undefined, debtOnItsOwn: (id) => `debt:${id}`,
   };
   return evaluate(money, scope, ["bankItemSteps"]).bankItemSteps(item, pick)?.filter(Boolean);
 }
@@ -795,7 +795,7 @@ test("a payment comes off a connected loan once, whichever side is seen first", 
   await plain.pay(400, "2026-12-21", "bank");
   assert.equal(plain.books.debt.balance, 7600);
   // Every place that pays a debt down goes through it.
-  assert.equal(APP.split("payDebtSteps(").length - 1, 4);
+  assert.equal(APP.split("payDebtSteps(").length - 1, 5);
   assert.doesNotMatch(APP, /debtMove\((?:toDebt|debt), -(?:size|pay|amount)\)(?!\];|,\n  \];)/);
 });
 

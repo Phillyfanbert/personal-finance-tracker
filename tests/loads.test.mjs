@@ -89,7 +89,7 @@ test("Safe to spend shows no figure when something it takes off never loaded", (
     classList: { add() { els[id].hidden = true; }, remove() { els[id].hidden = false; }, toggle(_c, on) { els[id].hidden = on; } } });
   const { renderSafeToSpend, noteLoad } = evaluate(
     TRACK + slice(APP, "const SAFE_TO_SPEND_EMPTY = ", "// ---- SINKING FUNDS"),
-    base({ $, sinkingFundMonthlyTotal: () => 0, sinkingFundStatus: () => [], sinkingFunds: [], subscriptions: [], fmt: String,
+    base({ $, sinkingFundMonthlyTotal: () => 0, sinkingFundStatus: () => [], sinkingFunds: [], subscriptions: [], billsForecast: () => [], fmt: String,
       safeToSpend: () => ({ amount: 200, overspent: 0, subscriptionCommitment: 0, sinkingFundCommitment: 0, categories: 1 }) }),
     ["renderSafeToSpend", "noteLoad"]);
   noteLoad("goals", down);

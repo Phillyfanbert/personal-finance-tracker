@@ -107,7 +107,7 @@ export const TOUR_STEPS = {
       target: "addSubBtn",
       subtab: "logSubBills",
       title: "Bills that charge you every month",
-      body: "Under the Bills tab, add anything that takes money on a schedule: a phone plan, streaming, insurance, rent. Tell the app once, with the account it comes out of and the date it is next due, and it records the charge each time, so your balances stay right without you doing anything. Leave the account off and it is only a reminder. If the same payment keeps appearing in what you have written down, the app offers to track it for you.",
+      body: "Under the Bills tab, add anything that takes money on a schedule: a phone plan, streaming, insurance, rent. Tell the app once, with the account it comes out of and the date it is next due, and it records the charge each time, so your balances stay right without you doing anything. On a connected account the bank's own charge is used instead, so nothing is counted twice. Leave the account off and it is only a reminder. A payment that keeps coming back is offered here, ready to add with one tap.",
       placement: "bottom",
     },
     {

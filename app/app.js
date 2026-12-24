@@ -28,13 +28,13 @@ import {
 } from "./export.js";
 import {
   monthlyAmount, totalMonthly, daysUntil, upcomingRenewals, renewalLabel, advanceRenewal,
-  detectRecurringExpenses,
 } from "./subscriptions.js";
 import { advanceIncomeDate, annualIncome, hasAnyIncome, detectRegularIncome } from "./income.js";
 import { INTEREST_BEARING_ASSET_TYPES, interestEligible, interestPayments, nextInterestEstimate, roundRate } from "./savingsInterest.js";
 import { loanInterestEligible, loanInterestAccruals } from "./loanInterest.js";
 import { cardInterestEligible, cardInterestCharges, seedCardMarker } from "./cardInterest.js";
 import { forecastCashFlow } from "./cashflow.js";
+import { followBill, findBills } from "./bills.js";
 import { findDeals, studentUpsell, eligibilityUpsells, matchService, bestFindingPerSubscription } from "./discounts.js";
 import { parseWithGemma, askGemma, warmUpGemma, embedText, QaAdviceRejectedError, QaCutOffError, gemmaJson, plainDashes, buildPortfolioRecapPrompt, knownRecapFigures, generatePortfolioRecap } from "./gemma.js";
 import { ADVICE, ASKS_FOR_FIGURE, periodValues, querySchema, queryPrompt, queryPromptOpening, appReading, checkQuery, runQuery, declineMessage } from "./qaReader.js";
@@ -56,6 +56,7 @@ import {
   sortBankRows, defaultChoice, choicesFor, otherAccounts, possibleAccounts, likelyAccount, newAccountType,
   expectedBalance, bankAlreadyHas, newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck,
   isLoan, possibleDebts, paymentReached, loanShouldBe, loanFollows, unexplainedDrop, onlyTotal, listComing, isTypedIn, listSince, sameElsewhere, couldBe,
+  debtOnItsOwn, debtsOnTheirOwn,
 } from "./bank.js";
 
 const { SUPABASE_URL, SUPABASE_ANON_KEY, GEMMA_ENDPOINT, GEMMA_MODEL, GEMMA_EMBED_MODEL, GEMMA_AUTH_KEY, DEAL_FINDINGS_ENABLED, PRICE_FINDINGS_ENABLED } = window.APP_CONFIG || {};
@@ -8245,7 +8246,7 @@ function renderSafeToSpend(statuses) {
   }
   $("safeToSpendEmpty").innerHTML = SAFE_TO_SPEND_EMPTY;
   const fundsMonthly = sinkingFundMonthlyTotal(sinkingFundStatus(sinkingFunds));
-  const result = safeToSpend(statuses, subscriptions, fundsMonthly);
+  const result = safeToSpend(statuses, billsForecast(), fundsMonthly);
   $("safeToSpendEmpty").classList.toggle("hidden", !!result);
   $("safeToSpendBody").classList.toggle("hidden", !result);
   if (!result) return;
@@ -11804,7 +11805,7 @@ function renderCashFlowForecast() {
     note.textContent = "Add an account on the Log page and this will project its balance forward.";
     return;
   }
-  const points = forecastCashFlow(account, accountCurrentBalance(account), subscriptions, incomeSources, 30);
+  const points = forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), incomeSources, 30);
   const labels = points.map((p) => shortDay(p.date));
   renderLineChart($("forecastChart"), labels, points.map((p) => p.balance),
     { x: dateAxisTitle(points.map((p) => p.date)), y: account.linked_liability_id ? "Amount owed" : "Balance" });
@@ -12127,7 +12128,7 @@ function qaBook(today = new Date()) {
     money, goals, budgets: budgetRows,
     bills: bills.map((b) => ({ id: b.id, label: b.name, amount: Number(b.amount || 0), cycle: b.billing_cycle, monthly: monthlyAmount(b), next: b.next_renewal || null, account: acctName(b.account_id), accountId: b.account_id })),
     income: incomeSources.filter((x) => x.is_active !== false).map((x) => ({ id: x.id, label: x.source, amount: Number(x.amount || 0), cadence: x.cadence, yearly: annualIncome([x]), next: x.next_expected || null, day1: x.semimonthly_day_1, day2: x.semimonthly_day_2, account: acctName(x.account_id), accountId: x.account_id })),
-    safe: safeToSpend(budgetRows, subscriptions, sinkingFundMonthlyTotal(goals), today),
+    safe: safeToSpend(budgetRows, billsForecast(), sinkingFundMonthlyTotal(goals), today),
     holdings: holdings.map((h) => ({
       id: h.asset.id, parentId: h.asset.parent_asset_id, ...named(h.symbol), quantity: h.quantity, price: h.latestPrice, value: h.currentValue,
       cost: h.costBasis, gain: h.gainLoss, gainPct: h.gainLossPct, dayChange: h.dayChange, dayPct: h.dayChangePct,
@@ -12896,7 +12897,40 @@ function payBillTowardDebt(sub, occurredAt) {
 }
 
 
+// A bill charged to an account whose purchases a connected bank reports. The
+// bank's own charge is the record, so the app never writes one down for it.
+const billFromBank = (sub) => !!sub.account_id && bankReports(sub.account_id);
+// Past its date, with the charge not in the records yet.
+const billAwaited = (sub, today = localDateISO()) => !!sub.is_active && !!sub.next_renewal && sub.next_renewal <= today
+  && billFromBank(sub) && !billAutoLogBlocker(sub, accounts);
+// The bills as a forecast has to see them.
+const billsForecast = () => subscriptions.map((s) => (billAwaited(s) ? { ...s, awaited: true } : s));
+
+// Finds each of those bills' real charges, moves its date on and takes the
+// amount that was charged. No money moves here: the charge is already saved.
+async function followBills() {
+  const today = localDateISO();
+  const used = new Set();
+  const mine = subscriptions.filter((s) => billFromBank(s) && !billAutoLogBlocker(s, accounts));
+  let moved = false;
+  for (const sub of mine) {
+    const charges = sub.pays_liability_id
+      ? accountActivity.filter((a) => a.kind === "liability_payment" && a.account_id === sub.account_id && a.liability_id === sub.pays_liability_id)
+        .map((a) => ({ id: a.id, amount: a.amount, date: a.occurred_at, sure: true }))
+      : allExpenses.filter((e) => e.account_id === sub.account_id)
+        .map((e) => ({ id: e.id, amount: e.amount, date: e.occurred_at, text: `${e.merchant || ""} ${e.description || ""}` }));
+    const to = followBill(sub, charges, today, used, mine.filter((s) => s.account_id === sub.account_id));
+    if (!to) continue;
+    const set = { next_renewal: to.date, ...(to.amount == null ? {} : { amount: to.amount }) };
+    // Only from the date read here, so another device doing the same is not undone.
+    const { error } = await moneyTx([{ op: "update", table: "subscriptions", id: sub.id, set, expect: { next_renewal: sub.next_renewal } }], { reloadActivity: false });
+    if (!error) { Object.assign(sub, set); moved = true; }
+  }
+  if (moved) await loadSubscriptions();
+}
+
 async function autoLogDueSubscriptions() {
+  await followBills();
   const today = localDateISO();
   let loggedCount = 0;
   const blockedNames = new Set();
@@ -12910,6 +12944,7 @@ async function autoLogDueSubscriptions() {
     // loop the same way, or it would keep charging an account that is meant
     // to act deleted every time the app loads).
     if (billAutoLogBlocker(sub, accounts)) continue;
+    if (billFromBank(sub)) continue; // followBills() has it
     const account = accounts.find((a) => a.id === sub.account_id);
     const paymentType = account.type;
     const amount = Number(sub.amount);
@@ -13354,20 +13389,22 @@ async function autoAccrueCardInterest() {
 function renderRecurringCandidates() {
   const card = $("recurringCard");
   if (!allExpenses.length && !subscriptions.length) { card.classList.add("hidden"); return; }
-  const candidates = detectRecurringExpenses(allExpenses, subscriptions);
+  const codes = new Map(bankRows.filter((r) => r.expense_id && r.bank_category).map((r) => [r.expense_id, r.bank_category]));
+  // Not before the bills are known, or every one already added is offered.
+  const candidates = loadedOnce.has("bills") ? findBills(allExpenses, subscriptions, codes) : [];
   card.classList.toggle("hidden", candidates.length === 0);
   if (!candidates.length) return;
   $("recurringList").innerHTML = candidates.map((c, i) => `
-    <div class="exp" style="cursor:pointer" data-recur-idx="${i}">
-      <div>
-        <div>${esc(c.merchant)}</div>
-        <div class="meta">${c.occurrenceCount}x, last ${c.lastOccurredAt} · every ${c.cycleLabel}</div>
-      </div>
-      <span class="amt" style="color:var(--accent)">${fmt(c.amount)} · Add →</span>
-    </div>`).join("");
+    <button type="button" class="trip-row" data-recur-idx="${i}">
+      <span style="min-width:0"><span class="trip-name">${esc(c.merchant)}</span><br><span class="meta">${c.occurrenceCount} charges, every ${c.cycleLabel}, last on ${c.lastOccurredAt}${c.varies ? ". The amount changes" : ""}</span></span>
+      <span class="amt" style="color:var(--accent)">${fmt(c.amount)} · Add</span>
+    </button>`).join("");
   document.querySelectorAll("#recurringList [data-recur-idx]").forEach((el) => {
     el.onclick = () => {
       const c = candidates[Number(el.dataset.recurIdx)];
+      // Everything a bill needs is known, so one tap adds it. Without an account
+      // or a next date there is something left to fill in.
+      if (c.accountId && c.next) return addFoundBill(c);
       openSubForm(null);
       $("sName").value = c.merchant;
       $("sAmount").value = c.amount;
@@ -13376,6 +13413,16 @@ function renderRecurringCandidates() {
       $("sCategory").value = c.category || "";
     };
   });
+}
+
+async function addFoundBill(c) {
+  const { error } = await sb.from("subscriptions").insert({
+    name: c.merchant.slice(0, 200), amount: c.amount, category: c.category, billing_cycle: c.suggestedCycle,
+    account_id: c.accountId, next_renewal: c.next, is_active: true,
+  });
+  if (error) return toast(dbMessage(error), "error");
+  await loadSubscriptions();
+  toast(`${c.merchant} added to your bills`);
 }
 
 // ---- DISCOUNT DISCOVERY ----------------------------------------------------
@@ -13562,7 +13609,7 @@ function renderSubscriptions() {
   $("subUpcoming").innerHTML = up.length
     ? up.map((s) => `
       <div class="exp" style="cursor:default">
-        <div><div>${esc(s.name)}</div><div class="meta">${s.next_renewal} · ${renewalLabel(s.days)}${acctName(s.account_id) ? " · " + esc(acctName(s.account_id)) : ""}</div></div>
+        <div><div>${esc(s.name)}</div><div class="meta">${s.next_renewal} · ${billAwaited(s) ? "waiting for your bank" : renewalLabel(s.days)}${acctName(s.account_id) ? " · " + esc(acctName(s.account_id)) : ""}</div></div>
         <span class="amt">${fmt(s.amount)}${s.billing_cycle === "annual" ? "/yr" : "/mo"}</span>
       </div>`).join("")
     : `<p class="muted">None in the next 30 days.</p>`;
@@ -13574,7 +13621,7 @@ function renderSubscriptions() {
       <div class="exp" data-sub="${s.id}" style="${s.is_active ? "" : "opacity:.5"}">
         <div>
           <div>${esc(s.name)}${s.is_essential ? " · Essential" : ""}${s.is_active ? "" : " · (inactive)"}</div>
-          <div class="meta">${s.pays_liability_id ? "Pays down " + esc(debts.find((d) => d.id === s.pays_liability_id)?.name || "a debt") + " · " : (s.category ? esc(s.category) + " · " : "")}${fmt(monthlyAmount(s))}/mo${s.billing_cycle !== "monthly" ? " (" + (BILLING_CYCLE_LABEL[s.billing_cycle] || cap(s.billing_cycle)) + ")" : ""}${s.next_renewal ? " · renews " + s.next_renewal : ""}</div>
+          <div class="meta">${s.pays_liability_id ? "Pays down " + esc(debts.find((d) => d.id === s.pays_liability_id)?.name || "a debt") + " · " : (s.category ? esc(s.category) + " · " : "")}${fmt(monthlyAmount(s))}/mo${s.billing_cycle !== "monthly" ? " (" + (BILLING_CYCLE_LABEL[s.billing_cycle] || cap(s.billing_cycle)) + ")" : ""}${s.next_renewal ? (billAwaited(s) ? ` · due ${s.next_renewal}, waiting for your bank` : " · renews " + s.next_renewal) : ""}${s.is_active && billFromBank(s) && !billAwaited(s) ? " · your bank records it" : ""}</div>
         </div>
         <span class="amt">${fmt(s.amount)}</span>
       </div>`).join("")
@@ -13614,8 +13661,9 @@ function openSubForm(sub) {
   $("sEssential").checked = !!sub?.is_essential;
   $("sNotes").value = sub?.notes ?? "";
   $("deleteSubBtn").classList.toggle("hidden", !sub);
-  // Only makes sense for an existing, currently-active subscription.
-  $("markPaidBtn").classList.toggle("hidden", !sub || !sub.is_active);
+  // Only makes sense for an existing, currently-active subscription, and never
+  // for one the bank records: its real charge would come in as well.
+  $("markPaidBtn").classList.toggle("hidden", !sub || !sub.is_active || billFromBank(sub));
   updateSubAutoLogNote();
   $("subForm").classList.remove("hidden");
   $("subForm").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -13669,6 +13717,8 @@ function updateSubAutoLogNote() {
     text = "";
   } else if (!accountId) {
     text = "With no account chosen this is only a reminder. Nothing is written down as spending when it comes due.";
+  } else if (bankReports(accountId)) {
+    text = `Your bank tells the app what is charged to ${acctName(accountId)}, so nothing is written down until the real charge comes in. Then the amount here follows it${AUTO_LOG_BILLING_CYCLES.includes(cycle) ? ` and the date moves on.${date ? "" : " Add the date it is next due, so the app knows when to look."}` : "."}`;
   } else if (!date) {
     text = "Add the date it is next due, and the app will write the charge down for you each time.";
   } else if (!AUTO_LOG_BILLING_CYCLES.includes(cycle)) {
@@ -14682,7 +14732,7 @@ function payDebtSteps(debt, size, date, source = null) {
     debtMove(debt, -size),
   ];
 }
-const bankList = () => sortBankRows({ rows: bankRows, bankAccounts: bankInUse(), accounts, expenses: allExpenses, activity: accountActivity, userRules });
+const bankList = () => sortBankRows({ rows: bankRows, bankAccounts: bankInUse(), accounts, expenses: allExpenses, activity: accountActivity, userRules, bills: subscriptions });
 
 async function loadBanks() {
   const access = await sb.from("bank_access").select("user_id").limit(1);
@@ -14713,6 +14763,8 @@ async function loadBanks() {
     return;
   }
   renderBanks();
+  // Which bills the bank records can have changed. Not over a list still to come.
+  if (loadsGood(["bills"])) { renderSubscriptions(); renderRecurringCandidates(); }
 }
 
 const BANK_PROBLEMS = {
@@ -15358,7 +15410,8 @@ function bankItemHtml(item) {
     return g.label ? `<optgroup label="${esc(g.label)}">${opts}</optgroup>` : opts;
   }).join("");
   const others = [`<option value="">${item.otherDone ? "Already counted" : "Somewhere not in this app"}</option>`,
-    ...otherAccounts(item, accounts).map((a) => `<option value="${esc(a.id)}"${a.id === other ? " selected" : ""}>${esc(acctLabel(a))}</option>`)].join("");
+    ...otherAccounts(item, accounts).map((a) => `<option value="${esc(a.id)}"${a.id === other ? " selected" : ""}>${esc(acctLabel(a))}</option>`),
+    ...debtsOnTheirOwn(item, accounts, countableDebts()).map((d) => `<option value="${esc(debtOnItsOwn(d.id))}"${debtOnItsOwn(d.id) === other ? " selected" : ""}>${esc(d.name)}</option>`)].join("");
   return `<li class="bank-item">
     <div class="bank-line"><strong>${esc(item.name)}</strong><span class="amt">${back ? "+" : ""}${fmt(Math.abs(item.amount))}</span></div>
     <p class="muted caption">${shortDay(item.date)}, ${esc(acctLabel(item.account))}</p>
@@ -15465,6 +15518,13 @@ function bankItemSteps(item, { choice, other }) {
       ? [log("owed_adjust", `Interest on ${debt.name} (from your bank)`, amount, account.id, null, debt.id), ...asReported([debtMove(debt, amount)]), ...done()]
       : [log("income", `Interest from ${asset.name} (from your bank)`, size), ...asReported([assetMove(asset, size)]), ...done()];
   }
+  // To a loan with no account of its own.
+  const loan = asset && amount > 0 && debts.find((d) => debtOnItsOwn(d.id) === other);
+  if (loan) {
+    return [log("liability_payment", `Paid ${fmt(size)} to ${loan.name} from ${asset.name}`, size, account.id, null, loan.id),
+      ...asReported([assetMove(asset, -size, { floor: spendFloor(asset) }), payDebtSteps(loan, size, date, source)]), ...done()];
+  }
+  if (String(other).startsWith("debt:")) return null; // deleted since the list was drawn
   // Moved. Both rows are settled when the other end came from a bank as well.
   const otherAccount = accounts.find((a) => a.id === other);
   if (!otherAccount) {
@@ -15517,6 +15577,7 @@ async function saveBankItems(items) {
   }
   await Promise.all([loadAssets(), loadDebts(), loadExpenses(), loadAccountActivity(), loadBanks()]);
   await settleBankMatches();
+  if (loadsGood(MONEY_LOADS)) await followBills();
   renderRecentTransactions();
   // One refused only because another device saved it first is not waiting any
   // more, and is no failure.
@@ -16401,11 +16462,11 @@ $("exportPlanBtn").onclick = () => exportPage(
     const statuses = budgetStatus(budgets, sumBy(allExpenses, "category", monthKey()));
     const fundStatuses = sinkingFundStatus(sinkingFunds);
     return planSections({
-      safeToSpend: safeToSpend(statuses, subscriptions, sinkingFundMonthlyTotal(fundStatuses)),
+      safeToSpend: safeToSpend(statuses, billsForecast(), sinkingFundMonthlyTotal(fundStatuses)),
       budgets: statuses,
       split: budgetSplit(statuses, sinkingFundMonthlyTotal(fundStatuses)),
       funds: fundStatuses,
-      forecast: account ? forecastCashFlow(account, accountCurrentBalance(account), subscriptions, incomeSources, 30) : [],
+      forecast: account ? forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), incomeSources, 30) : [],
       forecastAccount: account ? acctLabel(account) : "",
     });
   },

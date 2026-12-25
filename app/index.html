@@ -1114,9 +1114,8 @@
       <div class="totals" id="logTotals">
         <div class="card"><div class="muted" style="font-size:12px">Spent this month</div><div class="big" id="monthTotal">$0</div></div>
         <div class="card"><div class="muted" style="font-size:12px">Entries</div><div class="big" id="monthCount">0</div></div>
-        <!-- What really came in, the same figure as Money in on the Income tab.
-             It was a yearly estimate from the income sources, which read $0
-             for someone whose deposits were all there. -->
+        <!-- What really came in, the same figure as the Income log
+             on the Income tab. -->
         <div class="card"><div class="muted" style="font-size:12px">Income this month</div><div class="big" id="incomeMonth">$0</div></div>
       </div>
 
@@ -1317,6 +1316,14 @@
         <div id="expList" class="scroll-list" style="margin-top:8px"><p class="muted">Loading…</p></div>
       </div>
 
+      <!-- Purchases and nothing else, under the list that mixes everything.
+           The Income log's twin. Drawn by renderExpenseLog(). -->
+      <div class="card" id="expenseLogCard">
+        <h2>Expense log</h2>
+        <p class="muted" id="expenseLogNote" style="margin:var(--sp-1) 0 0"></p>
+        <div id="expenseLogList" class="scroll-list" style="margin-top:var(--sp-2)"><p class="muted">Loading…</p></div>
+      </div>
+
       </div>
 
       <!-- Everything that came in, the mirror of the Spending tab. The figures
@@ -1325,7 +1332,7 @@
       <div id="logSubIncome" class="hidden">
       <div class="card" id="moneyInCard">
         <div class="topbar">
-          <h2>Money in</h2>
+          <h2>Income log</h2>
           <button class="secondary btn-xs" id="moneyInFromIncomeBtn">Money received</button>
         </div>
         <p class="muted caption" id="moneyInMonthLabel" style="margin:var(--sp-2) 0 0"></p>
@@ -1335,60 +1342,6 @@
         <div id="moneyInList" class="scroll-list" style="margin-top:var(--sp-2)"><p class="muted">Loading…</p></div>
       </div>
 
-      <!-- Hidden unless deposits already here have a rhythm (detectRegularIncome,
-           income.js) and nothing below covers them yet. -->
-      <div class="card hidden" id="regularIncomeCard">
-        <h2>Regular pay found</h2>
-        <p class="muted" style="margin:var(--sp-1) 0 var(--sp-2)">These keep arriving on a schedule. Tap one to add it as an income source, already filled in.</p>
-        <div id="regularIncomeList"></div>
-      </div>
-
-      <div class="card" id="incomeSourcesCard">
-        <div class="topbar">
-          <h2>Income sources</h2>
-          <button class="secondary btn-xs" id="addIncomeBtn">+ Add</button>
-        </div>
-        <p class="muted" style="margin:var(--sp-1) 0 0">Pay that arrives on a schedule. The app adds each one when it is due, or leaves it to your bank if that account is connected. Tap one to edit it.</p>
-        <div id="incomeList" style="margin-top:8px"><p class="muted">Loading…</p></div>
-      </div>
-
-      <div class="card hidden" id="incomeForm">
-        <div class="topbar"><h2 id="incomeFormTitle">New income source</h2></div>
-        <label for="incSource">Source (required)</label>
-        <input id="incSource" maxlength="200" placeholder="Employer paycheck" />
-        <div class="row">
-          <div><label for="incAmount">Amount (required)</label><input id="incAmount" type="number" step="0.01" inputmode="decimal" /></div>
-          <div><label for="incCadence">How often it arrives</label>
-            <select id="incCadence"><option value="monthly">Every month</option></select>
-          </div>
-        </div>
-        <!-- Only for semimonthly - two FIXED calendar days per month (e.g.
-             1st & 15th), not a fixed day-count interval the way biweekly
-             is - see app/income.js's own comment for why. -->
-        <div class="row hidden" id="incomeSemimonthlyRow">
-          <div><label for="incSemimonthlyDay1">First pay day (1-31, required)</label><input id="incSemimonthlyDay1" type="number" min="1" max="31" step="1" inputmode="numeric" /></div>
-          <div><label for="incSemimonthlyDay2">Second pay day (1-31, required)</label><input id="incSemimonthlyDay2" type="number" min="1" max="31" step="1" inputmode="numeric" /></div>
-        </div>
-        <div class="row">
-          <div><label for="incNextExpected">Next expected</label><input id="incNextExpected" type="date" /></div>
-          <div><label for="incAccount">Deposited into</label><select id="incAccount"></select></div>
-        </div>
-        <!-- Written live by updateIncomeAutoLogNote(). Not a validation
-             error: a source with no date/account is a legitimate thing to
-             record, it just never adds money on its own. -->
-        <div class="form-note hidden" id="incomeAutoLogNote"></div>
-        <button class="secondary btn-sm hidden" id="incomeUseNextDateBtn" type="button" style="margin-top:var(--sp-2)"></button>
-        <label><input type="checkbox" id="incActive" style="width:auto;margin-right:8px" checked />Active</label>
-        <label for="incNotes">Notes</label>
-        <input id="incNotes" maxlength="2000" placeholder="e.g. every 2 weeks on Fridays" />
-        <div style="height:12px"></div>
-        <div class="row">
-          <button id="saveIncomeBtn">Save</button>
-          <button class="secondary" id="cancelIncomeBtn">Cancel</button>
-        </div>
-        <div style="height:8px"></div>
-        <button class="secondary hidden" id="deleteIncomeBtn" style="color:var(--err)">Delete income source</button>
-      </div>
       </div>
 
       <div id="logSubBills" class="hidden">
@@ -2257,16 +2210,16 @@
         <div class="topbar">
           <div class="card-head">
             <h2>Cash flow forecast</h2>
-            <span class="info-icon" tabindex="0" role="button" data-info="forecastExplainer" title="Where one account is heading over the next 30 days, built only from bills and pay you have already entered. It never guesses your day-to-day spending, so treat the line as the best case rather than a prediction. Pick an account you owe money on and it projects what you would owe instead.">i</span>
+            <span class="info-icon" tabindex="0" role="button" data-info="forecastExplainer" title="Where one account is heading over the next 30 days, built only from your bills and from pay that arrives on a steady schedule. It never guesses your day-to-day spending, so treat the line as the best case rather than a prediction. Pick an account you owe money on and it projects what you would owe instead.">i</span>
           </div>
           <select id="forecastAccountSelect" aria-label="Account to forecast" style="width:auto;font-size:12px"></select>
         </div>
-        <p class="muted explainer hidden" id="forecastExplainer">Where one account is heading over the next 30 days, built only from bills and pay you have already entered. It never guesses your day-to-day spending, so treat the line as the best case rather than a prediction. Pick an account you owe money on and it projects what you would owe instead.</p>
+        <p class="muted explainer hidden" id="forecastExplainer">Where one account is heading over the next 30 days, built only from your bills and from pay that arrives on a steady schedule. It never guesses your day-to-day spending, so treat the line as the best case rather than a prediction. Pick an account you owe money on and it projects what you would owe instead.</p>
         <div class="chartbox short"><canvas id="forecastChart"></canvas></div>
         <!-- Written by renderCashFlowForecast: the wording changes with the
              account, since a rising line means opposite things for money you
              hold and money you owe. -->
-        <p class="muted" id="forecastNote" style="margin:8px 0 0">The next 30 days, using only bills and pay you have already told the app about. It does not try to guess your everyday spending.</p>
+        <p class="muted" id="forecastNote" style="margin:8px 0 0">The next 30 days, using only your bills and pay that arrives on a steady schedule. It does not try to guess your everyday spending.</p>
       </div>
     </div>
 
@@ -2957,26 +2910,14 @@
     </div>
   </div>
 
-  <!-- One-off money in: a side job, a gift, something sold. Money BACK on a
-       purchase is not this - it has its own path off the expense row, so it
-       reduces spending instead of being booked as income.
-       Deliberately NOT a row in `income`. That table holds recurring
-       DEFINITIONS the app auto-logs when they come due, and a one-off has
-       nothing to recur - filing one there leaves a deactivated "source"
-       describing something that was never a source, and credits nothing
-       until the next app load, because autoLogDueIncome() only runs in
-       init().
-
-       This writes the SAME account_activity row autoLogDueIncome() writes
-       when a source falls due, so it needs no new plumbing anywhere: it
-       shows in Recent History, undoActivity()'s existing `income` branch
-       already reverses it, the Log export picks it up under "Other money
-       movements", and it counts in Money in and out and the savings rate.
-
-       Paid into is asset-backed only, the same filter and the same reason
-       as Transfer and incAccount: applyAssetDelta is a silent no-op for an
-       account with no linked_asset_id, so a credit-type account here would
-       toast success and move nothing. -->
+  <!-- Income typed in by hand: cash, a gift, something sold, pay into an account
+       no bank reports on. Money BACK on a purchase is not this: it has its own
+       path off the expense row, so it reduces spending instead.
+       Writes one account_activity row of kind `income`, the same row a deposit
+       saved from a connected bank becomes, so the Income log, Reports, undo and
+       the export all pick it up. Paid into is asset-backed only, the same
+       filter and reason as Transfer: an account with no balance of its own
+       would take the money and show nothing for it. -->
   <!-- Money back on something already bought: a return, a partial refund, a
        reimbursement, a statement credit.
        Stored as a NEGATIVE expense in the same category, never as income.
@@ -3025,7 +2966,7 @@
   <div id="moneyInModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="moneyInTitle">
     <div class="sheet">
       <div class="topbar"><strong id="moneyInTitle">Money received</strong><button class="secondary btn-sm" id="moneyInClose" aria-label="Close">✕</button></div>
-      <p class="muted" style="margin:0 0 8px">Money that came in once, not on a schedule: a side job, a gift, something you sold. If it is money back on something you bought, open that purchase in Recent History instead, so it comes off what you spent rather than counting as money earned. For money that arrives regularly, add it under Income sources instead so the app can log it for you.</p>
+      <p class="muted" style="margin:0 0 8px">Money that came in: pay, cash, a gift, something you sold. If it is money back on something you bought, open that purchase in Recent History instead, so it comes off what you spent rather than counting as income. A connected account doesn't need this, because its deposits come from your bank.</p>
       <div class="row">
         <div><label for="moneyInAmount">Amount (required)</label><input id="moneyInAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
         <div><label for="moneyInDate">Date (required)</label><input id="moneyInDate" type="date" /></div>
@@ -3494,7 +3435,7 @@
 
       <div id="helpContentLog" class="hidden">
         <div class="help-diagram">
-          <svg id="helpDiagramLog" role="group" aria-label="The Log page, card by card, in the order they appear" viewBox="0 0 680 914" xmlns="http://www.w3.org/2000/svg">
+          <svg id="helpDiagramLog" role="group" aria-label="The Log page, card by card, in the order they appear" viewBox="0 0 680 870" xmlns="http://www.w3.org/2000/svg">
             <text x="28" y="24" fill="var(--muted)" font-size="12.5">Spent this month / Entries / Income this month, always shown</text>
             <rect x="10" y="38" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="62" fill="var(--text)" font-size="14">Finish setting up (only when something needs it)</text>
@@ -3507,31 +3448,29 @@
             <text x="40" y="236" fill="var(--text)" font-size="14">Connected accounts (only for people who can use it)</text>
             <rect x="10" y="256" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
             <text x="40" y="280" fill="var(--text)" font-size="14">Recent History</text>
-            <text x="28" y="322" fill="var(--accent)" font-size="13" font-weight="600">Income tab</text>
-            <rect x="10" y="342" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="366" fill="var(--text)" font-size="14">Money in</text>
+            <rect x="10" y="300" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="324" fill="var(--text)" font-size="14">Expense log</text>
+            <text x="28" y="366" fill="var(--accent)" font-size="13" font-weight="600">Income tab</text>
             <rect x="10" y="386" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="410" fill="var(--text)" font-size="14">Regular pay found (only when any is)</text>
-            <rect x="10" y="430" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="454" fill="var(--text)" font-size="14">Income sources</text>
-            <text x="28" y="496" fill="var(--accent)" font-size="13" font-weight="600">Bills tab</text>
+            <text x="40" y="410" fill="var(--text)" font-size="14">Income log</text>
+            <text x="28" y="452" fill="var(--accent)" font-size="13" font-weight="600">Bills tab</text>
+            <rect x="10" y="472" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="496" fill="var(--text)" font-size="14">Recurring expenses found (only when any are detected)</text>
             <rect x="10" y="516" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="540" fill="var(--text)" font-size="14">Recurring expenses found (only when any are detected)</text>
+            <text x="40" y="540" fill="var(--text)" font-size="14">Savings found</text>
             <rect x="10" y="560" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="584" fill="var(--text)" font-size="14">Savings found</text>
+            <text x="40" y="584" fill="var(--text)" font-size="14">Upcoming renewals (30 days)</text>
             <rect x="10" y="604" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="628" fill="var(--text)" font-size="14">Upcoming renewals (30 days)</text>
-            <rect x="10" y="648" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="672" fill="var(--text)" font-size="14">All subscriptions</text>
-            <text x="28" y="714" fill="var(--accent)" font-size="13" font-weight="600">Overview tab</text>
+            <text x="40" y="628" fill="var(--text)" font-size="14">All subscriptions</text>
+            <text x="28" y="670" fill="var(--accent)" font-size="13" font-weight="600">Overview tab</text>
+            <rect x="10" y="690" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
+            <text x="40" y="714" fill="var(--text)" font-size="14">Net worth</text>
             <rect x="10" y="734" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="758" fill="var(--text)" font-size="14">Net worth</text>
+            <text x="40" y="758" fill="var(--text)" font-size="14">Accounts</text>
             <rect x="10" y="778" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="802" fill="var(--text)" font-size="14">Accounts</text>
+            <text x="40" y="802" fill="var(--text)" font-size="14">Things you have</text>
             <rect x="10" y="822" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="846" fill="var(--text)" font-size="14">Things you have</text>
-            <rect x="10" y="866" width="660" height="38" rx="9" fill="var(--panel-2)" stroke="var(--border)"/>
-            <text x="40" y="890" fill="var(--text)" font-size="14">Things you owe</text>
+            <text x="40" y="846" fill="var(--text)" font-size="14">Things you owe</text>
           </svg>
         </div>
         <p class="muted" style="margin:0 0 var(--sp-4)">Four tabs, with the totals always on top and anything left to finish just under them. Spending is what you bought, Income is what came in, Bills is what charges you on a schedule, and Overview is what you have and owe. Tap any row above to jump to it.</p>
@@ -3539,9 +3478,9 @@
         <div class="help-topic" id="helpTopic-finish-setting-up">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-finish-setting-up-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Finish setting up</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-finish-setting-up-body">
-          <p>Shown only when something is set up but cannot run yet: a bill with no account to pay from, pay with nowhere to go, or balances nobody has compared with the bank in a month. A blue dot beside Log says the same from any page, and stays until nothing is left.</p>
+          <p>Shown only when something is set up but cannot run yet: a bill with no account to pay from, or balances nobody has compared with the bank in a month. A blue dot beside Log says the same from any page, and stays until nothing is left.</p>
           <p>Each line has a button that takes you to the fix. <strong>Not now</strong> puts a line away on this device only.</p>
-          <p>If a bill or pay date is already in the past, the form tells you how many it will write down to catch up, and offers the next date instead. Use that if your balance already includes them, or the same money is counted twice.</p>
+          <p>If a bill's date is already in the past, the form tells you how many it will write down to catch up, and offers the next date instead. Use that if your balance already includes them, or the same money is counted twice.</p>
           
           </div>
         </div>
@@ -3588,27 +3527,21 @@
         </div>
 
 
-        <div class="help-topic" id="helpTopic-money-in">
-          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-money-in-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Money in</button></h3>
-          <div class="help-topic-body hidden" id="helpTopic-money-in-body">
+        <div class="help-topic" id="helpTopic-expense-log">
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-expense-log-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Expense log</button></h3>
+          <div class="help-topic-body hidden" id="helpTopic-expense-log-body">
+          <p>Only what you bought, without the payments, transfers and income that Recent History mixes in. Money back on a purchase shows here too, because it lowers what you spent.</p>
+          <p>Tap one to change it. The undo arrow takes it out.</p>
+          </div>
+        </div>
+
+        <div class="help-topic" id="helpTopic-income-log">
+          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-income-log-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Income log</button></h3>
+          <div class="help-topic-body hidden" id="helpTopic-income-log-body">
           <p>Everything that came in: pay, deposits from a connected bank, interest, dividends and anything you add with <strong>Money received</strong>. The figure on top is this month.</p>
+          <p>There is nothing to set up. Once the same pay has come in three times or more on a steady schedule, the forecast on Plan counts on it.</p>
           <p>A refund is not income. It comes off what you spent instead. Money moved between your own accounts is not income either.</p>
           <p>The undo arrow takes a row out again. One that came from your bank goes back to its list, where you can say what it really was.</p>
-          </div>
-        </div>
-
-        <div class="help-topic" id="helpTopic-regular-pay-found">
-          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-regular-pay-found-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Regular pay found</button></h3>
-          <div class="help-topic-body hidden" id="helpTopic-regular-pay-found-body">
-          <p>Shown when the same deposit has arrived three times or more on a steady schedule. Tap it to add it as an income source, and check what it filled in before saving.</p>
-          </div>
-        </div>
-
-        <div class="help-topic" id="helpTopic-income-sources">
-          <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-income-sources-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Income sources</button></h3>
-          <div class="help-topic-body hidden" id="helpTopic-income-sources-body">
-          <p>Money coming in regularly, like a paycheck. The forecast on Plan uses it.</p>
-          <p>The app adds each one when it is due, once it has an account to go into and a next pay day. If your bank is connected to that account, the app adds nothing itself and the real deposit comes from the bank.</p>
           </div>
         </div>
 
@@ -3717,7 +3650,7 @@
         <div class="help-topic" id="helpTopic-export-log">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-export-log-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Export (top right)</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-export-log-body">
-          <p>Saves this page as a spreadsheet: your purchases, money in, other money movements, subscriptions, income sources, accounts and net worth.</p>
+          <p>Saves this page as a spreadsheet: your expense log, income log, other money movements, subscriptions, accounts and net worth.</p>
           <p>It asks which file type first. Spreadsheet (.csv) opens anywhere.</p>
           
           </div>
@@ -3774,7 +3707,7 @@
         <div class="help-topic" id="helpTopic-cash-flow-forecast">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-cash-flow-forecast-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Cash flow forecast</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-cash-flow-forecast-body">
-          <p>Any account projected 30 days ahead, built only from what is actually scheduled: its bills and any income landing in it.</p>
+          <p>Any account projected 30 days ahead, built only from its bills and any regular pay. Pay counts once it has come in three times or more on a steady schedule, at its usual amount.</p>
           <p>For a card or a loan the line means what you would owe, so a rising line is the opposite of good. The caption under the chart says which you are looking at.</p>
           
           </div>

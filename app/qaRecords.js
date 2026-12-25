@@ -67,7 +67,7 @@ const orNamed = (test, re, side) => (e) => test(e) || (e.pool === "money" && VAG
 // before the next is looked for. `one`/`many` are how the answer names it.
 const KINDS = [
   ["bills", /\b(?:(?:bills|subscriptions)(?: ?\/ ?| and | or )(?:bills|subscriptions)|recurring (?:bills?|payments?|charges?|expenses?)|subscriptions?|bills?|memberships?)\b/, (e) => e.pool === "bills", "bill or subscription", "bills and subscriptions"],
-  ["income", /\b(?:income sources?|sources? of income|jobs?|pay ?che(?:ck|que)s?|salary|salaries|wages?|annual income|yearly income)\b/, (e) => e.pool === "income", "income source", "income sources"],
+  ["income", /\b(?:income sources?|sources? of income|jobs?|pay ?che(?:ck|que)s?|salary|salaries|wages?|annual income|yearly income)\b/, (e) => e.pool === "income", "source of regular pay", "sources of regular pay"],
   ["goals", /\b(?:(?:savings?|financial|money) goals?|goals?|sinking funds?)\b/, (e) => e.pool === "goals", "savings goal", "savings goals"],
   ["budgets", /\b(?:budgets?)\b/, (e) => e.pool === "budgets", "budget", "budgets"],
   ["trips", /\b(?:trips?|vacations?|holidays)\b/, (e) => e.pool === "trips", "trip", "trips"],
@@ -337,7 +337,7 @@ function nextOn(date, step, t0) {
   return d || null;
 }
 export const nextBillDate = (b, t0) => (b.next ? nextOn(b.next, (d) => advanceRenewal(d, b.cycle), t0) : null);
-export const nextPayDate = (s, t0) => (s.next ? (s.cadence === "one_time" ? (s.next >= t0 ? s.next : null) : nextOn(s.next, (d) => advanceIncomeDate(d, s.cadence, s.day1, s.day2), t0)) : null);
+export const nextPayDate = (s, t0) => (s.next ? nextOn(s.next, (d) => advanceIncomeDate(d, s.cadence, s.day1, s.day2), t0) : null);
 
 /** The next time a day of the month comes round, today included. */
 export function nextDayOfMonth(day, today = new Date()) {
@@ -478,12 +478,11 @@ const goalsOf = (x) => (x.set.length ? { answer: x.set.length > 1 ? x.set.map(go
 
 function payOf(x, book, per) {
   const rows = x.set.filter((e) => e.pool === "income");
-  if (!rows.length) return { answer: "You have no active income sources recorded.", counted: "The income sources on the Log page." };
-  const steady = rows.filter((s) => s.yearly > 0); const once = rows.length - steady.length;
-  const year = sum(steady, (s) => s.yearly);
+  if (!rows.length) return { answer: "No pay has come in on a steady schedule yet, so there is nothing to work that out from.", counted: "Deposits under the same name, three times or more on a steady schedule." };
+  const year = sum(rows, (s) => s.yearly);
   const each = rows.map((s) => `${s.label} pays ${money(s.amount)} ${CADENCE[s.cadence] || ""}`.trim()).join("; ");
-  const total = steady.length ? ` That is ${per === "month" ? `${money(r2(year / 12))} a month on average, or ${money(year)} a year` : `${money(year)} a year, or ${money(r2(year / 12))} a month on average`}.` : "";
-  return { answer: `${each}.${total}${once && steady.length ? " One-time income is not in that total." : ""}`, counted: "Your active income sources, before anything the app cannot see such as tax." };
+  const total = per === "month" ? `${money(r2(year / 12))} a month on average, or ${money(year)} a year` : `${money(year)} a year, or ${money(r2(year / 12))} a month on average`;
+  return { answer: `${each}. That is ${total}.`, counted: "Pay that has come in three times or more on a steady schedule, at its usual amount." };
 }
 
 function dueOf(x, t0) {
@@ -495,7 +494,8 @@ function dueOf(x, t0) {
   const at = (e) => (e.pool === "bills" ? nextBillDate(e, t0) : e.pool === "income" ? nextPayDate(e, t0) : e.due && e.due >= t0 ? e.due : null);
   const got = rows.map((e) => ({ e, d: at(e) })).filter((r) => r.d).sort((a, b) => a.d.localeCompare(b.d));
   const none = rows.filter((e) => !at(e)).map((e) => e.label);
-  const counted = `The next due ${verb(rows.length, "date", "dates")} recorded for ${capped(rows.map((e) => e.label), 6)}.`;
+  const names = capped(rows.map((e) => e.label), 6);
+  const counted = rows.every((e) => e.pool === "income") ? `When ${names} should come in next, going by the dates so far.` : `The next due ${verb(rows.length, "date", "dates")} recorded for ${names}.`;
   if (!got.length) return { answer: `No upcoming date is recorded for ${capped(none, 6)}.`, counted };
   const what = (r) => (r.e.pool === "money" ? (r.e.minimum ? ` (minimum ${money(r.e.minimum)})` : "") : ` (${money(r.e.amount)})`);
   return { answer: `${got.length === 1 ? `${got[0].e.label} is next ${got[0].e.pool === "income" ? "expected" : "due"} on ${dayLabel(got[0].d)}${what(got[0])}` : got.map((r) => `${r.e.label} on ${dayLabel(r.d)}${what(r)}`).join("; ")}.${none.length ? ` No upcoming date is recorded for ${capped(none, 6)}.` : ""}`, counted };
@@ -685,7 +685,7 @@ const metricFor = (x, w, said) => {
 };
 const extreme = (x, w, said) => { const m = metricFor(x, w, said); return m ? extremeOf(x, m, new RegExp(`^(?:${HI})$`).test(w)) : null; };
 const bills = (c) => ({ set: c.all.filter((e) => e.pool === "bills"), key: "bills", one: "bill or subscription", many: "bills and subscriptions" });
-const pays = (c) => ({ set: c.all.filter((e) => e.pool === "income"), key: "income", one: "income source", many: "income sources" });
+const pays = (c) => ({ set: c.all.filter((e) => e.pool === "income"), key: "income", one: "source of regular pay", many: "sources of regular pay" });
 const goals = (c) => ({ set: c.all.filter((e) => e.pool === "goals"), key: "goals", one: "savings goal", many: "savings goals" });
 const debtsX = (c) => ({ set: c.all.filter((e) => e.pool === "money" && owed(e) && e.value > 0), key: "debts", one: "debt", many: "debts" });
 const reader = (c, measure) => {
@@ -1002,7 +1002,7 @@ function overview(c) {
   const cost = bills(c).set.length ? billsCost(c, bills(c)) : null;
   if (cost) parts.push(cost.answer);
   if (pays(c).set.length) parts.push(payOf(pays(c), c.book).answer);
-  return { answer: joined(parts), counted: "What you own and owe now, your active bills and your income sources." };
+  return { answer: joined(parts), counted: "What you own and owe now, your active bills and your regular pay." };
 }
 function budgetTotal(x) {
   if (!x.set.length) return { answer: "You have no budgets set.", counted: "The budgets on the Plan page." };
@@ -1016,7 +1016,7 @@ function insideOf(c, e) {
 }
 const named = (c, x) => { const parts = x.set.slice(0, 6).map((e) => about(c, e)); return parts.every(Boolean) ? { answer: parts.map((p) => p.answer).join(parts.length > 1 ? "\n" : " "), counted: `${capped(x.set.map((e) => e.label), 6)} as the app has ${verb(x.set.length, "it", "them")} now.` } : null; };
 function about(c, e) {
-  if (e.pool === "income") { const d = nextPayDate(e, c.t0); return { answer: `${e.label} pays ${money(e.amount)} ${CADENCE[e.cadence] || ""}${e.account ? ` into ${e.account}` : ""}.${d ? ` It is next expected on ${dayLabel(d)}.` : ""}`, counted: `${e.label} as you entered it.` }; }
+  if (e.pool === "income") { const d = nextPayDate(e, c.t0); return { answer: `${e.label} pays ${money(e.amount)} ${CADENCE[e.cadence] || ""}${e.account ? ` into ${e.account}` : ""}.${d ? ` It is next expected on ${dayLabel(d)}.` : ""}`, counted: `Deposits from ${e.label} so far, at their usual amount.` }; }
   if (e.pool === "budgets") return budgetState({ set: [e] });
   if (e.pool === "trips") return listOf({ set: [e], one: "trip by that name", many: "trips by that name" });
   if (e.pool === "tracked") return { answer: `You track ${e.label}${e.price != null ? `, last priced at ${money(e.price)} a share` : ""}.`, counted: "The companies you track." };
@@ -1169,7 +1169,7 @@ export function recordsContext(book) {
     accounts_and_things_owned: has.map((e) => ({ name: e.label, type: e.typeLabel || e.type, value: cash(e.value), ...(e.earns ? { interest_rate_it_earns: rate(e) } : {}) })),
     debts: owe.map((e) => ({ name: e.label, type: e.typeLabel || e.type, owed: cash(e.value), interest_rate_it_charges: rate(e), minimum_payment: cash(e.minimum), limit: cash(e.limit), next_due: day(e.due) })),
     bills: (book.bills || []).map((b) => ({ name: b.label, amount: cash(b.amount), how_often: OFTEN[b.cycle] || "no set schedule", next_date: day(b.next) })),
-    income_sources: (book.income || []).map((i) => ({ name: i.label, amount: cash(i.amount), how_often: OFTEN[i.cadence] || null, a_year: cash(i.yearly || null) })),
+    regular_pay: (book.income || []).map((i) => ({ name: i.label, amount: cash(i.amount), how_often: OFTEN[i.cadence] || null, a_year: cash(i.yearly || null) })),
     savings_goals: (book.goals || []).map((g) => ({ name: g.name, target: cash(g.target), saved: cash(g.saved), still_needed: cash(g.remaining), needed_by: day(g.targetDate), needed_each_month: cash(g.monthlyNeeded) })),
     budgets_this_month: (book.budgets || []).map((b) => ({ category: b.category, limit: cash(b.limit), spent: cash(b.spent) })),
     safe_to_spend_this_month: book.safe ? cash(book.safe.available) : null,

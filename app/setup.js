@@ -13,14 +13,11 @@
 // ============================================================================
 
 import { advanceRenewal } from "./subscriptions.js";
-import { advanceIncomeDate } from "./income.js";
 
-// The cycles the catch-up loops know how to step. Named once and exported so
-// autoLogDueSubscriptions() and autoLogDueIncome() read the same lists the
-// strip does. They were inline literals in each loop, and a strip holding its
-// own copy would be free to call a bill "fine" that the loop then skipped.
+// The cycles the catch-up loop knows how to step. Named once and exported so
+// autoLogDueSubscriptions() reads the same list the strip does: a strip holding
+// its own copy would be free to call a bill "fine" that the loop then skipped.
 export const AUTO_LOG_BILLING_CYCLES = ["monthly", "quarterly", "semiannual", "annual"];
-export const AUTO_LOG_INCOME_CADENCES = ["weekly", "biweekly", "semimonthly", "monthly", "annual"];
 
 // Every gap that stops a bill being logged and that the form can fill: an
 // account (or a new one, when the old one is gone or archived) and a date.
@@ -44,20 +41,6 @@ export function billMissing(sub, accounts) {
   return out;
 }
 
-// The same for an income source. `account_gone` also covers an account with no
-// balance of its own (a card), where adding money would be a silent no-op.
-export function incomeMissing(src, accounts) {
-  const out = [];
-  if (!src.account_id) out.push("no_account");
-  else {
-    const account = (accounts || []).find((a) => a.id === src.account_id);
-    if (!account || account.archived_at || !account.linked_asset_id) out.push("account_gone");
-  }
-  if (!src.next_expected) out.push("no_date");
-  if (src.cadence === "semimonthly" && (!src.semimonthly_day_1 || !src.semimonthly_day_2)) out.push("no_pay_days");
-  return out;
-}
-
 // Why a bill will never be logged on its own, or null when it will be.
 //
 // This IS the skip test at the top of autoLogDueSubscriptions(), moved here so
@@ -75,26 +58,10 @@ export function billAutoLogBlocker(sub, accounts) {
   return null;
 }
 
-// The same for an income source. `one_time` is deliberately not held to the
-// cadence list: it never repeats, and autoLogDueIncome() handles it as its
-// own single deposit.
-export function incomeAutoLogBlocker(src, accounts) {
-  if (!src || !src.is_active) return "inactive";
-  const missing = incomeMissing(src, accounts);
-  if (missing.includes("no_account")) return "no_account";
-  if (missing.includes("no_date")) return "no_date";
-  if (missing.includes("account_gone")) return "account_gone";
-  if (src.cadence === "one_time") return null;
-  if (!AUTO_LOG_INCOME_CADENCES.includes(src.cadence)) return "cadence";
-  if (missing.includes("no_pay_days")) return "no_pay_days";
-  return null;
-}
-
-// The blockers a person can actually clear from the form. `cycle` and
-// `cadence` are not among them on purpose: "Other" is a real billing cycle
-// with no interval to step by, so telling someone to fix it would be telling
+// The blockers a person can actually clear from the form. `cycle` is not among
+// them on purpose: "Other" is a real billing cycle with no interval to step by, so telling someone to fix it would be telling
 // them their bill is wrong.
-export const FIXABLE_BLOCKERS = new Set(["no_account", "no_date", "account_gone", "no_pay_days"]);
+export const FIXABLE_BLOCKERS = new Set(["no_account", "no_date", "account_gone"]);
 
 const EARLIEST_REAL_DATE = "2000-01-01";
 
@@ -139,21 +106,6 @@ export function catchUpPreview(startISO, step, today, limit = 5000) {
 
 export function billCatchUp({ next_renewal, billing_cycle }, today) {
   return catchUpPreview(next_renewal, (d) => advanceRenewal(d, billing_cycle), today);
-}
-
-export function incomeCatchUp({ next_expected, cadence, semimonthly_day_1, semimonthly_day_2 }, today) {
-  // A one-off never steps, so the generic preview would count it as nothing.
-  // autoLogDueIncome() adds it exactly once when its date has arrived, and
-  // then switches it off.
-  if (cadence === "one_time") {
-    const due = !!next_expected && next_expected <= today;
-    return { count: due ? 1 : 0, first: due ? next_expected : null, last: due ? next_expected : null, next: null };
-  }
-  return catchUpPreview(
-    next_expected,
-    (d) => advanceIncomeDate(d, cadence, semimonthly_day_1, semimonthly_day_2),
-    today
-  );
 }
 
 // Whole days between two local calendar dates. Both are parsed at local

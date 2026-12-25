@@ -74,7 +74,7 @@ test("every text input that saves to the database carries the database's limit o
   const limitOf = (table, column) => Number((sql.match(new RegExp(`${table}_${column}_length check \\(length\\(${column}\\) <= (\\d+)\\)`)) || [])[1]);
   const pairs = { fDesc: ["expenses", "description"], eDesc: ["expenses", "description"], eNote: ["expenses", "note"], quick: ["expenses", "raw_input"],
     sName: ["subscriptions", "name"], sNotes: ["subscriptions", "notes"], assetName: ["assets", "name"], debtName: ["liabilities", "name"],
-    incSource: ["income", "source"], incNotes: ["income", "notes"], fundName: ["sinking_funds", "name"], fundNotes: ["sinking_funds", "notes"],
+    fundName: ["sinking_funds", "name"], fundNotes: ["sinking_funds", "notes"],
     pName: ["profiles", "display_name"], pNotes: ["profiles", "notes"], pGoals: ["profiles", "financial_goals"], acctBank: ["accounts", "bank_name"],
     watchlistNewName: ["watchlist_symbols", "company_name"], moneyInDesc: ["account_activity", "description"],
     tripName: ["trips", "name"], fOrigCurrency: ["expenses", "original_currency"], eOrigCurrency: ["expenses", "original_currency"] };

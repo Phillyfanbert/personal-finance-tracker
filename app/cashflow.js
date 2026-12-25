@@ -20,16 +20,16 @@ import { advanceIncomeDate } from "./income.js";
 import { localDateISO } from "./dates.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
-const MAX_OCCURRENCES = 36; // same defensive cap autoLogDueSubscriptions/autoLogDueIncome use
+const MAX_OCCURRENCES = 36; // same defensive cap autoLogDueSubscriptions uses
 
 /**
  * @param {object} account
  * @param {number} currentBalance
  * @param {object[]} subscriptions - active ones tied to this account subtract
- * @param {object[]} incomeSources - active ones tied to this account add
+ * @param {object[]} regularPay - what detectRegularIncome() found; into this account adds
  * @param {number} days how far forward to project (default 30)
  */
-export function forecastCashFlow(account, currentBalance, subscriptions, incomeSources, days, today = new Date()) {
+export function forecastCashFlow(account, currentBalance, subscriptions, regularPay, days, today = new Date()) {
   const windowDays = days || 30;
   // A liability-linked account's balance is what is OWED, so every delta
   // flips: a bill charged to a card makes the debt bigger, not smaller.
@@ -46,7 +46,7 @@ export function forecastCashFlow(account, currentBalance, subscriptions, incomeS
 
   const deltasByDate = new Map();
   // Today's own already-happened activity is already reflected in
-  // currentBalance (autoLogDueSubscriptions/autoLogDueIncome already ran
+  // currentBalance (autoLogDueSubscriptions has already run
   // by the time this forecast is computed) - only genuinely future dates
   // count, so this rejects <= today, not just < today.
   const add = (date, delta) => {
@@ -73,7 +73,7 @@ export function forecastCashFlow(account, currentBalance, subscriptions, incomeS
     }
   }
 
-  for (const src of incomeSources) {
+  for (const src of regularPay) {
     if (!src.is_active || !src.next_expected || src.account_id !== account.id) continue;
     let expected = src.next_expected;
     let occurrences = 0;

@@ -35,8 +35,7 @@ const section = (t) => console.log(`\n--- ${t} ---`);
 // markup-driven) for the path to still exist.
 const PATHS = [
   // ---- money in ----------------------------------------------------------
-  { dir: "in",  event: "Regular pay, logged when due",     via: "income table + autoLogDueIncome", marker: "async function autoLogDueIncome" },
-  { dir: "in",  event: "A one-off payment, gift or sale",  via: "Money received",                  marker: '$("moneyInConfirmBtn")' },
+  { dir: "in",  event: "Pay, a gift or a sale, typed in",  via: "Money received",                  marker: '$("moneyInConfirmBtn")' },
   { dir: "in",  event: "Interest on a deposit account",    via: "autoLogSavingsInterest",          marker: "async function autoLogSavingsInterest" },
   { dir: "in",  event: "A dividend from a holding",        via: "dividend modal",                  marker: '$("dividendConfirmBtn")' },
   { dir: "in",  event: "Selling an investment",            via: "holding_sale",                    marker: 'activityStep("holding_sale"' },

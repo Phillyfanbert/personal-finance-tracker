@@ -58,7 +58,7 @@ export const TOUR_STEPS = {
       // running, so this step is only ever read by someone looking at it.
       target: "setupStrip",
       title: "Things to finish",
-      body: "This box only shows up when something is set up but not working yet, like a bill with no account to pay from, or pay with nowhere to go. Each line has a button that takes you straight to the fix. Not now puts a line away on this device. When nothing is left, the box goes away by itself.",
+      body: "This box only shows up when something is set up but not working yet, like a bill with no account to pay from. Each line has a button that takes you straight to the fix. Not now puts a line away on this device. When nothing is left, the box goes away by itself.",
       placement: "bottom",
     },
     {
@@ -90,18 +90,18 @@ export const TOUR_STEPS = {
       placement: "top",
     },
     {
+      target: "expenseLogCard",
+      subtab: "logSubSpending",
+      title: "Just your purchases",
+      body: "The same purchases on their own, without the payments, transfers and income the list above mixes in.",
+      placement: "top",
+    },
+    {
       target: "moneyInCard",
       subtab: "logSubIncome",
       title: "What came in",
-      body: "Under the Income tab, everything you received: pay, deposits from a connected bank, interest, a gift. The figure on top is this month. Money received adds something that came in once.",
+      body: "Under the Income tab, everything you received: pay, deposits from a connected bank, interest, a gift. The figure on top is this month. There is nothing to set up. Money received adds cash, or pay into an account that is not connected.",
       placement: "bottom",
-    },
-    {
-      target: "incomeSourcesCard",
-      subtab: "logSubIncome",
-      title: "Telling the app about your pay",
-      body: "Add your paycheck once: how much, how often it arrives (weekly, every two weeks, twice a month, monthly, or one time only), which account it lands in, and when it is next due. After that the app adds it for you each time, so you do not have to remember. If that account is connected, the deposit comes from your bank instead, so it is never counted twice.",
-      placement: "top",
     },
     {
       target: "addSubBtn",
@@ -168,7 +168,7 @@ export const TOUR_STEPS = {
     {
       target: "forecastChart",
       title: "Where your balance is heading",
-      body: "Pick an account and see the next 30 days, built only from bills and pay you have already told the app about. It does not try to guess your everyday spending, so treat it as the floor rather than a prediction.",
+      body: "Pick an account and see the next 30 days, built only from your bills and from pay that has arrived on a steady schedule. It does not try to guess your everyday spending, so treat it as the floor rather than a prediction.",
       placement: "top",
     },
     {

@@ -17,8 +17,7 @@ const NO_STEP = {
   log: {
     budgetWarningNotice: "Plan's budget step says it appears here",
     tripNowCard: "only during a trip; Quick Add and Reports cover trips",
-    regularIncomeCard: "an offer that explains itself",
-    incomeForm: "a form", subForm: "a form",
+    subForm: "a form",
     recurringCard: "the Bills step mentions it",
     dealsCard: "explains itself, and Help covers it",
   },
@@ -55,7 +54,7 @@ for (const view of Object.keys(VIEW)) {
 
 test("the walkthrough names no card or claim that has gone", () => {
   const said = Object.values(TOUR_STEPS).flat().map((s) => `${s.title} ${s.body}`).join("\n");
-  for (const gone of [/order to (?:clear|pay off)/i, /these three in more/i, /anywhere in the market/i, /yearly income/i, /earn in a year/i, /Money tab/, /sub-tab/i]) {
+  for (const gone of [/order to (?:clear|pay off)/i, /these three in more/i, /anywhere in the market/i, /yearly income/i, /income source/i, /Money in\b(?! and out)/, /earn in a year/i, /Money tab/, /sub-tab/i]) {
     assert.doesNotMatch(said, gone);
     assert.doesNotMatch(page("log") + page("plan"), gone);
   }

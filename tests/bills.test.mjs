@@ -99,7 +99,7 @@ test("two subscriptions at one place are two bills, and three of the same amount
 
 function app({ subscriptions, expenses = [], activity = [], connected = ["chk"], day = "2031-03-13" }) {
   const sent = [];
-  const code = slice(APP, "const billFromBank = (sub)", "// Exact mirror of autoLogDueSubscriptions() above");
+  const code = slice(APP, "const billFromBank = (sub)", "// ---- MONTHLY INTEREST ON DEPOSIT ACCOUNTS");
   const got = evaluate(code, {
     subscriptions, allExpenses: expenses, accountActivity: activity, accounts: [{ id: "chk", type: "bank", linked_asset_id: "a" }, { id: "own", type: "bank", linked_asset_id: "b" }],
     bankReports: (id) => connected.includes(id), billAutoLogBlocker: (s) => (!s.is_active ? "inactive" : !s.account_id ? "no_account" : !s.next_renewal ? "no_date" : null),
@@ -163,7 +163,7 @@ test("a payment a bill makes to a loan lowers the loan, whatever the bank calls 
   const debts = [{ id: "lm", name: "Mortgage", balance: 200000 }, { id: "lc", name: "Car", balance: 900 }];
   assert.deepEqual(debtsOnTheirOwn(item, accounts, debts).map((d) => d.id), ["lm"]);
   assert.deepEqual(debtsOnTheirOwn({ ...item, amount: -5 }, accounts, debts), []);
-  const money = slice(APP, "const cents = (n) =>", "// Taking one cycle of a bill or pay day")
+  const money = slice(APP, "const cents = (n) =>", "// Taking one cycle of a bill, so that")
     + slice(APP, "const loanBankOf =", "const bankList =") + slice(APP, "const bankMark = (row, set)", "// Ties each row that is certainly")
     + slice(APP, "const asReported = (steps)", "// Saves every row that has a choice.");
   const { bankItemSteps } = evaluate(money, {

@@ -35,7 +35,7 @@ export const INTEREST_BEARING_ASSET_TYPES = new Set([
   "second_chance_checking", "hsa",
 ]);
 
-// Same 36-cycle ceiling autoLogDueSubscriptions and autoLogDueIncome use, and
+// Same 36-cycle ceiling autoLogDueSubscriptions uses, and
 // for the same reason: an app opened after a long gap should catch up, not run
 // unbounded. Deliberately NOT exported - nothing outside this module has a
 // reason to compare against it, and `capped` on the result already tells a

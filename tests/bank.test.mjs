@@ -205,7 +205,7 @@ test("a bill the bank already reported is not written down again", () => {
   assert.ok(!bankAlreadyHas([{ ...e, source: "manual" }], { accountId: "chk", amount: 15.99, date: "2031-03-12" }));
   assert.ok(!bankAlreadyHas([e], { accountId: "chk", amount: 15.99, date: "2031-04-10" }), "next month's is a new one");
   assert.ok(!bankAlreadyHas([e], { accountId: "card", amount: 15.99, date: "2031-03-12" }));
-  for (const fn of ["autoLogDueSubscriptions", "autoLogDueIncome"]) {
+  for (const fn of ["autoLogDueSubscriptions"]) {
     assert.match(slice(APP, `async function ${fn}() {`, "\n}\n"), /bankAlreadyHas\(/, `${fn} would count a bank's charge twice`);
   }
   for (const fn of ["autoLogSavingsInterest", "autoAccrueCardInterest"]) {
@@ -218,7 +218,7 @@ test("a bill the bank already reported is not written down again", () => {
 const assets = [{ id: "a1", name: "Oakline Checking", type: "bank", value: 100 }, { id: "a2", name: "Oakline Savings", type: "savings", value: 500 }];
 const debts = [{ id: "l1", name: "Oakline Card", type: "credit_card", balance: 300, credit_limit: 310 }];
 function steps(item, pick, { rows = [item.row], expenses = [] } = {}) {
-  const money = slice(APP, "const cents = (n) =>", "// Taking one cycle of a bill or pay day")
+  const money = slice(APP, "const cents = (n) =>", "// Taking one cycle of a bill, so that")
     + slice(APP, "const loanBankOf =", "const bankList =") + slice(APP, "const bankMark = (row, set)", "// Ties each row that is certainly")
     + slice(APP, "const asReported = (steps)", "// Saves every row that has a choice.");
   const scope = {

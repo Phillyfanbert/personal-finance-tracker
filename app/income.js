@@ -69,83 +69,25 @@ export function advanceIncomeDate(isoDate, cadence, semimonthlyDay1 = null, semi
   return `${targetYear}-${String(targetMonth).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`;
 }
 
-// What the active recurring sources come to in a year, for questions like "what
-// is my yearly income". 0 when there are none. The Income tile on Log is not
-// this: it shows what really came in this month.
-//
-// one_time is excluded on purpose: a single past deposit is not an annual
-// rate, and counting it as one would overstate recurring income for a year
-// afterwards. Inactive sources are excluded for the same reason.
-const CADENCE_PER_YEAR = {
-  weekly: 52,
-  biweekly: 26,
-  semimonthly: 24,
-  monthly: 12,
-  annual: 1,
-};
+// What regular pay comes to in a year at its usual amount, for questions like
+// "what is my salary". The Income tile on Log is not this: it shows what really
+// came in this month.
+const CADENCE_PER_YEAR = { weekly: 52, biweekly: 26, semimonthly: 24, monthly: 12 };
+export const yearlyPay = ({ amount, cadence }) => Math.round(Number(amount) * (CADENCE_PER_YEAR[cadence] || 0) * 100) / 100;
 
-export function annualIncome(sources) {
-  if (!Array.isArray(sources)) return 0;
-  return sources.reduce((sum, s) => {
-    if (!s || s.is_active === false) return sum;
-    const perYear = CADENCE_PER_YEAR[s.cadence];
-    if (!perYear) return sum;
-    const amount = Number(s.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return sum;
-    return sum + amount * perYear;
-  }, 0);
-}
-
-// A different question from annualIncome() above, deliberately kept
-// separate rather than folded into it: this asks "is there ANY income on
-// record at all," not "what is the annualized rate." Powers the CARD Act
-// under-21 eligibility check (accountEligibilityWarning, app.js) - real
-// card issuers evaluate "current or reasonably expected income," a self-
-// reported figure that explicitly includes tips, seasonal work, and
-// self-employment (verified live against the CFPB's own Regulation Z
-// commentary, 2026-08-25), not a derived annualized rate the way this
-// app's own recurring-source tracking is. The law itself sets no minimum
-// dollar amount either, so a boolean read is a more honest mapping of the
-// real test than inventing a dollar floor ever was.
-//
-// one_time IS counted here, unlike annualIncome() - a single freelance
-// payment or a one-off gig genuinely is real income for this narrower
-// question, even though it is correctly excluded from an annualized rate.
-// This keeps the eligibility check fully automatic: the user never types
-// an income figure anywhere, it simply reflects whatever they've already
-// logged on the Income sources form, one-time or recurring alike.
-//
-// A one_time source is skipped from the is_active check specifically -
-// autoLogDueIncome() deactivates it the INSTANT it's paid out, to stop it
-// logging twice, so is_active:false there means "already received," not
-// "this income stopped" the way it does for a recurring source. Filtering
-// it out here would make a real, already-paid deposit stop counting as
-// evidence of income at the exact moment it actually arrived. A recurring
-// source turned inactive (a lost job) correctly still excludes.
-//
-// `activity` is account_activity rows already filtered to kind "income", and
-// it is counted for the same reason one_time sources are. A one-off recorded
-// through Money received never becomes an `income` row at all - it has
-// nothing to recur - so reading the sources table alone would tell someone
-// whose only earnings are cash side jobs that no income is recorded, which is
-// precisely the "tips, seasonal work, self-employment" the real test names.
-// annualIncome() still excludes both, correctly: a past deposit is not a rate.
-export function hasAnyIncome(sources, activity = []) {
-  const real = (amount) => Number.isFinite(amount) && amount > 0;
-  const fromSources = Array.isArray(sources) && sources.some((s) => {
-    if (!s) return false;
-    if (!real(Number(s.amount))) return false;
-    return s.cadence === "one_time" || s.is_active !== false;
-  });
-  if (fromSources) return true;
-  return Array.isArray(activity) && activity.some((a) => a && real(Number(a.amount)));
-}
+// Whether any income is on record at all, for the under-21 card rule
+// (accountEligibilityWarning, app.js). The real test is "current or reasonably
+// expected income", which includes tips, seasonal work and self-employment and
+// has no minimum amount, so one deposit is enough.
+export const hasAnyIncome = (activity = []) => activity.some((a) => a && Number.isFinite(Number(a.amount)) && Number(a.amount) > 0);
 
 // ---- Pay that keeps arriving ------------------------------------------------
-// The same name into the same account on a steady rhythm, three times or more:
-// a paycheck nobody has set up as a source. The amounts may differ, because pay
-// does. Interest and dividends are not pay, and "Money received" is only what
-// the form writes when no name was given.
+// The same name into the same account on a steady rhythm, three times or more.
+// Nobody sets this up: it is what the forecast expects and what the Q&A calls
+// income. The amounts may differ, because pay does, so the middle one of the
+// last few stands for all of them and a single bonus does not. Interest and
+// dividends are not pay, and "Money received" is only what the form writes when
+// no name was given.
 const payName = (s) => String(s || "").toLowerCase().replace(/[^a-z]+/g, " ").trim();
 const dayCount = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000;
 
@@ -164,7 +106,7 @@ function payCadence(dates) {
   return { cadence: "semimonthly", days: 16, pay: dates.slice(-2).map(dayOf).sort((a, b) => a - b) };
 }
 
-export function detectRegularIncome(activity, sources, today) {
+export function detectRegularIncome(activity, today) {
   const groups = new Map();
   for (const a of activity) {
     const name = payName(a.description);
@@ -173,15 +115,12 @@ export function detectRegularIncome(activity, sources, today) {
     groups.set(key, [...(groups.get(key) || []), a]);
   }
   const found = [];
-  for (const rows of groups.values()) {
+  for (const [id, rows] of groups) {
     const recent = [...rows].sort((a, b) => (a.occurred_at < b.occurred_at ? -1 : a.occurred_at > b.occurred_at ? 1 : 0)).slice(-6);
     if (recent.length < 3) continue;
-    const last = recent[recent.length - 1], name = payName(last.description);
+    const last = recent[recent.length - 1];
     const rhythm = payCadence(recent.map((r) => r.occurred_at));
     if (!rhythm || dayCount(today) - dayCount(last.occurred_at) > rhythm.days * 1.5) continue;
-    // Already a source: the same name, or the same rhythm into the same account
-    // under a name the person chose ("Paycheck" for "ACME PAYROLL").
-    if (sources.some((s) => { const n = payName(s.source); return (n && (n.includes(name) || name.includes(n))) || (s.account_id === last.account_id && s.cadence === rhythm.cadence); })) continue;
     const [day1 = null, day2 = null] = rhythm.pay || [];
     let next = last.occurred_at;
     while (next <= today) {
@@ -191,7 +130,8 @@ export function detectRegularIncome(activity, sources, today) {
     }
     // Without the reference number a bank puts on the end of each one.
     const source = last.description.replace(/(\s+[#\d][\d#-]*)+$/, "").trim() || last.description;
-    found.push({ source, amount: Number(last.amount), cadence: rhythm.cadence, day1, day2, next, accountId: last.account_id || null, count: rows.length, last: last.occurred_at });
+    const amounts = recent.map((r) => Number(r.amount)).sort((a, b) => a - b);
+    found.push({ id, source, amount: amounts[Math.floor((amounts.length - 1) / 2)], cadence: rhythm.cadence, semimonthly_day_1: day1, semimonthly_day_2: day2, next_expected: next, account_id: last.account_id || null, is_active: true, last: last.occurred_at });
   }
   return found.sort((a, b) => (a.last < b.last ? 1 : -1));
 }

@@ -153,7 +153,7 @@ test("the records handed to a written answer check out, and name no stock", () =
 
 test("the book is built from the functions the pages use", () => {
   const book = slice(APP, "function qaBook(", "\n}");
-  for (const f of ["netWorthAssets()", "countableDebts()", "countableInvestmentAssets()", "pricedAssetFindings()", "safeToSpend(", "sinkingFundStatus(", "yearlyLimits(today)", "payoffProjection(", "annualIncome(", "monthlyAmount("]) {
+  for (const f of ["netWorthAssets()", "countableDebts()", "countableInvestmentAssets()", "pricedAssetFindings()", "safeToSpend(", "sinkingFundStatus(", "yearlyLimits(today)", "payoffProjection(", "regularPay()", "monthlyAmount("]) {
     assert.ok(book.includes(f), f);
   }
   assert.match(book, /if \(a\.archived_at \|\| !row\) continue;/);

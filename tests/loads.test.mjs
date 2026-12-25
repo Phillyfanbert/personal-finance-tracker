@@ -28,7 +28,7 @@ test("what is known about a load follows its latest try", () => {
 
 test("no list is replaced by nothing when its read fails", () => {
   // Every loader the automatic work or a total reads from.
-  for (const table of ["accounts", "assets", "liabilities", "budgets", "sinking_funds", "holding_sales", "investment_targets", "profiles", "subscriptions", "income"]) {
+  for (const table of ["accounts", "assets", "liabilities", "budgets", "sinking_funds", "holding_sales", "investment_targets", "profiles", "subscriptions"]) {
     const loads = [...APP.matchAll(new RegExp(`const \\{([^}]*)\\} = await sb\\.from\\("${table}"\\)\\.select\\("\\*"\\)[^;]*;\\s*([^\\n]*)`, "g"))];
     assert.ok(loads.length, `no load of ${table} found`);
     for (const [, names, next] of loads) {
@@ -41,7 +41,7 @@ test("no list is replaced by nothing when its read fails", () => {
 test("nothing is added automatically, and no day is recorded, from a failed load", () => {
   const init = slice(APP, "async function initInner() {", "\n}\n");
   const gate = init.search(/automaticWorkSkipped = !loadsGood\(MONEY_LOADS\);\s*if \(automaticWorkSkipped\) \{/);
-  const work = ["autoLogDueSubscriptions()", "autoLogDueIncome()", "autoLogSavingsInterest()", "autoAccrueLoanInterest()", "autoAccrueCardInterest()"];
+  const work = ["autoLogDueSubscriptions()", "autoLogSavingsInterest()", "autoAccrueLoanInterest()", "autoAccrueCardInterest()"];
   assert.ok(gate > 0);
   const inElse = init.slice(init.indexOf("} else {", gate), init.indexOf("}", init.indexOf("autoAccrueCardInterest()")));
   for (const call of work) {

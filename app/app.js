@@ -29,7 +29,7 @@ import {
 import {
   monthlyAmount, totalMonthly, daysUntil, upcomingRenewals, renewalLabel, advanceRenewal,
 } from "./subscriptions.js";
-import { advanceIncomeDate, annualIncome, hasAnyIncome, detectRegularIncome } from "./income.js";
+import { yearlyPay, hasAnyIncome, detectRegularIncome } from "./income.js";
 import { INTEREST_BEARING_ASSET_TYPES, interestEligible, interestPayments, nextInterestEstimate, roundRate } from "./savingsInterest.js";
 import { loanInterestEligible, loanInterestAccruals } from "./loanInterest.js";
 import { cardInterestEligible, cardInterestCharges, seedCardMarker } from "./cardInterest.js";
@@ -47,9 +47,9 @@ import { TOUR_STEPS, visibleSteps, clampStep } from "./tour.js";
 import { unseenKeys, rememberSeen, budgetKeys, goalKeys } from "./tabDots.js";
 import { localDateISO } from "./dates.js";
 import {
-  billAutoLogBlocker, incomeAutoLogBlocker, FIXABLE_BLOCKERS, billCatchUp, incomeCatchUp,
+  billAutoLogBlocker, FIXABLE_BLOCKERS, billCatchUp,
   daysBetweenISO, sinceWords, checkinDue, balanceJumpLooksWrong, AUTO_LOG_BILLING_CYCLES,
-  billMissing, incomeMissing,
+  billMissing,
 } from "./setup.js";
 
 import {
@@ -651,7 +651,6 @@ const MONTH_PICKER_MONTHS = 12;
 
 let allExpenses = []; // cache for reports (last HISTORY_CACHE_MONTHS months)
 let subscriptions = []; // cache of the user's subscriptions
-let incomeSources = []; // cache of the user's recurring income sources
 let catalog = [];     // shared subscription_catalog reference data
 let dealFindings = []; // shared, machine-found deals (F6 stretch, the project notes)
 let assetPriceFindings = []; // shared, machine-found asset prices (the project notes, Assets #4)
@@ -689,7 +688,6 @@ let accountActivity = []; // non-expense money movements (asset adjust, liabilit
 let editing = null;   // expense row currently in the edit modal
 let editingSub = null; // subscription row currently in the sub form
 let editingFund = null; // sinking_funds row currently in the fund form
-let editingIncome = null; // income row currently in the income form
 let userId = null;    // signed-in user's uuid
 let userEmail = null; // signed-in user's email, shown read-only in Profile
 let profile = null;   // the user's profiles row
@@ -1068,7 +1066,7 @@ async function initInner() {
   // failure leaves budgetPeriodSyncedFor null, so the next Plan or Reports
   // render retries rather than silently losing the month.
   await ensureBudgetPeriodCurrent();
-  await Promise.all([loadExpenses(), loadSubscriptions(), loadIncome(), loadBanks()]);
+  await Promise.all([loadExpenses(), loadSubscriptions(), loadBanks()]);
   // Only with every list these read freshly loaded. Run on a failed one, a due
   // bill was written down and moved on to its next date while the account it
   // comes out of never changed. Skipped work is not lost: the dates do not
@@ -1079,7 +1077,6 @@ async function initInner() {
     if (!hadSkipped) toast("Some of your records did not load, so nothing was added automatically. The app will try again by itself.", "error");
   } else {
     await autoLogDueSubscriptions();
-    await autoLogDueIncome();
     await autoLogSavingsInterest();
     await autoAccrueLoanInterest();
     await autoAccrueCardInterest();
@@ -1922,10 +1919,6 @@ const BILLING_CYCLE_LABEL = {
   monthly: "Every month", quarterly: "Every 3 months", semiannual: "Every 6 months",
   annual: "Once a year", other: "Something else",
 };
-const INCOME_CADENCE_LABEL = {
-  weekly: "Every week", biweekly: "Every 2 weeks", semimonthly: "Twice a month",
-  monthly: "Every month", annual: "Once a year", one_time: "Just once",
-};
 const fillEnumSelect = (sel, labels) => {
   const keep = sel.value;
   sel.innerHTML = Object.entries(labels).map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
@@ -2226,13 +2219,14 @@ function approxAge(profile) {
 // Returns null when the profile has no birth year rather than nagging: an
 // unanswered profile field is not evidence of anything, and this app has a
 // standing rule against stating a number it does not actually know.
-// Income the app has actually watched land, as opposed to a recurring
-// definition that may never have paid out yet. Money received writes only
-// these, so the eligibility check would otherwise not see a cash side job at
-// all - see hasAnyIncome() in income.js.
+// Every deposit on record, which is the only income this app keeps: nothing is
+// set up in advance, it is written down when it arrives.
 const loggedIncomeActivity = () => accountActivity.filter((a) => a.kind === "income");
+// The pay among them that keeps a steady rhythm, worked out each time it is
+// asked for. What the forecast expects and what the Q&A calls income.
+const regularPay = () => detectRegularIncome(accountActivity, localDateISO());
 
-function accountEligibilityWarning(type, profile, sources, incomeActivity = []) {
+function accountEligibilityWarning(type, profile, incomeActivity = []) {
   const rule = ACCOUNT_AGE_RULES[type];
   if (!rule) return null;
   const age = approxAge(profile);
@@ -2251,15 +2245,11 @@ function accountEligibilityWarning(type, profile, sources, incomeActivity = []) 
   }
 
   // The CARD Act rule is the one place income genuinely decides eligibility
-  // rather than merely informing it. Uses hasAnyIncome(), not annualIncome() -
-  // a real issuer evaluates "current or reasonably expected income," a
-  // self-reported figure that explicitly includes one-off/irregular
-  // earnings, not a derived annual rate. hasAnyIncome() counts a one_time
-  // source too for exactly that reason, so this stays fully automatic:
-  // nothing here is ever manually typed, it just reflects whatever the
-  // user has already logged on the Income sources form.
+  // rather than merely informing it. A real issuer evaluates "current or
+  // reasonably expected income", which includes one-off and irregular
+  // earnings, so any deposit on record counts.
   if (rule.under21NeedsIncome && age != null && age < 21 && age >= 18) {
-    if (!hasAnyIncome(sources, incomeActivity)) {
+    if (!hasAnyIncome(incomeActivity)) {
       return `You are around ${age}, and no income is recorded. Under 21, US law requires you to show independent income or have a cosigner for a ${label.toLowerCase()}. ${rule.note}`;
     }
   }
@@ -2618,7 +2608,7 @@ function renderAccountTypeRequirement(type) {
   // the line is informational by default and never scolds by simply existing.
   // The "Check this" prefix is what carries that in words - the note itself
   // is identical in both states, so the tint alone stated nothing reachable.
-  const warn = accountEligibilityWarning(type, profile, incomeSources, loggedIncomeActivity());
+  const warn = accountEligibilityWarning(type, profile, loggedIncomeActivity());
   el.textContent = warn ? `Check this: ${rule.note}` : rule.note;
   el.style.color = warn ? "var(--warn)" : "";
 }
@@ -2698,15 +2688,10 @@ $("transferConfirmBtn").onclick = async () => {
   toast("Transfer recorded");
 };
 
-// ---- MONEY RECEIVED: a one-off deposit, not a recurring source ------------
-// Reachable from two buttons (Quick Add on the Spending sub-tab, Income
-// sources on Money) because both cards raise the question. They open this ONE
-// modal rather than growing a second entry path, which would drift the first
-// time either was tuned - the same reason budgetRowHtml() is shared.
-//
-// Writes the SAME account_activity row autoLogDueIncome() writes when a
-// source falls due. See the modal's own comment in index.html for why a
-// one-off deliberately never becomes an `income` row.
+// ---- MONEY RECEIVED: income typed in by hand -------------------------------
+// Reachable from two buttons (Quick Add on Spending, the Income log) because
+// both cards raise the question. They open this ONE modal rather than growing
+// a second entry path, which would drift the first time either was tuned.
 const REQUIRED_MONEY_IN_FIELDS = ["moneyInAmount", "moneyInAccount", "moneyInDate"];
 // Fourth instance of the live red-border pattern, reused rather than
 // reinvented (after quick add, holdings and income).
@@ -2823,7 +2808,7 @@ $("saveAcctBtn").onclick = async () => {
     if (!ok) { flagField("acctCard"); return; }
   }
 
-  const eligibility = accountEligibilityWarning(type, profile, incomeSources, loggedIncomeActivity());
+  const eligibility = accountEligibilityWarning(type, profile, loggedIncomeActivity());
   if (eligibility) {
     const ok = await confirmModal(eligibility, {
       title: "Check this account type",
@@ -3335,9 +3320,6 @@ async function loadAccounts() {
   };
   fillAssetBackedSelect("transferFrom", "Choose an account");
   fillAssetBackedSelect("transferTo", "Choose an account");
-  // "None" rather than "Choose an account": an income source with no deposit
-  // account is a legitimate thing to record, it just never auto-logs.
-  fillAssetBackedSelect("incAccount", "None");
   fillAssetBackedSelect("moneyInAccount", "Choose an account");
   fillAssetBackedSelect("dividendAccount", "Choose an account");
   // A previously-typed bank_name (including one added via the "not
@@ -4083,7 +4065,7 @@ function activityStep(kind, description, amount, occurred_at, accountId, related
   };
 }
 
-// Taking one cycle of a bill or pay day, so that it is logged ONCE however many
+// Taking one cycle of a bill, so that it is logged ONCE however many
 // things try at the same moment: the date moves only while it is still the one
 // this run read. Two devices opening together would otherwise both read "due",
 // both log, and nothing afterwards could tell the same charge had been written
@@ -5909,7 +5891,7 @@ $("csvImportConfirm").onclick = async () => {
     occurred_at: r.normalized.occurred_at,
     source: "import",
   }));
-  // Income lands in account_activity, the same table autoLogDueIncome()
+  // Income lands in account_activity, the same table Money received
   // writes to, so an imported paycheck shows up in Recent History and in
   // income-vs-expense exactly like one the app logged itself.
   //
@@ -6458,15 +6440,31 @@ function renderRecentTransactions() {
     : "No history yet, add an expense above.";
   renderExpenseList("expList", recentTransactions(50, filters), emptyMsg, { selectable: true });
   updateBulkActionBar();
-  // The bank card draws Money in as well, and only changes here when a record
+  // The bank card draws the Income log as well, and only changes here when a record
   // from a bank was just taken out.
   if (bankRowsLetGo) { bankRowsLetGo = false; renderBankCard(); } else renderMoneyIn();
 }
 
-// ---- MONEY IN (the Income tab) ----------------------------------------------
+// ---- EXPENSE LOG (the Spending tab) -----------------------------------------
+// Only what was spent, under Recent History, which mixes in payments,
+// transfers and income. The Income log's twin, and the same rows and month
+// figure the total on top of Log adds up.
+const LOG_ROWS = 100;
+const onlyNewest = (id, total) => { if (total > LOG_ROWS) $(id).insertAdjacentHTML("beforeend", `<p class="muted caption">The newest ${LOG_ROWS} of ${total} are listed.</p>`); };
+function renderExpenseLog() {
+  if (loadFailedOutright("expenses")) {
+    $("expenseLogNote").textContent = "";
+    return renderLoadError("expenseLogList", loadProblems.get("expenses"), loadExpenses);
+  }
+  const months = lastMonths(2), [before, now] = monthlyTotals(allExpenses, months);
+  $("expenseLogNote").textContent = `${monthLabel(months[1])} so far: ${fmt(now)}. ${monthLabel(months[0])} was ${fmt(before)}.`;
+  renderExpenseList("expenseLogList", allExpenses.slice(0, LOG_ROWS), "Nothing spent yet. Purchases show here once they are saved.");
+  onlyNewest("expenseLogList", allExpenses.length);
+}
+
+// ---- INCOME LOG (the Income tab) --------------------------------------------
 // Drawn with Recent History, because every path that changes one changes the
 // other. loggedIncomeActivity() is also what Reports adds up.
-const MONEY_IN_ROWS = 100;
 function renderMoneyIn() {
   if (loadFailedOutright("activity")) {
     $("moneyInMonth").textContent = $("incomeMonth").textContent = "-";
@@ -6482,9 +6480,8 @@ function renderMoneyIn() {
   const waiting = list ? [...list.fresh, ...list.earlier].filter((i) => i.kind === "income").length : 0;
   $("moneyInReviewBtn").classList.toggle("hidden", !waiting);
   $("moneyInReviewBtn").textContent = `Look through ${waiting} deposit${waiting === 1 ? "" : "s"} from your bank`;
-  renderExpenseList("moneyInList", rows.slice(0, MONEY_IN_ROWS), "Nothing has come in yet. Pay and deposits show here.", { account: true });
-  if (rows.length > MONEY_IN_ROWS) $("moneyInList").insertAdjacentHTML("beforeend", `<p class="muted caption">The newest ${MONEY_IN_ROWS} of ${rows.length} are listed.</p>`);
-  renderRegularIncome();
+  renderExpenseList("moneyInList", rows.slice(0, LOG_ROWS), "Nothing has come in yet. Pay and deposits show here.", { account: true });
+  onlyNewest("moneyInList", rows.length);
 }
 $("moneyInReviewBtn").onclick = () => openBankReview();
 
@@ -6514,7 +6511,7 @@ const loadFailedOutright = (name) => loadProblems.has(name) && !loadedOnce.has(n
 const loadsGood = (names) => names.every((n) => loadedOnce.has(n) && !loadProblems.has(n));
 const BALANCE_LOADS = ["accounts", "assets", "debts"];
 // Everything the automatic bills, pay and interest read.
-const MONEY_LOADS = [...BALANCE_LOADS, "expenses", "activity", "bills", "income", "banks"];
+const MONEY_LOADS = [...BALANCE_LOADS, "expenses", "activity", "bills", "banks"];
 // With no prices a holding falls back to its stored value, which can be what
 // was paid for it, so nothing worked out from prices is saved without them.
 const pricesGood = () => !PRICE_FINDINGS_ENABLED || (loadsGood(["prices"]) && !dailyPricesLoadError);
@@ -6558,6 +6555,7 @@ async function loadExpenses() {
   } catch (error) {
     noteLoad("expenses", error);
     renderLoadError("expList", error, loadExpenses);
+    renderExpenseLog();
     return;
   }
   // Any expense write reloads this, so it is the one place that reliably knows
@@ -6581,6 +6579,7 @@ async function loadExpenses() {
 
   populateTxnCategoryFilter();
   renderRecentTransactions();
+  renderExpenseLog();
   renderRecurringCandidates();
   renderSetupStrip();
   // Every expense write ends here, so the trip figures follow it: the Trips
@@ -11805,7 +11804,7 @@ function renderCashFlowForecast() {
     note.textContent = "Add an account on the Log page and this will project its balance forward.";
     return;
   }
-  const points = forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), incomeSources, 30);
+  const points = forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), regularPay(), 30);
   const labels = points.map((p) => shortDay(p.date));
   renderLineChart($("forecastChart"), labels, points.map((p) => p.balance),
     { x: dateAxisTitle(points.map((p) => p.date)), y: account.linked_liability_id ? "Amount owed" : "Balance" });
@@ -11816,8 +11815,8 @@ function renderCashFlowForecast() {
   const owed = !!account.linked_liability_id;
   const what = owed ? "how much you would owe" : "your balance";
   note.textContent = points.length > 1
-    ? `Showing ${what} over the next 30 days, using only bills and pay you have already told the app about. It does not try to guess your everyday spending.`
-    : `Nothing is scheduled on this account in the next 30 days, so this is just ${owed ? "what you owe" : "your balance"} today. Add a bill or an income source on the Log page to see it move.`;
+    ? `Showing ${what} over the next 30 days, using only your bills and pay that arrives on a steady schedule. It does not try to guess your everyday spending.`
+    : `Nothing is scheduled on this account in the next 30 days, so this is just ${owed ? "what you owe" : "your balance"} today. Add a bill on the Log page to see it move. Pay counts here once it has come in three times on a steady schedule.`;
 }
 
 // Latest monthly report, generated server-side by tools/monthly-report.js.
@@ -12127,7 +12126,7 @@ function qaBook(today = new Date()) {
   return {
     money, goals, budgets: budgetRows,
     bills: bills.map((b) => ({ id: b.id, label: b.name, amount: Number(b.amount || 0), cycle: b.billing_cycle, monthly: monthlyAmount(b), next: b.next_renewal || null, account: acctName(b.account_id), accountId: b.account_id })),
-    income: incomeSources.filter((x) => x.is_active !== false).map((x) => ({ id: x.id, label: x.source, amount: Number(x.amount || 0), cadence: x.cadence, yearly: annualIncome([x]), next: x.next_expected || null, day1: x.semimonthly_day_1, day2: x.semimonthly_day_2, account: acctName(x.account_id), accountId: x.account_id })),
+    income: regularPay().map((x) => ({ id: x.id, label: x.source, amount: x.amount, cadence: x.cadence, yearly: yearlyPay(x), next: x.next_expected, day1: x.semimonthly_day_1, day2: x.semimonthly_day_2, account: acctName(x.account_id), accountId: x.account_id })),
     safe: safeToSpend(budgetRows, billsForecast(), sinkingFundMonthlyTotal(goals), today),
     holdings: holdings.map((h) => ({
       id: h.asset.id, parentId: h.asset.parent_asset_id, ...named(h.symbol), quantity: h.quantity, price: h.latestPrice, value: h.currentValue,
@@ -12825,15 +12824,6 @@ async function loadSubscriptions() {
   renderSetupStrip();
 }
 
-async function loadIncome() {
-  const { data, error } = await sb.from("income").select("*").order("next_expected", { ascending: true });
-  if (!noteLoad("income", error)) { renderLoadError("incomeList", error, loadIncome); return; }
-  incomeSources = data || [];
-  renderIncomeList();
-  renderRegularIncome();
-  renderSetupStrip();
-}
-
 // A subscription's next_renewal reaching today means the real-world charge
 // already happened, so - unlike the manual markPaidBtn below, which this
 // shares its logic with - this runs unprompted on every app load and logs
@@ -13027,97 +13017,8 @@ async function autoLogDueSubscriptions() {
   }
 }
 
-// Exact mirror of autoLogDueSubscriptions() above, deliberately - runs
-// unprompted on every app load, no confirm-first step (checked the real
-// subscription auto-logging behavior before assuming otherwise; there
-// isn't one). A received paycheck increases an asset, so this uses
-// a +amount asset step instead of the expense-shaped insert and charge steps
-// subscriptions use, and logs to account_activity (kind: "income") rather
-// than expenses, since income isn't spending - everything else (the
-// per-source catch-up loop, the 36-cycle cap, updating next_expected only
-// if it actually moved) is the same shape.
-async function autoLogDueIncome() {
-  const today = localDateISO();
-  let loggedCount = 0;
-
-  for (const src of incomeSources) {
-    // The whole skip test, shared with the Finish setting up strip. It also
-    // carries the cadence whitelist and the semimonthly pay-day check that
-    // used to sit below the one_time branch: a cadence advanceIncomeDate()
-    // has no interval for returns the date unchanged, so the catch-up loop
-    // would log the same deposit 36 times, write nothing back, and do it
-    // again on the next load. one_time is exempt from that list inside the
-    // blocker, exactly as it was here.
-    if (incomeAutoLogBlocker(src, accounts)) continue;
-    const amount = Number(src.amount);
-    // On a connected account the bank says what really arrived, and pay is
-    // rarely the same twice: adding the expected figure as well would count the
-    // money twice whenever the two differ. Only the date moves on.
-
-    // one_time never advances (advanceIncomeDate returns it unchanged),
-    // so it's handled as its own single-shot case rather than the
-    // while-loop below - looping it would either infinite-loop (bounded
-    // only by the 36-cycle cap) or double-log the same deposit repeatedly
-    // across future app loads. Deactivating it here is what actually
-    // stops that, not just the cap.
-    if (src.cadence === "one_time") {
-      if (src.next_expected > today) continue;
-      const fromBank = bankReports(src.account_id) || bankAlreadyHas(accountActivity.filter((a) => a.kind === "income"),
-        { accountId: src.account_id, amount, date: src.next_expected });
-      // Switched off only while it is still on: the same claim the recurring
-      // kinds make on their date, since this one has no date to move. In the
-      // same transaction as the deposit, so it is never switched off without
-      // the money arriving.
-      const { error } = await moneyTx([
-        claimStep("income", src.id, "is_active", true, false),
-        ...(fromBank ? [] : [
-          assetMove(assetOfAccount(src.account_id), amount),
-          activityStep("income", src.source, amount, src.next_expected, src.account_id),
-        ]),
-      ], { reloadActivity: false });
-      if (error) continue;
-      if (fromBank) src.is_active = false; else loggedCount++;
-      continue;
-    }
-
-    let expected = src.next_expected;
-    let cycles = 0;
-    while (expected <= today && cycles < 36) {
-      // Step the date BEFORE logging, so a cadence that cannot advance skips
-      // the deposit entirely rather than logging one that next_expected will
-      // not move past - which would re-log the same deposit on every load.
-      const next = advanceIncomeDate(expected, src.cadence, src.semimonthly_day_1, src.semimonthly_day_2);
-      if (next === expected) break;
-      const fromBank = bankReports(src.account_id) || bankAlreadyHas(accountActivity.filter((a) => a.kind === "income"),
-        { accountId: src.account_id, amount, date: expected });
-      // The claim, the deposit and its history row are one transaction, for
-      // the reason claimStep() gives.
-      const { error } = await moneyTx([
-        claimStep("income", src.id, "next_expected", expected, next),
-        ...(fromBank ? [] : [
-          assetMove(assetOfAccount(src.account_id), amount),
-          activityStep("income", src.source, amount, expected, src.account_id),
-        ]),
-      ], { reloadActivity: false });
-      if (error) break;
-      if (!fromBank) loggedCount++;
-      expected = next;
-      src.next_expected = next;
-      cycles++;
-    }
-    // No date write here any more: each cycle's claim already moved it.
-  }
-
-  if (loggedCount) {
-    await loadAssets();
-    await loadIncome();
-    await loadAccountActivity();
-    toast(`Logged ${loggedCount} income deposit${loggedCount === 1 ? "" : "s"} automatically`);
-  }
-}
-
 // ---- MONTHLY INTEREST ON DEPOSIT ACCOUNTS --------------------------------
-// A close mirror of autoLogDueIncome() above, and deliberately so: the
+// A close mirror of autoLogDueSubscriptions() above, and deliberately so: the
 // "fires whenever the app happens to be opened, double-charging or skipping
 // months" problem that keeps CREDIT interest manual is already solved by that
 // function's shape, a stored marker plus a catch-up loop with a cycle cap.
@@ -13903,257 +13804,7 @@ $("deleteSubBtn").onclick = async () => {
   });
 };
 
-// ---- INCOME SOURCES (structurally mirrors subscriptions above) -----------
-function renderIncomeList() {
-  const sorted = [...incomeSources].sort((a, b) => (b.is_active - a.is_active) || a.source.localeCompare(b.source));
-  $("incomeList").innerHTML = sorted.length
-    ? sorted.map((s) => `
-      <div class="exp" data-income="${s.id}" style="${s.is_active ? "" : "opacity:.5"}">
-        <div>
-          <div>${esc(s.source)}${s.is_active ? "" : " · (inactive)"}</div>
-          <div class="meta">${INCOME_CADENCE_LABEL[s.cadence] || cap(String(s.cadence).replace("_", " "))}${s.next_expected ? " · next " + s.next_expected : ""}${acctName(s.account_id) ? " · " + esc(acctName(s.account_id)) : ""}</div>
-        </div>
-        <span class="amt">${fmt(s.amount)}</span>
-      </div>`).join("")
-    : `<p class="muted">No income sources yet, add one above.</p>`;
-
-  document.querySelectorAll("#incomeList [data-income]").forEach((el) => {
-    el.onclick = () => {
-      const src = incomeSources.find((x) => x.id === el.dataset.income);
-      if (src) openIncomeForm(src);
-    };
-  });
-}
-
-// Pay the deposits already here show arriving, that is not a source yet.
-function renderRegularIncome() {
-  const found = loadFailedOutright("income") || !loadedOnce.has("income") ? [] : detectRegularIncome(accountActivity, incomeSources, localDateISO());
-  $("regularIncomeCard").classList.toggle("hidden", !found.length);
-  $("regularIncomeList").innerHTML = found.map((p, i) => `
-    <button type="button" class="trip-row" data-regular="${i}">
-      <span style="min-width:0"><span class="trip-name">${esc(p.source)}</span><br><span class="meta">${INCOME_CADENCE_LABEL[p.cadence]}, last on ${p.last}${acctName(p.accountId) ? " into " + esc(acctName(p.accountId)) : ""}</span></span>
-      <span class="amt" style="color:var(--accent)">${fmt(p.amount)} · Add</span>
-    </button>`).join("");
-  document.querySelectorAll("#regularIncomeList [data-regular]").forEach((el) => {
-    el.onclick = () => {
-      const p = found[Number(el.dataset.regular)];
-      openIncomeForm(null);
-      $("incSource").value = p.source;
-      $("incAmount").value = p.amount;
-      $("incCadence").value = p.cadence;
-      $("incSemimonthlyDay1").value = p.day1 ?? "";
-      $("incSemimonthlyDay2").value = p.day2 ?? "";
-      $("incNextExpected").value = p.next;
-      $("incAccount").value = p.accountId ?? "";
-      updateIncomeSemimonthlyVisibility();
-      updateIncomeFieldHighlighting();
-    };
-  });
-}
-
-function updateIncomeSemimonthlyVisibility() {
-  $("incomeSemimonthlyRow").classList.toggle("hidden", $("incCadence").value !== "semimonthly");
-}
-fillEnumSelect($("incCadence"), INCOME_CADENCE_LABEL);
 fillEnumSelect($("sCycle"), BILLING_CYCLE_LABEL);
-$("incCadence").addEventListener("change", updateIncomeSemimonthlyVisibility);
-
-const openNewIncomeForm = () => openIncomeForm(null);
-$("addIncomeBtn").onclick = openNewIncomeForm;
-$("cancelIncomeBtn").onclick = closeIncomeForm;
-
-function openIncomeForm(src) {
-  editingIncome = src;
-  $("incomeFormTitle").textContent = src ? "Edit income source" : "New income source";
-  $("incSource").value = src?.source ?? "";
-  $("incAmount").value = src?.amount ?? "";
-  $("incCadence").value = src?.cadence ?? "monthly";
-  $("incSemimonthlyDay1").value = src?.semimonthly_day_1 ?? "";
-  $("incSemimonthlyDay2").value = src?.semimonthly_day_2 ?? "";
-  $("incNextExpected").value = src?.next_expected ?? "";
-  incomeFormOpenedDate = $("incNextExpected").value;
-  incomeFormOpenedActive = src ? !!src.is_active : true;
-  $("incAccount").value = src?.account_id ?? "";
-  $("incActive").checked = src ? !!src.is_active : true;
-  $("incNotes").value = src?.notes ?? "";
-  $("deleteIncomeBtn").classList.toggle("hidden", !src);
-  updateIncomeSemimonthlyVisibility();
-  updateIncomeFieldHighlighting();
-  $("incomeForm").classList.remove("hidden");
-  $("incomeForm").scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-function closeIncomeForm() { $("incomeForm").classList.add("hidden"); editingIncome = null; }
-// Same reason as subFormOpenedDate: the catch-up loop moves next_expected on
-// by itself, and a form opened before that must not move it back.
-let incomeFormOpenedDate = "";
-let incomeFormOpenedActive = true;
-
-// Same live "still empty" red border as REQUIRED_QUICK_ADD_FIELDS and
-// REQUIRED_HOLDING_FIELDS - this form had neither, so nothing on it showed
-// as required until a rejected Save said so in a toast.
-//
-// The two semimonthly day fields are checked separately rather than sitting
-// in the list: they are required only for that one cadence, and painting a
-// red border on a row that is currently hidden would flag a field the user
-// cannot even see.
-const REQUIRED_INCOME_FIELDS = ["incSource", "incAmount"];
-function updateIncomeFieldHighlighting() {
-  for (const id of REQUIRED_INCOME_FIELDS) {
-    $(id).classList.toggle("field-required", !$(id).value.trim());
-  }
-  const semimonthly = $("incCadence").value === "semimonthly";
-  for (const id of ["incSemimonthlyDay1", "incSemimonthlyDay2"]) {
-    $(id).classList.toggle("field-required", semimonthly && !$(id).value);
-  }
-  updateIncomeAutoLogNote();
-}
-
-// next_expected and account_id are deliberately NOT required to save: a
-// source with neither still counts for hasAnyIncome() and the Q&A,
-// which is a real thing to want ("I earn this, but do not touch my
-// balances"). But autoLogDueIncome() skips any source missing either one, so
-// leaving them blank silently disables the one thing this form promises -
-// the exact silent-no-op class of bug the project notes already record two of.
-// Stating the consequence keeps the legitimate state available without
-// letting it fail quietly.
-//
-// It has a second job, added with the Finish setting up strip, and it is the
-// same one updateSubAutoLogNote() has: once both are filled in and the date
-// has already passed, the next open adds every pay day since. For pay that
-// really was missed that is right; for a balance already corrected by hand it
-// counts the same money twice, so the form says how many and offers the next
-// date instead.
-function updateIncomeAutoLogNote() {
-  const note = $("incomeAutoLogNote");
-  const nextBtn = $("incomeUseNextDateBtn");
-  const date = $("incNextExpected").value;
-  const accountId = $("incAccount").value;
-  const missing = [];
-  if (!date) missing.push("the next pay day");
-  if (!accountId) missing.push("an account");
-  let text = "";
-  let warn = false;
-  let nextDate = null;
-  if (missing.length) {
-    text = `Add ${missing.join(" and ")}, and the app will add this money for you each time it arrives. Left blank, it is only a note and no money is ever added anywhere.`;
-  } else if ($("incActive").checked && bankReports(accountId)) {
-    text = `Your bank reports ${acctName(accountId)}, so each deposit is read from there and the app adds nothing itself. The forecast on Plan uses this.`;
-  } else if ($("incActive").checked) {
-    const cadence = $("incCadence").value;
-    const preview = incomeCatchUp({
-      next_expected: date, cadence,
-      semimonthly_day_1: parseInt($("incSemimonthlyDay1").value, 10) || null,
-      semimonthly_day_2: parseInt($("incSemimonthlyDay2").value, 10) || null,
-    }, localDateISO());
-    text = catchUpSentence(preview, {
-      noun: "deposit",
-      amount: parseFloat($("incAmount").value),
-      effect: `and add ${preview.count === 1 ? "it" : "them"} to ${acctName(accountId)}`,
-    });
-    if (preview.count > 1) {
-      warn = true;
-      nextDate = preview.next;
-      text += " If your balance already includes them, use the next date instead.";
-    }
-  }
-  note.textContent = text;
-  note.classList.toggle("hidden", !text);
-  note.classList.toggle("warn", warn);
-  nextBtn.classList.toggle("hidden", !nextDate);
-  nextBtn.dataset.date = nextDate || "";
-  nextBtn.textContent = nextDate ? `Use the next date, ${shortDay(nextDate)}` : "";
-}
-$("incomeUseNextDateBtn").onclick = () => {
-  const date = $("incomeUseNextDateBtn").dataset.date;
-  if (!date) return;
-  $("incNextExpected").value = date;
-  updateIncomeFieldHighlighting(); // refreshes the note too, since .value fires no event
-  $("incNextExpected").focus();
-};
-$("incActive").addEventListener("change", updateIncomeAutoLogNote);
-
-for (const id of [...REQUIRED_INCOME_FIELDS, "incSemimonthlyDay1", "incSemimonthlyDay2", "incNextExpected"]) {
-  $(id).addEventListener("input", updateIncomeFieldHighlighting);
-}
-// change, not input: a <select> and a date picker both report a mouse-driven
-// choice as change, and incNextExpected needs both (typed vs. picked).
-for (const id of ["incCadence", "incAccount", "incNextExpected"]) {
-  $(id).addEventListener("change", updateIncomeFieldHighlighting);
-}
-
-$("saveIncomeBtn").onclick = async () => {
-  updateIncomeFieldHighlighting();
-  const source = $("incSource").value.trim();
-  const amount = parseFloat($("incAmount").value);
-  if (!source) { flagField("incSource", "Give this income source a name."); return toast("Source required", "error"); }
-  if (!amount || amount <= 0) { flagField("incAmount", "Enter an amount greater than 0."); return toast("Enter a valid amount", "error"); }
-  const cadence = $("incCadence").value;
-  let semimonthlyDay1 = null;
-  let semimonthlyDay2 = null;
-  if (cadence === "semimonthly") {
-    semimonthlyDay1 = parseInt($("incSemimonthlyDay1").value, 10) || null;
-    semimonthlyDay2 = parseInt($("incSemimonthlyDay2").value, 10) || null;
-    // Range-checked, not just present. This used to test only truthiness, so
-    // a typed -3 passed (parseInt gives -3, which is truthy) and
-    // advanceIncomeDate then produced the malformed string "2026-09--3" for
-    // a `date` column. The identical field on the liability form has always
-    // been validated this way; the income form simply never was.
-    for (const [label, v, id] of [["First pay day", semimonthlyDay1, "incSemimonthlyDay1"],
-                                  ["Second pay day", semimonthlyDay2, "incSemimonthlyDay2"]]) {
-      if (v !== null && (!Number.isInteger(v) || v < 1 || v > 31)) {
-        flagField(id, "Enter a day of the month from 1 to 31.");
-        return toast(`${label} must be a day from 1 to 31`, "error");
-      }
-    }
-    if (!semimonthlyDay1 || !semimonthlyDay2) {
-      flagField(["incSemimonthlyDay1", "incSemimonthlyDay2"]);
-      return toast("Enter both pay days for a semimonthly source");
-    }
-  }
-  const row = {
-    source, amount, cadence,
-    semimonthly_day_1: semimonthlyDay1,
-    semimonthly_day_2: semimonthlyDay2,
-    account_id: $("incAccount").value || null,
-    notes: $("incNotes").value.trim() || null,
-  };
-  if (dateWasChanged(editingIncome, $("incNextExpected").value, incomeFormOpenedDate)) {
-    row.next_expected = $("incNextExpected").value || null;
-  }
-  // The same for Active, which the loop also writes: a one-off deposit is
-  // claimed by switching it OFF the moment it is added. A form opened before
-  // that and saved untouched would switch it back on, and the next load would
-  // add the same money again.
-  if (!editingIncome || $("incActive").checked !== incomeFormOpenedActive) {
-    row.is_active = $("incActive").checked;
-  }
-  $("saveIncomeBtn").disabled = true;
-  const q = editingIncome
-    ? sb.from("income").update(row).eq("id", editingIncome.id)
-    : sb.from("income").insert(row);
-  const { error } = await q;
-  $("saveIncomeBtn").disabled = false;
-  if (error) { flagField("incSource"); return toast(dbMessage(error)); }
-  // Read before closing, for the reason saveSubBtn records: the close clears
-  // editingIncome, so this toast said "added" after every edit.
-  const wasEdit = !!editingIncome;
-  closeIncomeForm();
-  await loadIncome();
-  toast(wasEdit ? "Income source updated" : "Income source added");
-};
-
-$("deleteIncomeBtn").onclick = async () => {
-  if (!editingIncome) return;
-  if (!(await confirmModal("Deposits already logged from it stay in your history. You can undo this straight afterwards.",
-      { title: `Delete ${editingIncome.source}?` }))) return;
-  const row = editingIncome;
-  closeIncomeForm();
-  await deleteLeafRowWithUndo({
-    table: "income", row, label: row.source,
-    restoredMsg: "Income source restored",
-    after: loadIncome,
-  });
-};
 
 // ---- PROFILE (feeds discount matching) -------------------------------------
 // Graduation year and school only mean anything for a current student, so the
@@ -14290,13 +13941,6 @@ const BILL_NEEDS = {
   no_date: "the date it is next due",
   account_gone: "a new account, the one it used is no longer here",
 };
-const INCOME_NEEDS = {
-  no_account: "an account to go into",
-  no_date: "the next pay day",
-  account_gone: "a new account to go into, the one it used is no longer here",
-  no_pay_days: "both of its pay days",
-};
-
 function setupItems() {
   const today = localDateISO();
   const items = [];
@@ -14344,30 +13988,6 @@ function setupItems() {
         showSubTabFor("logSubBills");
         openSubForm(first.sub);
         flagField(firstNeeds.map((n) => (n === "no_date" ? "sRenewal" : "sAccount")));
-      },
-    });
-  }
-
-  const stuckIncome = incomeSources
-    .map((src) => ({ src, why: incomeAutoLogBlocker(src, accounts) }))
-    .filter((b) => FIXABLE_BLOCKERS.has(b.why));
-  if (stuckIncome.length) {
-    const first = stuckIncome[0];
-    const one = stuckIncome.length === 1;
-    const firstNeeds = incomeMissing(first.src, accounts);
-    const allNeeds = [...new Set(stuckIncome.flatMap((b) => incomeMissing(b.src, accounts)))];
-    const fieldFor = { no_account: ["incAccount"], account_gone: ["incAccount"], no_date: ["incNextExpected"], no_pay_days: ["incSemimonthlyDay1", "incSemimonthlyDay2"] };
-    items.push({
-      key: setupKey("income", stuckIncome.map((b) => b.src)),
-      title: one ? `${first.src.source} is not being added to any balance` : `${stuckIncome.length} kinds of income are not being added to any balance`,
-      detail: one
-        ? `It needs ${andList(firstNeeds.map((n) => INCOME_NEEDS[n]))} before the app can add it for you when it arrives.`
-        : `${nameList(stuckIncome.map((b) => b.src.source))}. Each needs ${allNeeds.length === 1 ? INCOME_NEEDS[allNeeds[0]] : "an account to go into and a next pay day"} before the app can add it for you.`,
-      action: one ? "Fix it" : "Fix the first",
-      run: () => {
-        showSubTabFor("logSubIncome");
-        openIncomeForm(first.src);
-        flagField(firstNeeds.flatMap((n) => fieldFor[n]));
       },
     });
   }
@@ -16441,7 +16061,7 @@ $("exportLogBtn").onclick = () => exportPage(
   `log-${today()}`,
   () => logSections({
     expenses: [...allExpenses].sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at))),
-    activity: accountActivity, subscriptions, accounts, assets, debts, income: incomeSources,
+    activity: accountActivity, subscriptions, accounts, assets, debts,
     // The same two calls renderNetWorth() makes, in the same order, so the
     // headline in the file is the one on the card rather than a second
     // total summed from the rows below it.
@@ -16449,7 +16069,7 @@ $("exportLogBtn").onclick = () => exportPage(
     banks: bankInUse().map((b) => ({ bank: bankConnectionOf(b)?.institution, name: bankAccountName(b), account_id: b.account_id, keeps: bankAssetOf(b) && investLabel(bankAssetOf(b)), balance: b.bank_balance })),
   }, acctName),
   allExpenses.length || accountActivity.length || subscriptions.length || accounts.length
-    || assets.length || debts.length || incomeSources.length,
+    || assets.length || debts.length,
   { page: "Log" });
 
 $("exportPlanBtn").onclick = () => exportPage(
@@ -16466,7 +16086,7 @@ $("exportPlanBtn").onclick = () => exportPage(
       budgets: statuses,
       split: budgetSplit(statuses, sinkingFundMonthlyTotal(fundStatuses)),
       funds: fundStatuses,
-      forecast: account ? forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), incomeSources, 30) : [],
+      forecast: account ? forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), regularPay(), 30) : [],
       forecastAccount: account ? acctLabel(account) : "",
     });
   },

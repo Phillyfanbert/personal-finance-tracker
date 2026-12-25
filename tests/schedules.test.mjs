@@ -1,4 +1,5 @@
-// Everything the app does to money on its own: bills, pay, and interest.
+// Everything the app does to money on its own: bills and interest. And pay days,
+// which it only expects.
 //
 // Each of these runs unprompted when the app opens, so a mistake repeats on
 // every load. Two of the worst bugs this app has shipped lived here: a pay
@@ -11,7 +12,7 @@ import { advanceIncomeDate } from "../app/income.js";
 import { advanceRenewal } from "../app/subscriptions.js";
 import { accrueMonthly, interestPayments } from "../app/savingsInterest.js";
 import { loanInterestAccruals } from "../app/loanInterest.js";
-import { billAutoLogBlocker, incomeAutoLogBlocker, billCatchUp, incomeCatchUp } from "../app/setup.js";
+import { billAutoLogBlocker, billCatchUp } from "../app/setup.js";
 
 const accounts = [
   { id: "chk", linked_asset_id: "a1" },
@@ -36,23 +37,9 @@ test("pay days step by their cadence", () => {
   assert.equal(advanceIncomeDate("2026-02-15", "semimonthly", 15, 31), "2026-02-28");
 });
 
-test("a pay source that cannot move is never auto-logged (it was logged 36 times on every open)", () => {
-  // advanceIncomeDate hands the same date back for these, which is what made
-  // the catch-up loop log one deposit over and over.
+test("a pay day that cannot be worked out stays where it is", () => {
   assert.equal(advanceIncomeDate("2026-11-01", "semimonthly", 1, null), "2026-11-01");
   assert.equal(advanceIncomeDate("2026-11-01", "fortnightly"), "2026-11-01");
-  const base = { is_active: true, account_id: "chk", next_expected: "2026-11-01" };
-  assert.equal(incomeAutoLogBlocker({ ...base, cadence: "semimonthly", semimonthly_day_1: 1 }, accounts), "no_pay_days");
-  assert.equal(incomeAutoLogBlocker({ ...base, cadence: "fortnightly" }, accounts), "cadence");
-  assert.equal(incomeAutoLogBlocker({ ...base, cadence: "monthly" }, accounts), null);
-});
-
-test("pay is only logged into an account that can hold money", () => {
-  const base = { is_active: true, cadence: "monthly", next_expected: "2026-11-01" };
-  assert.equal(incomeAutoLogBlocker({ ...base }, accounts), "no_account");
-  assert.equal(incomeAutoLogBlocker({ ...base, account_id: "card" }, accounts), "account_gone");
-  assert.equal(incomeAutoLogBlocker({ ...base, account_id: "old" }, accounts), "account_gone");
-  assert.equal(incomeAutoLogBlocker({ ...base, account_id: "chk", is_active: false }, accounts), "inactive");
 });
 
 test("a bill is only logged when it has an account, a date and a real cycle", () => {
@@ -68,8 +55,6 @@ test("the catch-up preview counts every missed cycle, the number the form warns 
   const bill = billCatchUp({ next_renewal: "2026-08-28", billing_cycle: "monthly" }, "2026-11-19");
   assert.equal(bill.count, 3);
   assert.equal(bill.next, "2026-11-28");
-  const pay = incomeCatchUp({ next_expected: "2026-11-05", cadence: "weekly" }, "2026-11-19");
-  assert.equal(pay.count, 3);
 });
 
 test("deposit interest compounds, keeps its day of the month, and is never back-paid", () => {

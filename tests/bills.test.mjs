@@ -137,7 +137,7 @@ test("a bill still waiting for the bank counts in what is left to spend and in t
   assert.equal(waiting.awaited, true);
   const now = new Date(2031, 2, 13), limits = [{ limit: 500, spent: 100 }];
   assert.deepEqual([safeToSpend(limits, [waiting], 0, now).upcoming, safeToSpend(limits, [bill()], 0, now).upcoming], [80, 0]);
-  const at = (b) => forecastCashFlow({ id: "chk", linked_asset_id: "a" }, 1000, [b], [], 30, now).map((p) => [p.date, p.balance]);
+  const at = (b) => forecastCashFlow({ id: "chk", linked_asset_id: "a" }, 1000, [b], 30, now).map((p) => [p.date, p.balance]);
   assert.deepEqual(at(waiting).slice(1), [["2031-03-14", 920], ["2031-04-10", 840]]);
   assert.deepEqual(at(bill()).slice(1), [["2031-04-10", 920]]);
 });

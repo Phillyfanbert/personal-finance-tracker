@@ -1216,7 +1216,7 @@
         </div>
         <div style="display:flex;gap:8px;margin-top:12px">
           <button class="secondary btn-xs" id="openCsvImportBtn">Import CSV</button>
-          <button class="secondary btn-xs" id="moneyInFromQuickBtn">Money received</button>
+          <button class="secondary btn-xs" id="moneyInFromQuickBtn">Add income</button>
         </div>
       </div>
 
@@ -1333,7 +1333,7 @@
       <div class="card" id="moneyInCard">
         <div class="topbar">
           <h2>Income log</h2>
-          <button class="secondary btn-xs" id="moneyInFromIncomeBtn">Money received</button>
+          <button class="secondary btn-xs" id="moneyInFromIncomeBtn">+ Add income</button>
         </div>
         <p class="muted caption" id="moneyInMonthLabel" style="margin:var(--sp-2) 0 0"></p>
         <div class="big" id="moneyInMonth" style="font-size:30px">$0</div>
@@ -2210,16 +2210,16 @@
         <div class="topbar">
           <div class="card-head">
             <h2>Cash flow forecast</h2>
-            <span class="info-icon" tabindex="0" role="button" data-info="forecastExplainer" title="Where one account is heading over the next 30 days, built only from your bills and from pay that arrives on a steady schedule. It never guesses your day-to-day spending, so treat the line as the best case rather than a prediction. Pick an account you owe money on and it projects what you would owe instead.">i</span>
+            <span class="info-icon" tabindex="0" role="button" data-info="forecastExplainer" title="Where one account would be over the next 30 days if only your bills happened. Income and everyday spending are left out, because they change. Pick an account you owe money on and it shows what you would owe instead.">i</span>
           </div>
           <select id="forecastAccountSelect" aria-label="Account to forecast" style="width:auto;font-size:12px"></select>
         </div>
-        <p class="muted explainer hidden" id="forecastExplainer">Where one account is heading over the next 30 days, built only from your bills and from pay that arrives on a steady schedule. It never guesses your day-to-day spending, so treat the line as the best case rather than a prediction. Pick an account you owe money on and it projects what you would owe instead.</p>
+        <p class="muted explainer hidden" id="forecastExplainer">Where one account would be over the next 30 days if only your bills happened. Income and everyday spending are left out, because they change. Pick an account you owe money on and it shows what you would owe instead.</p>
         <div class="chartbox short"><canvas id="forecastChart"></canvas></div>
         <!-- Written by renderCashFlowForecast: the wording changes with the
              account, since a rising line means opposite things for money you
              hold and money you owe. -->
-        <p class="muted" id="forecastNote" style="margin:8px 0 0">The next 30 days, using only your bills and pay that arrives on a steady schedule. It does not try to guess your everyday spending.</p>
+        <p class="muted" id="forecastNote" style="margin:8px 0 0">The next 30 days if only your bills happen. Income and everyday spending are left out, because they change.</p>
       </div>
     </div>
 
@@ -2965,8 +2965,8 @@
 
   <div id="moneyInModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="moneyInTitle">
     <div class="sheet">
-      <div class="topbar"><strong id="moneyInTitle">Money received</strong><button class="secondary btn-sm" id="moneyInClose" aria-label="Close">✕</button></div>
-      <p class="muted" style="margin:0 0 8px">Money that came in: pay, cash, a gift, something you sold. If it is money back on something you bought, open that purchase in Recent History instead, so it comes off what you spent rather than counting as income. A connected account doesn't need this, because its deposits come from your bank.</p>
+      <div class="topbar"><strong id="moneyInTitle">Add income</strong><button class="secondary btn-sm" id="moneyInClose" aria-label="Close">✕</button></div>
+      <p class="muted" style="margin:0 0 8px">Any money that came in: pay, cash, a gift, something you sold. If your bank later sends a deposit for the same amount, it's matched to this one and counted once. For money back on a purchase, open that purchase in Recent History instead.</p>
       <div class="row">
         <div><label for="moneyInAmount">Amount (required)</label><input id="moneyInAmount" type="number" step="0.01" min="0" inputmode="decimal" /></div>
         <div><label for="moneyInDate">Date (required)</label><input id="moneyInDate" type="date" /></div>
@@ -2976,7 +2976,7 @@
       <label for="moneyInDesc">What was it for (optional)</label>
       <input id="moneyInDesc" maxlength="500" placeholder="Sold my old bike" />
       <div style="height:12px"></div>
-      <button id="moneyInConfirmBtn">Add money received</button>
+      <button id="moneyInConfirmBtn">Add income</button>
     </div>
   </div>
 
@@ -3538,8 +3538,8 @@
         <div class="help-topic" id="helpTopic-income-log">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-income-log-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Income log</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-income-log-body">
-          <p>Everything that came in: pay, deposits from a connected bank, interest, dividends and anything you add with <strong>Money received</strong>. The figure on top is this month.</p>
-          <p>There is nothing to set up. Once the same pay has come in three times or more on a steady schedule, the forecast on Plan counts on it.</p>
+          <p>Everything that came in: pay, deposits from a connected bank, interest, dividends and anything you add with <strong>Add income</strong>. The figure on top is this month.</p>
+          <p>Add each one when it comes in, for whatever it came to. Nothing repeats by itself. If your bank later sends a deposit for the same amount, it's matched to the one you added and counted once.</p>
           <p>A refund is not income. It comes off what you spent instead. Money moved between your own accounts is not income either.</p>
           <p>The undo arrow takes a row out again. One that came from your bank goes back to its list, where you can say what it really was.</p>
           </div>
@@ -3707,7 +3707,7 @@
         <div class="help-topic" id="helpTopic-cash-flow-forecast">
           <h3 class="help-topic-h"><button type="button" class="help-topic-head" aria-expanded="false" aria-controls="helpTopic-cash-flow-forecast-body"><span class="help-chevron" aria-hidden="true">&#9656;</span>Cash flow forecast</button></h3>
           <div class="help-topic-body hidden" id="helpTopic-cash-flow-forecast-body">
-          <p>Any account projected 30 days ahead, built only from its bills and any regular pay. Pay counts once it has come in three times or more on a steady schedule, at its usual amount.</p>
+          <p>Any account 30 days ahead, as if only its bills happened. Income and everyday spending are left out, because the amounts and the days change.</p>
           <p>For a card or a loan the line means what you would owe, so a rising line is the opposite of good. The caption under the chart says which you are looking at.</p>
           
           </div>

@@ -35,7 +35,7 @@ const section = (t) => console.log(`\n--- ${t} ---`);
 // markup-driven) for the path to still exist.
 const PATHS = [
   // ---- money in ----------------------------------------------------------
-  { dir: "in",  event: "Pay, a gift or a sale, typed in",  via: "Money received",                  marker: '$("moneyInConfirmBtn")' },
+  { dir: "in",  event: "Pay, a gift or a sale, typed in",  via: "Add income",                      marker: '$("moneyInConfirmBtn")' },
   { dir: "in",  event: "Interest on a deposit account",    via: "autoLogSavingsInterest",          marker: "async function autoLogSavingsInterest" },
   { dir: "in",  event: "A dividend from a holding",        via: "dividend modal",                  marker: '$("dividendConfirmBtn")' },
   { dir: "in",  event: "Selling an investment",            via: "holding_sale",                    marker: 'activityStep("holding_sale"' },
@@ -77,7 +77,7 @@ const PATHS = [
 // Listed so the omission is a decision on the record rather than an oversight.
 const DEFERRED = [
   { event: "Borrowing (a loan paying out cash)",
-    why: "Recorded as two real events that already exist: raise the account balance (asset_adjust) and raise what is owed (owed_adjust). Net worth is correctly unchanged. IMPORTANT: Money received is the WRONG tool here, because borrowed money is not income and booking it that way would inflate both income and the savings rate - the same mistake booking a refund as income would make. A single combined action is the clearest candidate if this turns out to be common; it would also have to handle a loan that never touches a tracked account at all, such as a mortgage paid straight to a seller." },
+    why: "Recorded as two real events that already exist: raise the account balance (asset_adjust) and raise what is owed (owed_adjust). Net worth is correctly unchanged. IMPORTANT: Add income is the WRONG tool here, because borrowed money is not income and booking it that way would inflate both income and the savings rate - the same mistake booking a refund as income would make. A single combined action is the clearest candidate if this turns out to be common; it would also have to handle a loan that never touches a tracked account at all, such as a mortgage paid straight to a seller." },
   { event: "An overdraft or late fee",
     why: "A real fee is the bank's own per-item decision and is frequently waived, so there is no rule to compute it from. Recorded as an ordinary expense." },
   { event: "Dividends reinvested automatically",

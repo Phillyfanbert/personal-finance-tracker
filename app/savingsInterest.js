@@ -72,11 +72,7 @@ export function monthlyInterest(balance, ratePct) {
 // Stepping from the previous result is what made a payment day ratchet
 // earlier and never recover: from the 31st, a naive step gives Feb 28, then
 // Mar 28, then Apr 28 forever. Anchored, it gives Feb 28, Mar 31, Apr 30,
-// which is how a real monthly schedule behaves. Deliberately local rather
-// than income.js's advanceIncomeDate, which clamps from the previous value
-// for a cadence whose parameters genuinely differ - the same
-// each-module-self-contained reasoning income.js itself records for not
-// importing payoff.js's addMonthsISO.
+// which is how a real monthly schedule behaves.
 function addMonthAnchored(iso, anchorDay) {
   const [y, m] = iso.split("-").map(Number);
   if (!Number.isFinite(y) || !Number.isFinite(m)) return null;

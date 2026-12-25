@@ -71,7 +71,7 @@ export const TOUR_STEPS = {
       target: "quickAddCard",
       subtab: "logSubSpending",
       title: "Writing down something you bought",
-      body: "Type it however you would say it out loud, like \"14 lunch chipotle debit\". The app pulls out the amount, where you spent it, and which card or account you used, then shows you what it worked out before saving. Nothing is saved until you press Save, so it is safe to experiment. If you are travelling, pick the trip in the Trip box to keep that spending together. If you have a file of transactions from your bank, Import CSV brings those in instead. Money received is the other direction: money that came IN once, like a side job or a gift.",
+      body: "Type it however you would say it out loud, like \"14 lunch chipotle debit\". The app pulls out the amount, where you spent it, and which card or account you used, then shows you what it worked out before saving. Nothing is saved until you press Save, so it is safe to experiment. If you are travelling, pick the trip in the Trip box to keep that spending together. If you have a file of transactions from your bank, Import CSV brings those in instead. Add income is the other direction: any money that came in.",
       placement: "bottom",
     },
     {
@@ -100,7 +100,7 @@ export const TOUR_STEPS = {
       target: "moneyInCard",
       subtab: "logSubIncome",
       title: "What came in",
-      body: "Under the Income tab, everything you received: pay, deposits from a connected bank, interest, a gift. The figure on top is this month. There is nothing to set up. Money received adds cash, or pay into an account that is not connected.",
+      body: "Under the Income tab, everything you received: pay, deposits from a connected bank, interest, a gift. The figure on top is this month. Add income writes down anything your bank doesn't bring in, like cash, or pay into an account that is not connected.",
       placement: "bottom",
     },
     {
@@ -168,7 +168,7 @@ export const TOUR_STEPS = {
     {
       target: "forecastChart",
       title: "Where your balance is heading",
-      body: "Pick an account and see the next 30 days, built only from your bills and from pay that has arrived on a steady schedule. It does not try to guess your everyday spending, so treat it as the floor rather than a prediction.",
+      body: "Pick an account and see the next 30 days, as if only your bills happened. Income and everyday spending are left out, because they change.",
       placement: "top",
     },
     {

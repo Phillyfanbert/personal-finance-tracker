@@ -1,5 +1,4 @@
-// Everything the app does to money on its own: bills and interest. And pay days,
-// which it only expects.
+// Everything the app does to money on its own: bills and interest.
 //
 // Each of these runs unprompted when the app opens, so a mistake repeats on
 // every load. Two of the worst bugs this app has shipped lived here: a pay
@@ -8,7 +7,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { advanceIncomeDate } from "../app/income.js";
 import { advanceRenewal } from "../app/subscriptions.js";
 import { accrueMonthly, interestPayments } from "../app/savingsInterest.js";
 import { loanInterestAccruals } from "../app/loanInterest.js";
@@ -26,20 +24,6 @@ test("a bill's next date lands on a real day in short months", () => {
   assert.equal(advanceRenewal("2026-11-30", "quarterly"), "2027-02-28");
   // A cycle with no set gap does not move, and the loop must not try to log it.
   assert.equal(advanceRenewal("2026-11-01", "other"), "2026-11-01");
-});
-
-test("pay days step by their cadence", () => {
-  assert.equal(advanceIncomeDate("2026-11-28", "weekly"), "2026-12-05");
-  assert.equal(advanceIncomeDate("2026-12-25", "biweekly"), "2027-01-08");
-  assert.equal(advanceIncomeDate("2026-11-01", "semimonthly", 1, 15), "2026-11-15");
-  assert.equal(advanceIncomeDate("2026-11-15", "semimonthly", 1, 15), "2026-12-01");
-  assert.equal(advanceIncomeDate("2026-01-31", "semimonthly", 15, 31), "2026-02-15");
-  assert.equal(advanceIncomeDate("2026-02-15", "semimonthly", 15, 31), "2026-02-28");
-});
-
-test("a pay day that cannot be worked out stays where it is", () => {
-  assert.equal(advanceIncomeDate("2026-11-01", "semimonthly", 1, null), "2026-11-01");
-  assert.equal(advanceIncomeDate("2026-11-01", "fortnightly"), "2026-11-01");
 });
 
 test("a bill is only logged when it has an account, a date and a real cycle", () => {

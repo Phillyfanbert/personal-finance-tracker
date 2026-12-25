@@ -2,21 +2,14 @@
 // Cash flow forecast (Reports page). Pure, unit-testable - the
 // forward-projecting mirror of accountHistory.js's buildBalanceHistory(),
 // which walks BACKWARD from today through known past deltas. This walks
-// FORWARD from today through known FUTURE scheduled events only (upcoming
-// subscription charges via advanceRenewal(), upcoming income deposits via
-// advanceIncomeDate()) - deliberately no blended "average recent spending"
-// estimate. A forecast built only from real scheduled items is honest
-// about what it actually knows; blending in a spending average would make
-// the line look more predictive than this app should claim to be, the
-// same restraint held everywhere else in this app (never a fabricated
-// number, never advice). Returns the same [{date, balance}] shape
-// buildBalanceHistory() does, so it drops straight into renderLineChart()
-// unchanged. Imports advanceRenewal/advanceIncomeDate directly rather than
-// taking them as parameters - the same established
-// pattern of cross-importing pure helpers from other logic modules.
+// FORWARD from today through the account's bills, via advanceRenewal(), and
+// nothing else. No average of recent spending, and no income: pay changes in
+// amount and timing, so expecting it would make the line look more certain than
+// this app can be (the user, 2026-12-24). Returns the same [{date, balance}]
+// shape buildBalanceHistory() does, so it drops straight into
+// renderLineChart() unchanged.
 // ============================================================================
 import { advanceRenewal } from "./subscriptions.js";
-import { advanceIncomeDate } from "./income.js";
 import { localDateISO } from "./dates.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -26,10 +19,9 @@ const MAX_OCCURRENCES = 36; // same defensive cap autoLogDueSubscriptions uses
  * @param {object} account
  * @param {number} currentBalance
  * @param {object[]} subscriptions - active ones tied to this account subtract
- * @param {object[]} regularPay - what detectRegularIncome() found; into this account adds
  * @param {number} days how far forward to project (default 30)
  */
-export function forecastCashFlow(account, currentBalance, subscriptions, regularPay, days, today = new Date()) {
+export function forecastCashFlow(account, currentBalance, subscriptions, days, today = new Date()) {
   const windowDays = days || 30;
   // A liability-linked account's balance is what is OWED, so every delta
   // flips: a bill charged to a card makes the debt bigger, not smaller.
@@ -69,18 +61,6 @@ export function forecastCashFlow(account, currentBalance, subscriptions, regular
       const next = advanceRenewal(renewal, sub.billing_cycle);
       if (next === renewal) break; // 'other' cycle never advances - avoid looping forever
       renewal = next;
-      occurrences++;
-    }
-  }
-
-  for (const src of regularPay) {
-    if (!src.is_active || !src.next_expected || src.account_id !== account.id) continue;
-    let expected = src.next_expected;
-    let occurrences = 0;
-    while (expected <= horizonStr && occurrences < MAX_OCCURRENCES) {
-      add(expected, sign * Number(src.amount));
-      if (src.cadence === "one_time") break; // never advances
-      expected = advanceIncomeDate(expected, src.cadence, src.semimonthly_day_1, src.semimonthly_day_2);
       occurrences++;
     }
   }

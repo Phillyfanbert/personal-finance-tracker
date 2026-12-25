@@ -27,7 +27,6 @@ import { formatMoney as money, monthName } from "./wiki.js";
 import { readDates, runQuery, dayLabel } from "./qaReader.js";
 import { localDateISO, localMonthKey } from "./dates.js";
 import { advanceRenewal } from "./subscriptions.js";
-import { advanceIncomeDate } from "./income.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const num = (v) => Number(v || 0);
@@ -67,7 +66,7 @@ const orNamed = (test, re, side) => (e) => test(e) || (e.pool === "money" && VAG
 // before the next is looked for. `one`/`many` are how the answer names it.
 const KINDS = [
   ["bills", /\b(?:(?:bills|subscriptions)(?: ?\/ ?| and | or )(?:bills|subscriptions)|recurring (?:bills?|payments?|charges?|expenses?)|subscriptions?|bills?|memberships?)\b/, (e) => e.pool === "bills", "bill or subscription", "bills and subscriptions"],
-  ["income", /\b(?:income sources?|sources? of income|jobs?|pay ?che(?:ck|que)s?|salary|salaries|wages?|annual income|yearly income)\b/, (e) => e.pool === "income", "source of regular pay", "sources of regular pay"],
+  ["income", /\b(?:income sources?|sources? of income|jobs?|pay ?che(?:ck|que)s?|salary|salaries|wages?|annual income|yearly income)\b/, (e) => e.pool === "income", "income source", "income sources"],
   ["goals", /\b(?:(?:savings?|financial|money) goals?|goals?|sinking funds?)\b/, (e) => e.pool === "goals", "savings goal", "savings goals"],
   ["budgets", /\b(?:budgets?)\b/, (e) => e.pool === "budgets", "budget", "budgets"],
   ["trips", /\b(?:trips?|vacations?|holidays)\b/, (e) => e.pool === "trips", "trip", "trips"],
@@ -120,7 +119,7 @@ const TAIL = [
   [/^(?:stocks?|shares?|holdings?|position)$/, (e) => e.pool === "holdings" || e.pool === "tracked"],
   [/^(?:subscriptions?|bills?|memberships?|plan)$/, (e) => e.pool === "bills"],
   [/^(?:goals?|fund)$/, (e) => e.pool === "goals"],
-  [/^(?:jobs?|salary|pay ?che(?:ck|que)s?|wages?)$/, (e) => e.pool === "income"],
+  [/^(?:jobs?|salary|pay ?che(?:ck|que)s?|wages?)$/, () => false], // pay is a log, never a record with a name
   [/^budgets?$/, (e) => e.pool === "budgets"],
 ];
 const TAIL_RE = "credit cards?|cards?|visa|mastercard|credit|checking|savings|accounts?|mortgage|loans?|stocks?|shares?|holdings?|position|subscriptions?|bills?|memberships?|plan|goals?|fund|jobs?|salary|pay ?che(?:ck|que)s?|wages?|budgets?";
@@ -178,7 +177,6 @@ function entities(book) {
   return [
     ...(book.money || []).map((e) => ({ ...e, pool: "money" })),
     ...(book.bills || []).map((e) => ({ ...e, pool: "bills" })),
-    ...(book.income || []).map((e) => ({ ...e, pool: "income" })),
     ...(book.goals || []).map((e) => ({ ...e, label: e.name, pool: "goals" })),
     ...(book.budgets || []).map((e) => ({ ...e, label: e.category, pool: "budgets" })),
     ...(book.holdings || []).map((e) => ({ ...e, pool: "holdings" })),
@@ -330,14 +328,13 @@ const nameX = (x) => (x.key ? (x.set.length === 1 && x.key !== "accounts" && !x.
 
 // ---- Fields -------------------------------------------------------------------
 
-/** The next day a bill or pay day lands, stepping a date nobody moved on. */
+/** The next day a bill lands, stepping a date nobody moved on. */
 function nextOn(date, step, t0) {
   let d = date; let guard = 0;
   while (d && d < t0 && guard++ < 2000) { const n = step(d); if (!n || n === d) return null; d = n; }
   return d || null;
 }
 export const nextBillDate = (b, t0) => (b.next ? nextOn(b.next, (d) => advanceRenewal(d, b.cycle), t0) : null);
-export const nextPayDate = (s, t0) => (s.next ? nextOn(s.next, (d) => advanceIncomeDate(d, s.cadence, s.day1, s.day2), t0) : null);
 
 /** The next time a day of the month comes round, today included. */
 export function nextDayOfMonth(day, today = new Date()) {
@@ -349,7 +346,7 @@ export function nextDayOfMonth(day, today = new Date()) {
 }
 
 const CYCLE = { monthly: "a month", quarterly: "every 3 months", semiannual: "every 6 months", annual: "a year", other: "each time" };
-const CADENCE = { weekly: "every week", biweekly: "every 2 weeks", semimonthly: "twice a month", monthly: "a month", annual: "a year", one_time: "once" };
+
 const billCost = (b) => `${money(b.amount)} ${CYCLE[b.cycle] || "each time"}`;
 
 const FIELDS = {
@@ -393,7 +390,7 @@ function fieldOf(key, x, all) {
 }
 // Parts of one answer: on separate lines once any of them is a list.
 const joined = (parts) => { const p = parts.filter(Boolean); return p.join(p.some((x) => x.includes("\n")) ? "\n" : " "); };
-const nothing = (x) => ({ answer: `You have no ${x.many || "records like that"} recorded.${x.vague?.length ? ` Recorded without saying what kind: ${x.vague.map((e) => `${e.label} (${money(e.value)}${owed(e) ? " owed" : ""})`).join("; ")}.` : ""}`, counted: `Your ${x.many || "records"} in the app.` });
+const nothing = (x) => (x.key === "income" ? { answer: "The app keeps no list of income sources, only what has come in. The Income log on the Log page shows all of it.", counted: "What the app keeps about income." } : { answer: `You have no ${x.many || "records like that"} recorded.${x.vague?.length ? ` Recorded without saying what kind: ${x.vague.map((e) => `${e.label} (${money(e.value)}${owed(e) ? " owed" : ""})`).join("; ")}.` : ""}`, counted: `Your ${x.many || "records"} in the app.` });
 
 /** What a set is worth, or what is owed on it, each by name and added up. */
 function valueOf(x, { only = null } = {}) {
@@ -454,7 +451,6 @@ function listOf(x) {
   const line = {
     money: (e) => `${e.label} (${owed(e) ? `${money(e.value)} owed` : money(e.value)})`,
     bills: (b) => `${b.label} ${billCost(b)}`,
-    income: (i) => `${i.label}, ${money(i.amount)} ${CADENCE[i.cadence] || ""}`.trim(),
     goals: (g) => `${g.label}, ${money(g.saved)} of ${money(g.target)}`,
     budgets: (b) => `${b.label} ${money(b.limit)} a month`,
     holdings: (h) => `${h.label}, ${qty(h.quantity)} ${shares(h.quantity)} worth ${money(h.value)}`,
@@ -476,29 +472,35 @@ function goalLine(g) {
 }
 const goalsOf = (x) => (x.set.length ? { answer: x.set.length > 1 ? x.set.map(goalLine).join("\n") : goalLine(x.set[0]), counted: "Your savings goals, as the Plan page shows them." } : nothing(x));
 
-function payOf(x, book, per) {
-  const rows = x.set.filter((e) => e.pool === "income");
-  if (!rows.length) return { answer: "No pay has come in on a steady schedule yet, so there is nothing to work that out from.", counted: "Deposits under the same name, three times or more on a steady schedule." };
-  const year = sum(rows, (s) => s.yearly);
-  const each = rows.map((s) => `${s.label} pays ${money(s.amount)} ${CADENCE[s.cadence] || ""}`.trim()).join("; ");
-  const total = per === "month" ? `${money(r2(year / 12))} a month on average, or ${money(year)} a year` : `${money(year)} a year, or ${money(r2(year / 12))} a month on average`;
-  return { answer: `${each}. That is ${total}.`, counted: "Pay that has come in three times or more on a steady schedule, at its usual amount." };
+// Pay is only ever what has come in. It changes in amount and timing, so nothing
+// here gives a salary, a yearly figure or the next pay day.
+const isPayRow = (r) => r.kind === "income" && !/^(?:Interest|Dividend) from /.test(String(r.description || ""));
+function payOf(c) {
+  const rows = (c.book.activity || []).filter(isPayRow);
+  const counted = "The Income log, leaving out interest and dividends.";
+  if (!rows.length) return { answer: "Nothing is recorded as coming in yet.", counted };
+  const months = [0, 1, 2, 3].map((back) => {
+    const ym = localMonthKey(new Date(c.today.getFullYear(), c.today.getMonth() - back, 1));
+    const total = sum(rows.filter((r) => String(r.occurred_at || "").startsWith(ym)), (r) => r.amount);
+    return { total, text: `${money(total)} in ${monthName(ym)}${back ? "" : " so far"}` };
+  });
+  while (months.length > 1 && !months.at(-1).total) months.pop();
+  return { answer: `The app keeps no fixed pay, only what has come in: ${listWords(months.map((m) => m.text))}.`, counted };
 }
 
 function dueOf(x, t0) {
   const dated = (x.bills || []).filter((b) => nextBillDate(b, t0));
   const set = dated.length && !x.set.some((e) => e.due && e.due >= t0) ? dated : x.set;
   if (!set.length) return nothing(x);
-  const rows = set.filter((e) => e.pool === "bills" || e.pool === "income" || (e.pool === "money" && owed(e)));
+  const rows = set.filter((e) => e.pool === "bills" || (e.pool === "money" && owed(e)));
   if (!rows.length) return null;
-  const at = (e) => (e.pool === "bills" ? nextBillDate(e, t0) : e.pool === "income" ? nextPayDate(e, t0) : e.due && e.due >= t0 ? e.due : null);
+  const at = (e) => (e.pool === "bills" ? nextBillDate(e, t0) : e.due && e.due >= t0 ? e.due : null);
   const got = rows.map((e) => ({ e, d: at(e) })).filter((r) => r.d).sort((a, b) => a.d.localeCompare(b.d));
   const none = rows.filter((e) => !at(e)).map((e) => e.label);
-  const names = capped(rows.map((e) => e.label), 6);
-  const counted = rows.every((e) => e.pool === "income") ? `When ${names} should come in next, going by the dates so far.` : `The next due ${verb(rows.length, "date", "dates")} recorded for ${names}.`;
+  const counted = `The next due ${verb(rows.length, "date", "dates")} recorded for ${capped(rows.map((e) => e.label), 6)}.`;
   if (!got.length) return { answer: `No upcoming date is recorded for ${capped(none, 6)}.`, counted };
   const what = (r) => (r.e.pool === "money" ? (r.e.minimum ? ` (minimum ${money(r.e.minimum)})` : "") : ` (${money(r.e.amount)})`);
-  return { answer: `${got.length === 1 ? `${got[0].e.label} is next ${got[0].e.pool === "income" ? "expected" : "due"} on ${dayLabel(got[0].d)}${what(got[0])}` : got.map((r) => `${r.e.label} on ${dayLabel(r.d)}${what(r)}`).join("; ")}.${none.length ? ` No upcoming date is recorded for ${capped(none, 6)}.` : ""}`, counted };
+  return { answer: `${got.length === 1 ? `${got[0].e.label} is next due on ${dayLabel(got[0].d)}${what(got[0])}` : got.map((r) => `${r.e.label} on ${dayLabel(r.d)}${what(r)}`).join("; ")}.${none.length ? ` No upcoming date is recorded for ${capped(none, 6)}.` : ""}`, counted };
 }
 
 function payoffOf(rows, whole) {
@@ -525,7 +527,6 @@ function extremeOf(x, metric, high) {
     limit: { of: FIELDS.limit.of, say: (e) => `at ${money(e.limit)}`, what: "credit limit" },
     min: { of: FIELDS.min.of, say: (e) => `at ${money(e.minimum)} a month`, what: "minimum payment" },
     monthly: { of: (e) => (e.pool === "bills" ? e.monthly : null), say: (e) => `at ${billCost(e)}`, what: "monthly cost" },
-    yearly: { of: (e) => (e.pool === "income" ? e.yearly || null : null), say: (e) => `at ${money(e.amount)} ${CADENCE[e.cadence]}`, what: "yearly pay" },
     avail: { of: FIELDS.avail.of, say: (e) => `with ${money(r2(e.limit - e.value))} left to use`, what: "credit limit" },
     pct: { of: (e) => (e.pool === "goals" ? e.pct : null), say: (e) => `${e.pct}% saved, ${money(e.remaining)} to go`, what: "progress" },
     target: { of: (e) => (e.pool === "goals" ? e.target : null), say: (e) => `at ${money(e.target)}`, what: "target" },
@@ -679,13 +680,12 @@ const thisMonth = (c) => c.spans.every((s) => s.label.includes("rest of") || s.f
 const metricFor = (x, w, said) => {
   if (/^@rate$|^interest$/.test(said || "")) return "rate";
   if (said === "@limit") return "limit"; if (/^(?:@avail|room|credit)$/.test(said || "")) return "avail"; if (said === "@min") return "min";
-  if (isBills(x)) return "monthly"; if (isPay(x)) return "yearly"; if (isBudget(x)) return "budget"; if (isGoals(x)) return "target";
+  if (isBills(x)) return "monthly"; if (isBudget(x)) return "budget"; if (isGoals(x)) return "target";
   if (isHold(x)) return /best|worst|top/.test(w) ? "gain" : "value";
   return isMoney(x) ? "value" : null;
 };
 const extreme = (x, w, said) => { const m = metricFor(x, w, said); return m ? extremeOf(x, m, new RegExp(`^(?:${HI})$`).test(w)) : null; };
 const bills = (c) => ({ set: c.all.filter((e) => e.pool === "bills"), key: "bills", one: "bill or subscription", many: "bills and subscriptions" });
-const pays = (c) => ({ set: c.all.filter((e) => e.pool === "income"), key: "income", one: "source of regular pay", many: "sources of regular pay" });
 const goals = (c) => ({ set: c.all.filter((e) => e.pool === "goals"), key: "goals", one: "savings goal", many: "savings goals" });
 const debtsX = (c) => ({ set: c.all.filter((e) => e.pool === "money" && owed(e) && e.value > 0), key: "debts", one: "debt", many: "debts" });
 const reader = (c, measure) => {
@@ -718,7 +718,7 @@ const SHAPES = [
   [`(?:(?:what|which|show|list|what are|what is) )?@pm @x(?: do i have)?`, (c, [x]) => (x.key === "bills" ? billsCost(c, x, true) : isBudget(x) ? budgetTotal(x) : null)],
   [`(?:what|which) @x do i (?:pay|have to pay|need to pay|have) @pm`, (c, [x]) => (x.key === "bills" ? billsCost(c, x, true) : null)],
   [`(?:(?:what is|what are|how much is) )?(?:@py|@pm)? ?costs?${ON} @x(?: (?:@pm|@py))?`, (c, [x]) => (isBills(x) ? billsCost(c, x) : null)],
-  [`(?:how much|what) (?:is|are|do|does) @pm @x(?: (?:cost|come to|add up to|run))?`, (c, [x]) => (isBills(x) ? billsCost(c, x) : isPay(x) ? payOf(x, c.book, "month") : null)],
+  [`(?:how much|what) (?:is|are|do|does) @pm @x(?: (?:cost|come to|add up to|run))?`, (c, [x]) => (isBills(x) ? billsCost(c, x) : isPay(x) ? payOf(c) : null)],
   [`(?:how much|what) (?:do|does) @x (?:cost|come to|add up to|total|run|come out to)(?: me)?(?: @pm| @py)?`, (c, [x]) => (isBills(x) ? billsCost(c, x) : null)],
   [`(?:what|which things) (?:do i pay for|am i paying for|am i subscribed to|do i subscribe to)(?: @pm)?`, (c) => billsCost(c, bills(c), true)],
   [`(?:(?:what|which) )?(?:what|which) @x|what @x`, (c, [x]) => (x.key === "banks" ? listOf(x) : null)],
@@ -744,10 +744,10 @@ const SHAPES = [
   [`what am i invested in`, (c) => listOf(holdingsX(c))],
   [`how much(?: money)?(?: do i have)?(?: is)? (?:left|remaining)(?: over)? @x`, (c, [x]) => (isBudget(x) && thisMonth(c) ? budgetState(x) : null)],
   [`how much @x (?:is |do i have )?(?:left|remaining)(?: @date)?`, (c, [x]) => (isBudget(x) && thisMonth(c) ? budgetState(x) : isMoney(x) && x.set.length && x.set.every((e) => LOAN_TYPES.has(e.type)) ? valueOf(x) : null)],
-  [`how much(?: money)?(?: is| do i have| have i)?(?: (?:saved|invested|sitting|left|held|kept))*(?: (?:in|at|on|with|across|between))* @x(?: do i have)?(?: @date)?`, (c, [x]) => (!nowish(c) ? null : isBudget(x) ? budgetState(x) : isGoals(x) ? goalsOf(x) : x.key === "portfolio" ? portfolio(c) : isMoney(x) ? (/\bdo i have\b|\bsaved\b|\binvested\b/.test(c.sk) && x.set.some((e) => !owed(e)) ? valueOf(x, { only: "has" }) : valueOf(x)) : isHold(x) ? valueOf(x) : isBills(x) ? billsCost(c, x) : isPay(x) ? payOf(x, c.book) : null)],
+  [`how much(?: money)?(?: is| do i have| have i)?(?: (?:saved|invested|sitting|left|held|kept))*(?: (?:in|at|on|with|across|between))* @x(?: do i have)?(?: @date)?`, (c, [x]) => (!nowish(c) ? null : isBudget(x) ? budgetState(x) : isGoals(x) ? goalsOf(x) : x.key === "portfolio" ? portfolio(c) : isMoney(x) ? (/\bdo i have\b|\bsaved\b|\binvested\b/.test(c.sk) && x.set.some((e) => !owed(e)) ? valueOf(x, { only: "has" }) : valueOf(x)) : isHold(x) ? valueOf(x) : isBills(x) ? billsCost(c, x) : isPay(x) ? payOf(c) : null)],
   [`(?:(?:what is|what are|show|check|how much is|how much are) )?(?:@bal|value|worth)${ON} @x(?: @date)?`, (c, [x]) => (nowish(c) ? (x.key === "portfolio" ? portfolio(c) : valueOf(x)) : null)],
   [`(?:(?:what is|what are|show|check|how much is|how much are) )?@x (?:@bal|value|worth)(?: @date)?`, (c, [x]) => (nowish(c) ? (x.key === "portfolio" ? portfolio(c) : valueOf(x)) : null)],
-  [`(?:what is|what are|how much is|how much are) @x(?: pay)?(?: (?:@pm|@py))?`, (c, [x]) => (isBills(x) ? billsCost(c, x) : isPay(x) ? payOf(x, c.book, /@pm/.test(c.sk) ? "month" : "year") : isBudget(x) ? budgetTotal(x) : isGoals(x) ? goalsOf(x) : x.named ? valueOf(x) : isMoney(x) ? valueOf(x) : null)],
+  [`(?:what is|what are|how much is|how much are) @x(?: pay)?(?: (?:@pm|@py))?`, (c, [x]) => (isBills(x) ? billsCost(c, x) : isPay(x) ? payOf(c) : isBudget(x) ? budgetTotal(x) : isGoals(x) ? goalsOf(x) : x.named ? valueOf(x) : isMoney(x) ? valueOf(x) : null)],
   [`(?:about|details${ON}|everything about) @x`, (c, [x]) => (x.set.length === 1 ? about(c, x.set[0]) : listOf(x))],
   [`(?:how much|what) am i worth`, (c) => reader(c, "net_worth")],
   [`(?:what is|show|how much is) @nw(?: @date)?`, (c) => (!c.spans.length || nowish(c) ? reader(c, "net_worth") : null)],
@@ -839,14 +839,13 @@ const SHAPES = [
   [`how much(?: money)? (?:have i|did i) (?:earned|earn|received|receive|gotten|got|get|made|make|been paid|get paid)(?: (?:in|from|as))* dividends?(?:${ON} @x)?(?: @date)?`, (c, [x]) => dividends(c, x)],
 
   // Pay.
-  [`how often (?:do i|am i|will i) (?:get paid|paid|getting paid|be paid)`, (c) => howOften({ ...pays(c), named: true })],
-  [`how much(?: money)? (?:comes in|do i have coming in|is coming in) (@pm|@py)`, (c, _, m) => payOf(pays(c), c.book, m[1] === "@pm" ? "month" : "year")],
+  [`how much(?: money)? (?:comes in|do i have coming in|is coming in) (@pm|@py)`, (c, _, m) => payOf(c)],
   [`(?:did i|have i) (?:get paid|been paid|got paid|gotten paid|receive @x|get @x)(?: yet)?(?: @date)`, (c, [x]) => (!x || isPay(x) ? paidIn(c) : null)],
-  [`(?:how much|what) (?:do i|am i|i) (?:get paid|make|earn|earning|making|bring in|paid|getting paid)(?: (@pm|@py))?(?: (?:from|at) @x)?(?: in)?(?: (@pm|@py))?`, (c, [x], m) => (nowish(c) && (!x || isPay(x)) ? payOf(x || pays(c), c.book, (m[1] || m[2]) === "@pm" ? "month" : "year") : null)],
-  [`(?:how much|what) does @x pay(?: me)?(?: (@pm|@py))?`, (c, [x], m) => (isPay(x) ? payOf(x, c.book, m[1] === "@pm" ? "month" : "year") : isMoney(x) && x.set.some((e) => e.earns) ? fieldOf("rate", x, c.all) : null)],
-  [`what (?:is|are) (?:@pm|@py) (?:pay|income|earnings)`, (c) => payOf(pays(c), c.book, /@pm/.test(c.sk) ? "month" : "year")],
-  [`when (?:do i|will i|am i) (?:next )?(?:get paid|paid|getting paid|be paid|get(?: next)? @x|receive(?: next)? @x)(?: next)?(?: (?:from|by|for) @x)?(?: next)?`, (c, [x]) => (!x || isPay(x) ? dueOf(x || pays(c), c.t0) : null)],
-  [`(?:when is|what day is|how long until|how long till)(?: next)? (?:@payday|i get paid)`, (c) => dueOf(pays(c), c.t0)],
+  [`(?:how much|what) (?:do i|am i|i) (?:get paid|make|earn|earning|making|bring in|paid|getting paid)(?: (@pm|@py))?(?: (?:from|at) @x)?(?: in)?(?: (@pm|@py))?`, (c, [x], m) => (nowish(c) && (!x || isPay(x)) ? payOf(c) : null)],
+  [`(?:how much|what) does @x pay(?: me)?(?: (@pm|@py))?`, (c, [x], m) => (isPay(x) ? payOf(c) : isMoney(x) && x.set.some((e) => e.earns) ? fieldOf("rate", x, c.all) : null)],
+  [`what (?:is|are) (?:@pm|@py) (?:pay|income|earnings)`, (c) => payOf(c)],
+  [`when (?:do i|will i|am i) (?:next )?(?:get paid|paid|getting paid|be paid|get(?: next)? @x|receive(?: next)? @x)(?: next)?(?: (?:from|by|for) @x)?(?: next)?`, (c, [x]) => (!x || isPay(x) ? nextPay(c) : null)],
+  [`(?:when is|what day is|how long until|how long till)(?: next)? (?:@payday|i get paid)`, (c) => nextPay(c)],
   [`when (?:did i last get paid|was i last paid|did i last receive @x|was last @x|was last time i got paid)`, (c, [x]) => (!x || isPay(x) ? lastPay(c) : null)],
   [`how much was last @x`, (c, [x]) => (isPay(x) ? lastPay(c) : null)],
 
@@ -908,9 +907,9 @@ const SHAPES = [
   [`(?:what|how much) (?:was|were) @nw(?: @date)?`, (c) => (c.spans.length ? netWorthThen(c) : null)],
 
   // Other ways of putting the questions above.
-  [`what (?:is|are) income(?: (@pm|@py))?`, (c, _, m) => (m[1] ? payOf(pays(c), c.book, m[1] === "@pm" ? "month" : "year") : null)],
-  [`when (?:does|do|will|is) @x (?:pay|paying)(?: me)?(?: next)?`, (c, [x]) => (isPay(x) ? dueOf(x, c.t0) : null)],
-  [`how much (?:do i get|do i earn|do i make|money do i get)${ON} @x(?: (?:@pm|@py))?`, (c, [x]) => (isPay(x) ? payOf(x, c.book) : null)],
+  [`what (?:is|are) income(?: (@pm|@py))?`, (c, _, m) => (m[1] ? payOf(c) : null)],
+  [`when (?:does|do|will|is) @x (?:pay|paying)(?: me)?(?: next)?`, (c, [x]) => (isPay(x) ? nextPay(c) : null)],
+  [`how much (?:do i get|do i earn|do i make|money do i get)${ON} @x(?: (?:@pm|@py))?`, (c, [x]) => (isPay(x) ? payOf(c) : null)],
   [`(?:what|which) @x (?:is|are) (?:negative|overdrawn|below zero|in the red|in red)`, (c, [x]) => belowZero(c, x)],
   [`(?:what is |how much is )?@x equity`, (c, [x]) => equity(c, x)],
   [`(?:what is |how much is )?@x (?:valued|recorded|worth)(?: (?:at|for))?`, (c, [x]) => (isMoney(x) || (isHold(x) && x.named) ? valueOf(x) : null)],
@@ -921,7 +920,7 @@ const SHAPES = [
   [`(?:what is |how much is )?@pm @x payments?`, (c, [x]) => (isMoney(x) ? fieldOf("min", x, c.all) : null)],
   [`(?:what is |how much is )?limit${ON} @x`, (c, [x]) => fieldOf("limit", x, c.all)],
   [`(?:when|what day|what date) (?:does|do|will) @x (?:charge|bill|come out|get charged|go out|get paid)(?: me)?(?: next)?`, (c, [x]) => (isBills(x) ? dueAsk(c, x) : null)],
-  [`(?:what is |how much is )(?:@py|each|every) @x`, (c, [x]) => (isPay(x) ? payOf(x, c.book) : isBills(x) ? billsCost(c, x) : null)],
+  [`(?:what is |how much is )(?:@py|each|every) @x`, (c, [x]) => (isPay(x) ? payOf(c) : isBills(x) ? billsCost(c, x) : null)],
   [`how much is left to save${ON} @x`, (c, [x]) => (isGoals(x) ? goalsOf(x) : null)],
   [`(?:when|by when) (?:do i need|must i have|is) @x(?: money)?(?: by| for)?`, (c, [x]) => (isGoals(x) ? goalsOf(x) : null)],
   [`(?:what|which) (?:shares|units|coins) do i have`, (c) => listOf(holdingsX(c))],
@@ -947,9 +946,9 @@ const SHAPES = [
   [`am i @x free`, (c, [x]) => (x.key !== "debts" ? null : x.set.length ? valueOf(x) : { answer: "Yes. Nothing is owed on anything the app has recorded.", counted: "Every debt recorded in the app." })],
   [`(?:is|are) @x (?:paid off|clear|cleared)`, (c, [x]) => (isMoney(x) ? valueOf(x, { only: "owed" }) : null)],
   [`how much do i spend${ON} @x @pm`, (c, [x]) => (isBills(x) ? billsCost(c, x) : null)],
-  [`how much (?:do|does) @x (?:pay|make|earn)(?: me)?(?: (?:@pm|@py))?`, (c, [x]) => (isPay(x) ? payOf(x, c.book) : null)],
-  [`how much (?:will|do) i (?:get paid|be paid|get)(?: next| next time)`, (c) => dueOf(pays(c), c.t0)],
-  [`how much(?: money)? do i (?:make|earn|get paid)(?: (?:every|each|per))(?: (?:week|two weeks|2 weeks|other week|paycheck|pay period|@x))`, (c) => payOf(pays(c), c.book)],
+  [`how much (?:do|does) @x (?:pay|make|earn)(?: me)?(?: (?:@pm|@py))?`, (c, [x]) => (isPay(x) ? payOf(c) : null)],
+  [`how much (?:will|do) i (?:get paid|be paid|get)(?: next| next time)`, (c) => nextPay(c)],
+  [`how much(?: money)? do i (?:make|earn|get paid)(?: (?:every|each|per))(?: (?:week|two weeks|2 weeks|other week|paycheck|pay period|@x))`, (c) => payOf(c)],
   [`(?:how much|what (?:percent|percentage|share|part))(?: @pm)?${ON} @x (?:have i|did i|do i have|is)(?: (?:saved|save|put away|funded|done|finished))*(?: so far)?`, (c, [x]) => (isGoals(x) ? goalsOf(x) : null)],
   [`how much(?: @pm)?(?: more)? do i (?:need|have to save|need to save)(?: @pm)?${ON} @x(?: @pm)?`, (c, [x]) => (isGoals(x) ? goalsOf(x) : null)],
   [`(?:is|are) @x (?:fully |all )?(?:funded|saved|done|finished|reached|complete|on track)`, (c, [x]) => (isGoals(x) ? goalsOf(x) : null)],
@@ -1001,8 +1000,7 @@ function overview(c) {
   if (owe.length) parts.push(valueOf({ set: owe }).answer);
   const cost = bills(c).set.length ? billsCost(c, bills(c)) : null;
   if (cost) parts.push(cost.answer);
-  if (pays(c).set.length) parts.push(payOf(pays(c), c.book).answer);
-  return { answer: joined(parts), counted: "What you own and owe now, your active bills and your regular pay." };
+  return { answer: joined(parts), counted: "What you own and owe now, and your active bills." };
 }
 function budgetTotal(x) {
   if (!x.set.length) return { answer: "You have no budgets set.", counted: "The budgets on the Plan page." };
@@ -1016,7 +1014,6 @@ function insideOf(c, e) {
 }
 const named = (c, x) => { const parts = x.set.slice(0, 6).map((e) => about(c, e)); return parts.every(Boolean) ? { answer: parts.map((p) => p.answer).join(parts.length > 1 ? "\n" : " "), counted: `${capped(x.set.map((e) => e.label), 6)} as the app has ${verb(x.set.length, "it", "them")} now.` } : null; };
 function about(c, e) {
-  if (e.pool === "income") { const d = nextPayDate(e, c.t0); return { answer: `${e.label} pays ${money(e.amount)} ${CADENCE[e.cadence] || ""}${e.account ? ` into ${e.account}` : ""}.${d ? ` It is next expected on ${dayLabel(d)}.` : ""}`, counted: `Deposits from ${e.label} so far, at their usual amount.` }; }
   if (e.pool === "budgets") return budgetState({ set: [e] });
   if (e.pool === "trips") return listOf({ set: [e], one: "trip by that name", many: "trips by that name" });
   if (e.pool === "tracked") return { answer: `You track ${e.label}${e.price != null ? `, last priced at ${money(e.price)} a share` : ""}.`, counted: "The companies you track." };
@@ -1073,14 +1070,18 @@ function dividends(c, x) {
   return { answer: h.rows.length ? `You recorded ${money(sum(h.rows, (r) => r.amount))} of dividends${from} in ${h.span.label}.` : `No dividends${from} are recorded in ${h.span.label}.`, counted };
 }
 function lastPay(c) {
-  const h = history(c, (r) => r.kind === "income" && !/^(?:Interest|Dividend) from /.test(String(r.description || "")));
+  const h = history(c, isPayRow);
   if (!h) return null; if (h.early) return EARLY;
   const counted = "The latest money you recorded as coming in, leaving out interest and dividends.";
   if (!h.rows.length) return { answer: `Nothing is recorded as coming in over ${h.span.label}.`, counted };
   return { answer: `The latest was ${money(h.rows[0].amount)} on ${dayLabel(h.rows[0].occurred_at)}${h.rows[0].description ? ` (${h.rows[0].description})` : ""}.`, counted };
 }
+function nextPay(c) {
+  const last = lastPay(c);
+  return last?.answer ? { ...last, answer: `The app doesn't guess when pay will arrive. ${last.answer}` } : last;
+}
 function paidIn(c) {
-  const h = history(c, (r) => r.kind === "income" && !/^(?:Interest|Dividend) from /.test(String(r.description || "")));
+  const h = history(c, isPayRow);
   if (!h) return null; if (h.early) return EARLY;
   return { answer: h.rows.length ? `Yes. ${h.rows.length === 1 ? `${money(h.rows[0].amount)} is recorded on ${dayLabel(h.rows[0].occurred_at)}` : `${money(sum(h.rows, (r) => r.amount))} is recorded over ${h.rows.length} payments`} in ${h.span.label}.` : `Nothing is recorded as coming in for ${h.span.label}.`, counted: `Money you recorded as coming in for ${h.span.label}, leaving out interest and dividends.` };
 }
@@ -1103,8 +1104,8 @@ function transfers(c, x, out) {
 function paidFrom(a, b) {
   if (a && !isMoney(a)) return null;
   if (!b.set.length) return nothing(b);
-  if (!b.set.every((e) => e.pool === "bills" || e.pool === "income")) return null;
-  return { answer: `${b.set.map((e) => (e.account ? `${e.label} ${e.pool === "bills" ? "is paid from" : "goes into"} ${e.account}` : `${e.label} has no account set`)).join("; ")}.`, counted: `The account set on ${capped(b.set.map((e) => e.label), 6)}.` };
+  if (!isBills(b)) return null;
+  return { answer: `${b.set.map((e) => (e.account ? `${e.label} is paid from ${e.account}` : `${e.label} has no account set`)).join("; ")}.`, counted: `The account set on ${capped(b.set.map((e) => e.label), 6)}.` };
 }
 function billsOn(a, b) {
   if (!isMoney(a) || !isBills(b) || !b.key || !a.set.length) return null;
@@ -1113,10 +1114,10 @@ function billsOn(a, b) {
   const counted = `Active bills and subscriptions with ${who} set as their account.`;
   return { answer: rows.length ? listed(`${rows.length} ${verb(rows.length, "is", "are")} paid from ${who}`, rows.map((e) => `${e.label} ${billCost(e)}`)) : `No bill has ${who} set as its account.`, counted };
 }
-const OFTEN = { monthly: "every month", quarterly: "every 3 months", semiannual: "every 6 months", annual: "once a year", weekly: "every week", biweekly: "every 2 weeks", semimonthly: "twice a month", one_time: "just once" };
+const OFTEN = { monthly: "every month", quarterly: "every 3 months", semiannual: "every 6 months", annual: "once a year" };
 function howOften(x) {
-  if (!x.named || !x.set.length || !x.set.every((e) => e.pool === "bills" || e.pool === "income")) return null;
-  return { answer: `${x.set.map((e) => `${e.label}: ${OFTEN[e.cycle || e.cadence] || "on no set schedule"}`).join("; ")}.`, counted: `The schedule set on ${capped(x.set.map((e) => e.label), 6)}.` };
+  if (!x.named || !x.set.length || !isBills(x)) return null;
+  return { answer: `${x.set.map((e) => `${e.label}: ${OFTEN[e.cycle] || "on no set schedule"}`).join("; ")}.`, counted: `The schedule set on ${capped(x.set.map((e) => e.label), 6)}.` };
 }
 function safe(c) {
   const s = c.book.safe; const counted = "Safe to spend, as the Plan page works it out for this month.";
@@ -1169,12 +1170,11 @@ export function recordsContext(book) {
     accounts_and_things_owned: has.map((e) => ({ name: e.label, type: e.typeLabel || e.type, value: cash(e.value), ...(e.earns ? { interest_rate_it_earns: rate(e) } : {}) })),
     debts: owe.map((e) => ({ name: e.label, type: e.typeLabel || e.type, owed: cash(e.value), interest_rate_it_charges: rate(e), minimum_payment: cash(e.minimum), limit: cash(e.limit), next_due: day(e.due) })),
     bills: (book.bills || []).map((b) => ({ name: b.label, amount: cash(b.amount), how_often: OFTEN[b.cycle] || "no set schedule", next_date: day(b.next) })),
-    regular_pay: (book.income || []).map((i) => ({ name: i.label, amount: cash(i.amount), how_often: OFTEN[i.cadence] || null, a_year: cash(i.yearly || null) })),
     savings_goals: (book.goals || []).map((g) => ({ name: g.name, target: cash(g.target), saved: cash(g.saved), still_needed: cash(g.remaining), needed_by: day(g.targetDate), needed_each_month: cash(g.monthlyNeeded) })),
     budgets_this_month: (book.budgets || []).map((b) => ({ category: b.category, limit: cash(b.limit), spent: cash(b.spent) })),
     safe_to_spend_this_month: book.safe ? cash(book.safe.available) : null,
   };
-  return { context, figures, dates, counts: [has.length, owe.length, (book.bills || []).length, (book.income || []).length, (book.goals || []).length, (book.budgets || []).length] };
+  return { context, figures, dates, counts: [has.length, owe.length, (book.bills || []).length, (book.goals || []).length, (book.budgets || []).length] };
 }
 
 /**

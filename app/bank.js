@@ -406,7 +406,7 @@ export function choicesFor(item) {
       item.history ? { value: "same", label: "The one you already have" } : { value: "fix", label: "The one you already have, correct its amount" }] });
   }
   const other = [];
-  if (back && item.side === "asset") other.push({ value: "income", label: "Money received" });
+  if (back && item.side === "asset") other.push({ value: "income", label: "Income" });
   if (!item.history) {
     if (back || item.side === "asset") other.push({ value: "moved", label: item.side === "debt" ? "Payment to this card" : back ? "Moved from another account" : "Moved to another account, or paid a card or loan" });
     if (item.kind === "interest") other.push({ value: "interest", label: "Interest" });

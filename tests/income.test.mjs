@@ -1,62 +1,43 @@
-// The Income tab: one log of what came in, with nothing to set up. Pay that keeps
-// arriving is worked out from it, for the forecast and the Q&A. Made-up figures.
+// The Income tab: one log of what came in, from the bank or typed in, with nothing
+// that repeats and nothing expected in advance. Made-up figures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { APP, read, slice, evaluate } from "./source.mjs";
-import { detectRegularIncome, advanceIncomeDate, yearlyPay, hasAnyIncome } from "../app/income.js";
 import { forecastCashFlow } from "../app/cashflow.js";
 import { logSections } from "../app/export.js";
 import { monthlyTotals } from "../app/charts.js";
+import { sortBankRows, defaultChoice } from "../app/bank.js";
 import { TOUR_STEPS } from "../app/tour.js";
 
 const got = (description, dates, amount = 1000, over = {}) => dates.map((occurred_at, i) => ({ id: `${description}${i}`, kind: "income", description, occurred_at, amount: typeof amount === "function" ? amount(i) : amount, account_id: "chk", ...over }));
-const find = (activity, today = "2031-03-20") => detectRegularIncome(activity, today);
 
-test("pay that keeps arriving is found with its rhythm, usual amount and next day", () => {
-  const two = find(got("ACME PAYROLL PPD 8841", ["2031-02-07", "2031-02-21", "2031-03-07"], (i) => 1000 + i));
-  assert.deepEqual(two.map((p) => [p.source, p.amount, p.cadence, p.next_expected, p.account_id]), [["ACME PAYROLL PPD", 1001, "biweekly", "2031-03-21", "chk"]]);
-  const twice = find(got("Acme pay", ["2031-01-31", "2031-02-14", "2031-02-28", "2031-03-14"]))[0];
-  assert.equal(twice.cadence, "biweekly", "every other Friday");
-  const month = find(got("Acme pay", ["2031-01-15", "2031-01-31", "2031-02-14", "2031-02-28", "2031-03-14"].map((d) => (d === "2031-03-14" || d === "2031-02-14" ? d.replace("14", "15") : d))))[0];
-  assert.deepEqual([month.cadence, month.semimonthly_day_1, month.semimonthly_day_2, month.next_expected], ["semimonthly", 15, 31, "2031-03-31"]);
-  assert.equal(advanceIncomeDate(month.next_expected, "semimonthly", 15, 31), "2031-04-15");
-  assert.deepEqual(find(got("Lodger rent", ["2031-01-02", "2031-02-01", "2031-03-03"])).map((p) => [p.cadence, p.next_expected]), [["monthly", "2031-04-03"]]);
-  assert.equal(find(got("Shift pay", ["2031-03-01", "2031-03-08", "2031-03-15"]))[0].cadence, "weekly");
-  // The digits a bank adds to each deposit are not part of the name.
-  assert.equal(find(got("ACME 1", ["2031-02-07"]).concat(got("ACME 22", ["2031-02-21"]), got("ACME 333", ["2031-03-07"]))).length, 1);
+test("pay that has come in on a schedule is still not expected again, anywhere", () => {
+  const at = forecastCashFlow({ id: "chk", linked_asset_id: "a" }, 500, [{ is_active: true, next_renewal: "2031-03-25", account_id: "chk", amount: 40, billing_cycle: "monthly" }], 30, new Date(2031, 2, 20));
+  assert.deepEqual(at.map((p) => p.balance), [500, 460]);
+  assert.equal(forecastCashFlow.length, 4, "it is not given any income to expect");
+  assert.equal(APP.split("billsForecast(), 30)").length, 3, "the card and the saved file");
+  const html = read("app/index.html");
+  assert.doesNotMatch(html + APP + read("app/tour.js") + read("app/qaRecords.js"), /steady schedule|regular pay|usual amount/i);
+  assert.equal(html.match(/Income and everyday spending are left out/g).length, 4, "the forecast says so");
 });
 
-test("nothing counts as regular pay that is not", () => {
-  const dates = ["2031-02-07", "2031-02-21", "2031-03-07"];
-  assert.deepEqual(find(got("From a friend", ["2031-01-03", "2031-02-20", "2031-03-02"])), []);
-  assert.deepEqual(find(got("Acme pay", dates.slice(0, 2)), "2031-02-25"), [], "twice is not a pattern");
-  assert.equal(find(got("Acme pay", dates), "2031-03-08").length, 1);
-  assert.deepEqual(find(got("Interest from Savings (from your bank)", dates)), []);
-  assert.deepEqual(find(got("Dividend", dates, 5, { asset_id: "h1" })), []);
-  assert.deepEqual(find(got("Money received", dates)), []);
-  assert.deepEqual(find(got("Acme pay", dates), "2031-04-20"), [], "it stopped");
-});
-
-test("one bonus does not become the usual pay", () => {
-  const [pay] = find(got("Acme pay", ["2031-01-24", "2031-02-07", "2031-02-21", "2031-03-07"], (i) => [1000, 1010, 1005, 6000][i]));
-  assert.equal(pay.amount, 1005);
-  assert.equal(yearlyPay(pay), 26130);
-  assert.equal(yearlyPay({ amount: 1000.1, cadence: "semimonthly" }), 24002.4);
-});
-
-test("the forecast expects regular pay by itself, only in the account it lands in", () => {
-  const pay = find(got("Acme pay", ["2031-02-07", "2031-02-21", "2031-03-07"]));
-  const at = (id) => forecastCashFlow({ id, linked_asset_id: "a" }, 500, [], pay, 30, new Date(2031, 2, 20)).map((p) => [p.date, p.balance]).slice(1);
-  assert.deepEqual(at("chk"), [["2031-03-21", 1500], ["2031-04-04", 2500], ["2031-04-18", 3500]]);
-  assert.deepEqual(at("sav"), []);
-  assert.equal(APP.split("billsForecast(), regularPay(), 30)").length, 3, "the card and the saved file");
-  assert.match(slice(APP, "function qaBook(", "\n}"), /income: regularPay\(\)/);
-});
-
-test("any deposit at all counts as having an income", () => {
-  assert.equal(hasAnyIncome(got("Cash job", ["2031-03-07"], 20)), true);
-  assert.equal(hasAnyIncome([]), false);
-  assert.equal(hasAnyIncome([{ amount: 0 }, null]), false);
+test("any income can be added by hand, from both tabs, as often as it comes", async () => {
+  const html = read("app/index.html");
+  assert.match(html, /id="moneyInFromIncomeBtn">\+ Add income</);
+  assert.match(html, /id="moneyInFromQuickBtn">Add income</);
+  assert.doesNotMatch(html + APP, /Money received/);
+  const els = {}, steps = [], $ = (id) => (els[id] ||= { value: "" });
+  evaluate(slice(APP, '$("moneyInConfirmBtn").onclick = async () => {', "\n};\n") + "\n};\n", {
+    $, accounts: [{ id: "chk", linked_asset_id: "a" }], flagField() {}, toast() {}, futureDateError: () => null, confirmLargeAmount: async () => true,
+    moneyTx: async (s) => { steps.push(...s); return {}; }, assetOfAccount: () => ({ id: "a" }), assetMove: (a, delta) => ({ id: a.id, delta }), activityStep: (...row) => ({ row }),
+    closeModal() {}, loadAssets: async () => {}, renderRecentTransactions() {},
+  }, []);
+  for (const [amount, name, date] of [["640.5", "Shift pay", "2031-03-07"], ["512", "Shift pay", "2031-03-19"], ["20", " ", "2031-03-19"]]) {
+    Object.assign($("moneyInAmount"), { value: amount }); $("moneyInAccount").value = "chk"; $("moneyInDate").value = date; $("moneyInDesc").value = name;
+    await $("moneyInConfirmBtn").onclick();
+  }
+  assert.deepEqual(steps.filter((s) => s.delta).map((s) => s.delta), [640.5, 512, 20]);
+  assert.deepEqual(steps.filter((s) => s.row).map((s) => s.row), [["income", "Shift pay", 640.5, "2031-03-07", "chk"], ["income", "Shift pay", 512, "2031-03-19", "chk"], ["income", "Income", 20, "2031-03-19", "chk"]]);
 });
 
 test("there is nothing to set up for income, and nothing writes any down by itself", () => {
@@ -64,8 +45,6 @@ test("there is nothing to set up for income, and nothing writes any down by itse
   assert.doesNotMatch(html, /income source/i);
   assert.doesNotMatch(html + APP, /incomeForm|incAccount|autoLogDueIncome|incomeSources/);
   assert.doesNotMatch(APP, /from\("income"\)/);
-  // By hand, a file, a bank, interest, a dividend: every way income is written.
-  assert.match(APP, /activityStep\("income", description, amount, date, accountId\)/);
 });
 
 test("the Income tab sits beside Spending and holds everything about money coming in", () => {
@@ -130,4 +109,19 @@ test("the Expense log is only purchases, newest first, and never says $0 for a l
   // Drawn from the same rows as the total on top, whenever they change.
   const load = slice(APP, "async function loadExpenses() {", "\n}\n");
   assert.equal(load.split("renderExpenseLog();").length, 3);
+});
+
+test("income added by hand and then sent by the bank counts once", () => {
+  const typed = got("Corner Cafe shift", ["2031-03-07"], 640.5);
+  const sorted = (over) => sortBankRows({
+    rows: [{ id: "r", bank_account_id: "b", status: "new", amount: -640.5, posted_on: "2031-03-07", bought_on: "2031-03-07", name: "CORNER CAFE PAY 771", merchant: null, bank_category: "INCOME_WAGES", ...over }],
+    bankAccounts: [{ id: "b", side: "asset", account_id: "chk" }], accounts: [{ id: "chk", type: "bank", linked_asset_id: "a" }], expenses: [], activity: typed,
+  });
+  const all = (s) => Object.values(s).filter(Array.isArray).flat();
+  const same = all(sorted({})).find((i) => i.row.id === "r");
+  assert.deepEqual([same.match?.id, same.match?.sure], [typed[0].id, true], "the same name and amount needs no asking");
+  const other = all(sorted({ name: "R LOWE", posted_on: "2031-03-08", bought_on: "2031-03-08" })).find((i) => i.row.id === "r");
+  assert.deepEqual([other.match?.id, other.match?.sure, defaultChoice(other)], [typed[0].id, false, "same"], "under another name it is shown as already there");
+  const more = all(sorted({ amount: -88 })).find((i) => i.row.id === "r");
+  assert.deepEqual([more.match, defaultChoice(more)], [null, "income"], "a different amount is new money");
 });

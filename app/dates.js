@@ -15,7 +15,7 @@
 //
 // These are deliberately shared rather than re-implemented per module. The
 // near-duplicate date steppers elsewhere in this repo (advanceRenewal,
-// advanceIncomeDate, addMonthsISO) are kept separate because their parameter
+// addMonthsISO) are kept separate because their parameter
 // shapes genuinely differ; these do not differ at all, and eight private
 // copies of the same formatter are exactly how all eight came to be wrong in
 // the same way.

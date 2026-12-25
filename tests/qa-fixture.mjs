@@ -103,7 +103,6 @@ export const BOOK = {
     { id: "b2", label: "Tunebox", amount: 10.99, cycle: "monthly", monthly: 10.99, next: "2026-12-22", account: "Riverbank Everyday Checking", accountId: "acc-chk" },
     { id: "b3", label: "CloudBox Storage", amount: 99, cycle: "annual", monthly: 8.25, next: null, account: "", accountId: null },
   ],
-  income: [{ id: "i1", label: "Acme", amount: 2100, cadence: "semimonthly", yearly: 50400, next: "2027-01-01", day1: 1, day2: 15, account: "Riverbank Everyday Checking", accountId: "acc-chk" }],
   goals: [
     { id: "g1", name: "Emergency fund", target: 10000, saved: 4000, remaining: 6000, pct: 40, complete: false, targetDate: null, monthsLeft: null, monthlyNeeded: null, overdue: false },
     { id: "g2", name: "Lisbon trip", target: 2400, saved: 900, remaining: 1500, pct: 38, complete: false, targetDate: "2027-05-01", monthsLeft: 5, monthlyNeeded: 300, overdue: false },

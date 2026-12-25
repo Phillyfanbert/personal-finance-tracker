@@ -39,8 +39,10 @@ const ANSWERED = [
   ["when does Tunebox renew", /due on 22 December 2026 \(\$10\.99\)/],
   ["which account pays for Streamly", /is paid from Northstar Rewards Credit/],
   ["what do my bills cost a year", /\$35\.23 a month, which is \$422\.76 a year/],
-  ["what's my salary", /\$50,400\.00 a year, or \$4,200\.00 a month/],
-  ["when do I get paid next", /next expected on 1 January 2027/],
+  ["what's my salary", /^The app keeps no fixed pay, only what has come in: \$[\d,.]+ in December 2026 so far, \$4,200\.00 in November 2026, \$4,200\.00 in October 2026 and \$4,200\.00 in September 2026\.$/],
+  ["how much do I make a month", /^The app keeps no fixed pay, only what has come in/],
+  ["when do I get paid next", /^The app doesn't guess when pay will arrive\. The latest was \$2,100\.00 on \d+ December 2026 \(Acme paycheck\)\.$/],
+  ["what are my income sources", /^The app keeps no list of income sources, only what has come in/],
   ["how much have I saved for my Lisbon trip", /^Lisbon trip: \$900\.00 of \$2,400\.00 saved \(38%\)/],
   ["what's my food budget", /^Food \$450\.00 a month, \$540\.80 spent so far\.$/],
   ["how much is left in my food budget", /^Food: \$540\.80 of \$450\.00 spent, \$90\.80 over\.$/],
@@ -118,7 +120,7 @@ test("a goal called Car is meant when the question is about saving", () => {
 });
 
 test("nothing owed, no records and no net worth history are said plainly", () => {
-  const empty = { ...BOOK, money: [], bills: [], income: [], goals: [], budgets: [], holdings: [], trips: [], tracked: [], snapshots: [], safe: null };
+  const empty = { ...BOOK, money: [], bills: [], goals: [], budgets: [], holdings: [], trips: [], tracked: [], snapshots: [], safe: null };
   assert.match(ask("how many accounts do I have", empty).answer, /^You have no accounts recorded\.$/);
   assert.match(ask("am I in debt", empty).answer, /You owe nothing/);
   assert.match(ask("how is my net worth changing", empty).answer, /No net worth has been recorded yet/);
@@ -153,7 +155,7 @@ test("the records handed to a written answer check out, and name no stock", () =
 
 test("the book is built from the functions the pages use", () => {
   const book = slice(APP, "function qaBook(", "\n}");
-  for (const f of ["netWorthAssets()", "countableDebts()", "countableInvestmentAssets()", "pricedAssetFindings()", "safeToSpend(", "sinkingFundStatus(", "yearlyLimits(today)", "payoffProjection(", "regularPay()", "monthlyAmount("]) {
+  for (const f of ["netWorthAssets()", "countableDebts()", "countableInvestmentAssets()", "pricedAssetFindings()", "safeToSpend(", "sinkingFundStatus(", "yearlyLimits(today)", "payoffProjection(", "monthlyAmount("]) {
     assert.ok(book.includes(f), f);
   }
   assert.match(book, /if \(a\.archived_at \|\| !row\) continue;/);

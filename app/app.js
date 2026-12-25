@@ -29,7 +29,6 @@ import {
 import {
   monthlyAmount, totalMonthly, daysUntil, upcomingRenewals, renewalLabel, advanceRenewal,
 } from "./subscriptions.js";
-import { yearlyPay, hasAnyIncome, detectRegularIncome } from "./income.js";
 import { INTEREST_BEARING_ASSET_TYPES, interestEligible, interestPayments, nextInterestEstimate, roundRate } from "./savingsInterest.js";
 import { loanInterestEligible, loanInterestAccruals } from "./loanInterest.js";
 import { cardInterestEligible, cardInterestCharges, seedCardMarker } from "./cardInterest.js";
@@ -2219,12 +2218,9 @@ function approxAge(profile) {
 // Returns null when the profile has no birth year rather than nagging: an
 // unanswered profile field is not evidence of anything, and this app has a
 // standing rule against stating a number it does not actually know.
-// Every deposit on record, which is the only income this app keeps: nothing is
-// set up in advance, it is written down when it arrives.
+// Every deposit on record, which is the only income this app keeps. Nothing is
+// expected in advance, here or in the forecast: amounts and days change.
 const loggedIncomeActivity = () => accountActivity.filter((a) => a.kind === "income");
-// The pay among them that keeps a steady rhythm, worked out each time it is
-// asked for. What the forecast expects and what the Q&A calls income.
-const regularPay = () => detectRegularIncome(accountActivity, localDateISO());
 
 function accountEligibilityWarning(type, profile, incomeActivity = []) {
   const rule = ACCOUNT_AGE_RULES[type];
@@ -2249,7 +2245,7 @@ function accountEligibilityWarning(type, profile, incomeActivity = []) {
   // reasonably expected income", which includes one-off and irregular
   // earnings, so any deposit on record counts.
   if (rule.under21NeedsIncome && age != null && age < 21 && age >= 18) {
-    if (!hasAnyIncome(incomeActivity)) {
+    if (!incomeActivity.some((a) => Number(a.amount) > 0)) {
       return `You are around ${age}, and no income is recorded. Under 21, US law requires you to show independent income or have a cosigner for a ${label.toLowerCase()}. ${rule.note}`;
     }
   }
@@ -2688,7 +2684,7 @@ $("transferConfirmBtn").onclick = async () => {
   toast("Transfer recorded");
 };
 
-// ---- MONEY RECEIVED: income typed in by hand -------------------------------
+// ---- ADD INCOME: money that came in, typed in by hand -----------------------
 // Reachable from two buttons (Quick Add on Spending, the Income log) because
 // both cards raise the question. They open this ONE modal rather than growing
 // a second entry path, which would drift the first time either was tuned.
@@ -2748,14 +2744,14 @@ $("moneyInConfirmBtn").onclick = async () => {
     flagField("moneyInDate", "Pick the date it came in.");
     return toast("Choose a date");
   }
-  const dateErr = futureDateError(date, "Money received");
+  const dateErr = futureDateError(date, "Income");
   if (dateErr) { flagField("moneyInDate", dateErr); return toast(dateErr); }
   // The confirmation is the LAST gate, after every cheap rejection: asking
   // whether $150,000 is right and then refusing for a missing date wastes
   // the answer.
-  if (!(await confirmLargeAmount(amount, "money received"))) return;
+  if (!(await confirmLargeAmount(amount, "income"))) return;
 
-  const description = $("moneyInDesc").value.trim() || "Money received";
+  const description = $("moneyInDesc").value.trim() || "Income";
   const { message } = await moneyTx([
     assetMove(assetOfAccount(accountId), amount),
     activityStep("income", description, amount, date, accountId),
@@ -2764,7 +2760,7 @@ $("moneyInConfirmBtn").onclick = async () => {
   closeModal("moneyInModal");
   await loadAssets();
   renderRecentTransactions();
-  toast("Money received recorded");
+  toast("Income added");
 };
 
 // bank_name is separate from linked_asset_id/linked_liability_id - it's
@@ -5891,7 +5887,7 @@ $("csvImportConfirm").onclick = async () => {
     occurred_at: r.normalized.occurred_at,
     source: "import",
   }));
-  // Income lands in account_activity, the same table Money received
+  // Income lands in account_activity, the same table Add income
   // writes to, so an imported paycheck shows up in Recent History and in
   // income-vs-expense exactly like one the app logged itself.
   //
@@ -6480,7 +6476,7 @@ function renderMoneyIn() {
   const waiting = list ? [...list.fresh, ...list.earlier].filter((i) => i.kind === "income").length : 0;
   $("moneyInReviewBtn").classList.toggle("hidden", !waiting);
   $("moneyInReviewBtn").textContent = `Look through ${waiting} deposit${waiting === 1 ? "" : "s"} from your bank`;
-  renderExpenseList("moneyInList", rows.slice(0, LOG_ROWS), "Nothing has come in yet. Pay and deposits show here.", { account: true });
+  renderExpenseList("moneyInList", rows.slice(0, LOG_ROWS), "Nothing has come in yet. Tap Add income to write some down.", { account: true });
   onlyNewest("moneyInList", rows.length);
 }
 $("moneyInReviewBtn").onclick = () => openBankReview();
@@ -6803,7 +6799,7 @@ $("refundConfirmBtn").onclick = async () => {
     const debt = debts.find((d) => d.id === account.linked_liability_id);
     const owed = debt ? Number(debt.balance) : 0;
     if (debt && amount > owed + 0.005) {
-      flagField("refundAmount", `${debt.name} only has ${fmt(owed)} owed on it, so ${fmt(amount)} cannot come off it. Record the rest with Money received once the card refunds you.`);
+      flagField("refundAmount", `${debt.name} only has ${fmt(owed)} owed on it, so ${fmt(amount)} cannot come off it. Record the rest with Add income once the card refunds you.`);
       return toast("That is more than is still owed on the card", "error");
     }
   }
@@ -11804,7 +11800,7 @@ function renderCashFlowForecast() {
     note.textContent = "Add an account on the Log page and this will project its balance forward.";
     return;
   }
-  const points = forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), regularPay(), 30);
+  const points = forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), 30);
   const labels = points.map((p) => shortDay(p.date));
   renderLineChart($("forecastChart"), labels, points.map((p) => p.balance),
     { x: dateAxisTitle(points.map((p) => p.date)), y: account.linked_liability_id ? "Amount owed" : "Balance" });
@@ -11815,8 +11811,8 @@ function renderCashFlowForecast() {
   const owed = !!account.linked_liability_id;
   const what = owed ? "how much you would owe" : "your balance";
   note.textContent = points.length > 1
-    ? `Showing ${what} over the next 30 days, using only your bills and pay that arrives on a steady schedule. It does not try to guess your everyday spending.`
-    : `Nothing is scheduled on this account in the next 30 days, so this is just ${owed ? "what you owe" : "your balance"} today. Add a bill on the Log page to see it move. Pay counts here once it has come in three times on a steady schedule.`;
+    ? `Showing ${what} over the next 30 days if only your bills happen. Income and everyday spending are left out, because they change.`
+    : `No bill comes out of this account in the next 30 days, so this is just ${owed ? "what you owe" : "your balance"} today.`;
 }
 
 // Latest monthly report, generated server-side by tools/monthly-report.js.
@@ -12126,7 +12122,6 @@ function qaBook(today = new Date()) {
   return {
     money, goals, budgets: budgetRows,
     bills: bills.map((b) => ({ id: b.id, label: b.name, amount: Number(b.amount || 0), cycle: b.billing_cycle, monthly: monthlyAmount(b), next: b.next_renewal || null, account: acctName(b.account_id), accountId: b.account_id })),
-    income: regularPay().map((x) => ({ id: x.id, label: x.source, amount: x.amount, cadence: x.cadence, yearly: yearlyPay(x), next: x.next_expected, day1: x.semimonthly_day_1, day2: x.semimonthly_day_2, account: acctName(x.account_id), accountId: x.account_id })),
     safe: safeToSpend(budgetRows, billsForecast(), sinkingFundMonthlyTotal(goals), today),
     holdings: holdings.map((h) => ({
       id: h.asset.id, parentId: h.asset.parent_asset_id, ...named(h.symbol), quantity: h.quantity, price: h.latestPrice, value: h.currentValue,
@@ -16086,7 +16081,7 @@ $("exportPlanBtn").onclick = () => exportPage(
       budgets: statuses,
       split: budgetSplit(statuses, sinkingFundMonthlyTotal(fundStatuses)),
       funds: fundStatuses,
-      forecast: account ? forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), regularPay(), 30) : [],
+      forecast: account ? forecastCashFlow(account, accountCurrentBalance(account), billsForecast(), 30) : [],
       forecastAccount: account ? acctLabel(account) : "",
     });
   },

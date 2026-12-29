@@ -80,6 +80,14 @@ const fmt = (n) => {
   const v = Number(n || 0);
   return (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
+// What a record did to your money: above zero came in, below went out, null only
+// moved (a payment, a transfer, a corrected balance). Money in is green with a plus;
+// spending keeps the normal colour with a minus, because red here means something
+// is wrong (the user, 2026-12-24).
+const flowOf = (r) => (!r.kind ? -Number(r.amount) : r.kind === "income" ? Number(r.amount) : null);
+const csvFlow = (n) => (n.kind === "income" ? 1 : -1) * Number(n.amount);
+const amtClass = (flow) => (flow > 0 ? "amt amt-in" : "amt");
+const amtText = (flow, amount) => (flow == null ? fmt(Math.abs(amount)) : (flow > 0 ? "+" : "") + fmt(flow));
 // Same numeric formatting as fmt(), no "$" prefix - a market index level
 // (Market overview card) is a points figure, not a dollar amount.
 const fmtNum = (n) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -966,6 +974,7 @@ $("navReports").onclick = () => { goToView("reports"); maybeStartTour("reports")
 $("navInvest").onclick = () => { goToView("invest"); maybeStartTour("invest"); };
 function showView(v) {
   prefSet("lastView", v);
+  if (document.body.dataset.view !== v) endDotVisit();
   // Drives the page's signature colour, which the cards AND the nav read from
   // one place. It has to live on <body> because the nav is a sibling of the
   // views, not inside them, and two mappings would drift.
@@ -1884,7 +1893,7 @@ async function refreshIfDue(returning) {
   }
 }
 document.addEventListener("visibilitychange", async () => {
-  if (document.hidden) return;
+  if (document.hidden) return endDotVisit();
   renderTabDots(); // a card already on screen has only now been seen
   // init() refreshes prices at its end, so only one of the two is needed.
   if (!(await refreshIfDue(true))) refreshLivePrices();
@@ -5841,7 +5850,7 @@ $("csvStep2Next").onclick = () => {
             <div class="meta">${r.normalized.occurred_at}${r.normalized.kind === "income" ? " · money in" : ""}${r.normalized.kind === "expense" ? (r.resolvedCategory ? " · " + esc(r.resolvedCategory) : ` · <span style="color:var(--warn)">no category</span>`) : ""}</div>
           </div>
         </div>
-        <span class="amt" style="color:${r.normalized.kind === "income" ? "var(--ok)" : "var(--text)"}">${r.normalized.kind === "income" ? "+" : ""}${fmt(r.normalized.amount)}</span>
+        <span class="${amtClass(csvFlow(r.normalized))}">${amtText(csvFlow(r.normalized))}</span>
       </div>`).join("")
     : `<p class="muted">No valid rows found in this file.</p>`;
 
@@ -5996,7 +6005,7 @@ function renderExpenseList(containerId, rows, emptyMsg, { selectable = false, hi
         <div>${esc(r.description)}</div>
         <div class="meta">${r.occurred_at} · ${account ? esc(acctName(r.account_id) || "No account") : ACTIVITY_LABEL[r.kind] || "Account activity"}</div>
       </div>
-      <span class="amt">${NON_UNDOABLE_ACTIVITY_KINDS.has(r.kind) ? "" : fmt(Math.abs(r.amount))}${
+      <span class="${amtClass(flowOf(r))}">${NON_UNDOABLE_ACTIVITY_KINDS.has(r.kind) ? "" : amtText(flowOf(r), r.amount)}${
         NON_UNDOABLE_ACTIVITY_KINDS.has(r.kind)
           ? ""
           : `<button type="button" class="x" data-undo-idx="${i}" style="margin-left:8px" aria-label="Undo ${esc(r.description)}">↶</button>`
@@ -6010,7 +6019,7 @@ function renderExpenseList(containerId, rows, emptyMsg, { selectable = false, hi
           <div class="meta">${r.occurred_at} · ${esc(r.category || "Uncategorized")}${r.payment_type ? " · " + accountTypeLabel(r.payment_type) : ""}${acctName(r.account_id) ? " · " + esc(acctName(r.account_id)) : ""}${!hideTrip && tripName(r.trip_id) ? " · Trip: " + esc(tripName(r.trip_id)) : ""}${originalAmountLabel(r) ? " · " + esc(originalAmountLabel(r)) : ""}</div>
         </div>
       </div>
-      <span class="amt">${fmt(r.amount)}<button type="button" class="x" data-undo-idx="${i}" style="margin-left:8px" aria-label="Undo ${esc(r.description || r.merchant || "this entry")}">↶</button></span>
+      <span class="${amtClass(flowOf(r))}">${amtText(flowOf(r), r.amount)}<button type="button" class="x" data-undo-idx="${i}" style="margin-left:8px" aria-label="Undo ${esc(r.description || r.merchant || "this entry")}">↶</button></span>
     </div>`).join("");
   el.querySelectorAll(".exp").forEach((rowEl) => {
     const row = rows[Number(rowEl.dataset.idx)];
@@ -6461,16 +6470,21 @@ function renderExpenseLog() {
 // ---- INCOME LOG (the Income tab) --------------------------------------------
 // Drawn with Recent History, because every path that changes one changes the
 // other. loggedIncomeActivity() is also what Reports adds up.
+// The figure on this card and the tile on top of Log, which say the same. Their
+// labels say it is income, so there is no plus, and $0 is not green.
+function showIncomeTotal(text, some) {
+  for (const id of ["moneyInMonth", "incomeMonth"]) { $(id).textContent = text; $(id).classList.toggle("amt-in", some); }
+}
 function renderMoneyIn() {
   if (loadFailedOutright("activity")) {
-    $("moneyInMonth").textContent = $("incomeMonth").textContent = "-";
+    showIncomeTotal("-", false);
     return renderLoadError("moneyInList", loadProblems.get("activity"), async () => { await loadAccountActivity(); renderRecentTransactions(); });
   }
   const rows = loggedIncomeActivity(), months = lastMonths(2);
   const [before, now] = monthlyTotals(rows, months);
   const n = rows.filter((r) => (r.occurred_at || "").startsWith(months[1])).length;
   $("moneyInMonthLabel").textContent = monthLabel(months[1]);
-  $("moneyInMonth").textContent = $("incomeMonth").textContent = fmt(now); // the tile on top of Log says the same
+  showIncomeTotal(fmt(now), now > 0);
   $("moneyInNote").textContent = `${n ? `${n} deposit${n === 1 ? "" : "s"} so far` : "Nothing so far"}. ${monthLabel(months[0])} was ${fmt(before)}.`;
   const list = bankAllowed && !loadFailedOutright("banks") ? bankList() : null;
   const waiting = list ? [...list.fresh, ...list.earlier].filter((i) => i.kind === "income").length : 0;
@@ -14043,14 +14057,20 @@ function renderSetupStrip() {
 // been on screen, not when the page is opened, because a new recap can be a
 // long way down, or on the half of Investments that is not showing. What has
 // been seen is kept on this device, for each person who signs in on it.
+//
+// `mark` is the dot on the card's own heading, which says WHAT is new. The page's
+// dot is gone the moment the card is seen, so this one stays until the page is
+// left: otherwise opening a page would clear the dot and leave nothing to show
+// what it had been about (the user, 2026-12-29).
 const TAB_NEWS = [
-  { name: "budgets", card: "budgetsCard", dots: ["navPlanDot"], keys: () => budgetKeys(budgetWarnings, budgetWarningsMonth) },
-  { name: "goals", card: "sinkingFundsCard", dots: ["navPlanDot"], keys: () => goalKeys(sinkingFundStatus(sinkingFunds)) },
-  { name: "recap", card: "dailyRecapCard", dots: ["navInvestDot", "investMarketDot"], keys: () => [latestRecap(dailyRecaps)?.tradeDate] },
-  { name: "note", card: "portfolioRecapCard", dots: ["navInvestDot", "investPortfolioDot"], keys: () => [shownPortfolioNote()?.trade_date] },
-  { name: "report", card: "insightsCard", dots: ["navReportsDot"], keys: () => [monthlyReport?.period] },
+  { name: "budgets", card: "budgetsCard", mark: "budgetsDot", dots: ["navPlanDot"], keys: () => budgetKeys(budgetWarnings, budgetWarningsMonth) },
+  { name: "goals", card: "sinkingFundsCard", mark: "goalsDot", dots: ["navPlanDot"], keys: () => goalKeys(sinkingFundStatus(sinkingFunds)) },
+  { name: "recap", card: "dailyRecapCard", mark: "recapDot", dots: ["navInvestDot", "investMarketDot"], keys: () => [latestRecap(dailyRecaps)?.tradeDate] },
+  { name: "note", card: "portfolioRecapCard", mark: "noteDot", dots: ["navInvestDot", "investPortfolioDot"], keys: () => [shownPortfolioNote()?.trade_date] },
+  { name: "report", card: "insightsCard", mark: "reportDot", dots: ["navReportsDot"], keys: () => [monthlyReport?.period] },
 ];
 const cardsOnScreen = new Set();
+const marked = new Set(); // headings carrying a dot on this visit to the page
 const seenThisVisit = new Map(); // stands in when the browser blocks storage
 
 function renderTabDots() {
@@ -14058,11 +14078,12 @@ function renderTabDots() {
   const lit = new Set();
   for (const news of TAB_NEWS) {
     const keys = news.keys().filter(Boolean);
-    if (!keys.length) continue;
+    if (!keys.length) { marked.delete(news.mark); continue; }
     const pref = `tabSeen:${news.name}:${userId}`;
     let seen = null;
     try { seen = JSON.parse(prefGet(pref)); } catch { /* unreadable, so nothing is known to be seen */ }
     if (!Array.isArray(seen)) seen = seenThisVisit.get(pref) || [];
+    if (unseenKeys(keys, seen).length) marked.add(news.mark);
     if (cardsOnScreen.has(news.card) && !document.hidden) {
       const now = rememberSeen(keys, seen);
       if (now !== seen) { prefSet(pref, JSON.stringify(now)); seenThisVisit.set(pref, now); }
@@ -14071,6 +14092,14 @@ function renderTabDots() {
     if (unseenKeys(keys, seen).length) news.dots.forEach((id) => lit.add(id));
   }
   for (const id of new Set(TAB_NEWS.flatMap((n) => n.dots))) $(id).classList.toggle("hidden", !lit.has(id));
+  for (const { mark } of TAB_NEWS) $(mark).classList.toggle("hidden", !marked.has(mark));
+}
+// Going to another page, or leaving the app, ends the visit. Anything not seen
+// yet is marked again straight away.
+function endDotVisit() {
+  if (!setupReady) return;
+  marked.clear();
+  renderTabDots();
 }
 
 // The bottom margin leaves out the strip a phone's tab bar covers, and a little
@@ -15015,6 +15044,7 @@ $("bankReviewBtn").onclick = () => openBankReview();
 function bankItemHtml(item) {
   const { choice, other } = bankPick(item);
   const back = item.amount < 0;
+  const flow = choice === "income" || choice === "fix" || choice.startsWith("cat:") ? -Number(item.amount) : null; // follows what it is set to
   const notes = [];
   if (choice === "same" && item.match) notes.push(`You have it as ${item.match.label}, ${shortDay(item.match.date)}. Nothing will be added.`);
   if (item.maybe) notes.push(`You already have ${item.maybe.label} for ${fmt(item.maybe.amount)} on ${shortDay(item.maybe.date)}. Is this the same one?`);
@@ -15028,7 +15058,7 @@ function bankItemHtml(item) {
     ...otherAccounts(item, accounts).map((a) => `<option value="${esc(a.id)}"${a.id === other ? " selected" : ""}>${esc(acctLabel(a))}</option>`),
     ...debtsOnTheirOwn(item, accounts, countableDebts()).map((d) => `<option value="${esc(debtOnItsOwn(d.id))}"${debtOnItsOwn(d.id) === other ? " selected" : ""}>${esc(d.name)}</option>`)].join("");
   return `<li class="bank-item">
-    <div class="bank-line"><strong>${esc(item.name)}</strong><span class="amt">${back ? "+" : ""}${fmt(Math.abs(item.amount))}</span></div>
+    <div class="bank-line"><strong>${esc(item.name)}</strong><span class="${amtClass(flow)}">${flow == null && back ? "+" : ""}${amtText(flow, item.amount)}</span></div>
     <p class="muted caption">${shortDay(item.date)}, ${esc(acctLabel(item.account))}</p>
     <div class="bank-picks">
       <select data-bank-choice="${esc(item.id)}" aria-label="What ${esc(item.name)} was">${options}</select>

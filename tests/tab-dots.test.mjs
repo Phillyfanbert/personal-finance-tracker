@@ -59,8 +59,9 @@ function page({ ready = true, blocked = false } = {}) {
   Object.defineProperty(globalThis, "budgetWarningsMonth", { configurable: true, get: () => state.budgetsMonth });
   Object.defineProperty(globalThis, "budgetWarnings", { configurable: true, get: () => state.budgets });
   const code = slice(APP, "const TAB_NEWS = [", "// The bottom margin leaves out the strip");
-  const { renderTabDots, cardsOnScreen } = evaluate(code, scope, ["renderTabDots", "cardsOnScreen"]);
-  return { state, store, cardsOnScreen, dots() { renderTabDots(); return Object.keys(nodes).filter((id) => !nodes[id].hidden).sort(); } };
+  const { renderTabDots, cardsOnScreen, endDotVisit } = evaluate(code, scope, ["renderTabDots", "cardsOnScreen", "endDotVisit"]);
+  const lit = (tab) => { renderTabDots(); return Object.keys(nodes).filter((id) => !nodes[id].hidden && /^(nav|invest)/.test(id) === tab).sort(); };
+  return { state, store, cardsOnScreen, leave: endDotVisit, dots: () => lit(true), marks: () => lit(false) };
 }
 
 test("each dot goes only when its own card has been on screen", () => {
@@ -78,6 +79,25 @@ test("each dot goes only when its own card has been on screen", () => {
   p.state.recap = "2026-12-22";
   p.state.period = "2026-12";
   assert.deepEqual(p.dots(), ["investMarketDot", "navInvestDot", "navReportsDot"], "new ones light it again");
+});
+
+test("the section keeps a dot after the page's own has gone, until the page is left", () => {
+  const p = page();
+  p.state.budgets = [{ category: "Food", warn: true, over: true, pct: 120 }];
+  assert.deepEqual(p.marks(), ["budgetsDot", "recapDot", "reportDot"], "each section says it is the one");
+  p.cardsOnScreen.add("budgetsCard");
+  assert.deepEqual([p.dots().includes("navPlanDot"), p.marks().includes("budgetsDot")], [false, true], "seen, and still marked");
+  p.cardsOnScreen.clear();
+  assert.ok(p.marks().includes("budgetsDot"), "scrolling past it is not leaving");
+  p.leave();
+  assert.deepEqual(p.marks(), ["recapDot", "reportDot"], "what was not seen stays marked");
+  p.state.recap = "2026-12-22";
+  p.cardsOnScreen.add("dailyRecapCard");
+  assert.deepEqual([p.dots(), p.marks()], [["navReportsDot"], ["recapDot", "reportDot"]], "one arriving while its card is on screen is marked too");
+  p.state.period = null;
+  assert.deepEqual(p.marks(), ["recapDot"], "nothing left to point at");
+  assert.match(slice(APP, "function showView(v) {", "document.body.dataset.view = v;"), /if \(document\.body\.dataset\.view !== v\) endDotVisit\(\);/);
+  assert.match(APP, /if \(document\.hidden\) return endDotVisit\(\);/);
 });
 
 test("a new month starts clean, and going over in it is still news", () => {
@@ -153,8 +173,13 @@ test("every page name has its dot, in blue, with words for a screen reader", () 
   const html = read("app/index.html");
   for (const id of ["navLogTodo", "navPlanDot", "navInvestDot", "navReportsDot", "investMarketDot", "investPortfolioDot"])
     assert.match(html, new RegExp(`<span id="${id}" class="nav-dot hidden"><span class="sr-only">, [^<]+</span></span></button>`), id);
+  for (const [, card, mark] of APP.matchAll(/card: "(\w+)", mark: "(\w+)", dots:/g)) {
+    const at = html.indexOf(`id="${card}"`), head = html.slice(at, html.indexOf(`id="${mark}"`, at) + 120);
+    assert.match(head, new RegExp(`^id="${card}"[^]{0,140}<(h[23])[^>]*>[^<]+<span id="${mark}" class="nav-dot hidden"><span class="sr-only">, [^<]+</span></span></\\1>`), `${mark} is on its own card's heading`);
+  }
+  assert.match(html, /<h2 id="setupStripTitle">Finish setting up<span class="nav-dot" aria-hidden="true"><\/span><\/h2>/);
   assert.match(html, /\.nav-dot \{[^}]*background: var\(--notice\)/);
-  for (const card of APP.matchAll(/card: "(\w+)", dots:/g)) assert.ok(html.includes(`id="${card[1]}"`), card[1]);
+  for (const card of APP.matchAll(/card: "(\w+)", mark:/g)) assert.ok(html.includes(`id="${card[1]}"`), card[1]);
 });
 
 test("no page has a back arrow", () => {

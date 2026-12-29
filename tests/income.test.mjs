@@ -78,7 +78,7 @@ test("taking a bank deposit or purchase out of the records puts it back in the b
 
 test("the Income tile on top of Log is what came in this month, the same as the Income log", () => {
   const els = {};
-  const $ = (id) => (els[id] ||= { textContent: "", classList: { toggle() {} }, insertAdjacentHTML() {} });
+  const $ = (id) => (els[id] ||= { textContent: "", classList: { toggle(name, on) { els[id][name] = on; } }, insertAdjacentHTML() {} });
   const draw = (failed) => evaluate(slice(APP, "const LOG_ROWS = 100;", "$(\"moneyInReviewBtn\").onclick"), {
     $, loadFailedOutright: () => failed, renderLoadError() {}, loadProblems: new Map(), bankAllowed: false, renderExpenseList() {},
     loggedIncomeActivity: () => [...got("Acme pay", ["2031-03-07", "2031-03-21"], 1000.1), ...got("Acme pay", ["2031-02-21"], 900)],
@@ -86,9 +86,11 @@ test("the Income tile on top of Log is what came in this month, the same as the 
   }, ["renderMoneyIn"]).renderMoneyIn();
   draw(false);
   assert.deepEqual([els.incomeMonth.textContent, els.moneyInMonth.textContent], ["$2000.20", "$2000.20"]);
+  assert.deepEqual([els.incomeMonth["amt-in"], els.moneyInMonth["amt-in"]], [true, true], "green once something came in");
   assert.equal(els.moneyInNote.textContent, "2 deposits so far. 2031-02 was $900.00.");
   draw(true);
   assert.equal(els.incomeMonth.textContent, "-", "a list that did not load is not $0");
+  assert.equal(els.incomeMonth["amt-in"], false);
   assert.match(read("app/index.html"), />Income this month<\/div><div class="big" id="incomeMonth">/);
 });
 
@@ -124,4 +126,37 @@ test("income added by hand and then sent by the bank counts once", () => {
   assert.deepEqual([other.match?.id, other.match?.sure, defaultChoice(other)], [typed[0].id, false, "same"], "under another name it is shown as already there");
   const more = all(sorted({ amount: -88 })).find((i) => i.row.id === "r");
   assert.deepEqual([more.match, defaultChoice(more)], [null, "income"], "a different amount is new money");
+});
+
+test("income is green with a plus, spending keeps the normal colour with a minus, and money that only moved has neither", () => {
+  const el = { querySelectorAll: () => [] };
+  const { renderExpenseList, csvFlow, amtText, amtClass } = evaluate(slice(APP, "const fmt = (n) => {", "// Same numeric formatting as fmt()") + slice(APP, "function renderExpenseList(", "\n}\n") + "\n}\n", {
+    $: () => el, esc: String, acctName: () => "Checking", ACTIVITY_LABEL: {}, NON_UNDOABLE_ACTIVITY_KINDS: new Set(["account_created"]),
+    selectedTxnIds: new Set(), accountTypeLabel: String, tripName: () => "", originalAmountLabel: () => "",
+  }, ["renderExpenseList", "csvFlow", "amtText", "amtClass"]);
+  const shown = (row) => { renderExpenseList("list", [{ description: "x", occurred_at: "2031-03-07", ...row }], ""); return el.innerHTML.match(/<span class="(amt[^"]*)">([^<]*)</).slice(1); };
+  assert.deepEqual(shown({ kind: "income", amount: 500 }), ["amt amt-in", "+$500.00"]);
+  assert.deepEqual(shown({ amount: 14, category: "Food" }), ["amt", "-$14.00"]);
+  assert.deepEqual(shown({ amount: "-1214.5", category: "Food" }), ["amt amt-in", "+$1,214.50"], "money back on a purchase");
+  assert.deepEqual(shown({ amount: 0 }), ["amt", "$0.00"], "nothing is not a gain");
+  for (const kind of ["transfer", "liability_payment", "asset_adjust", "owed_adjust", "contribution", "holding_sale"]) {
+    assert.deepEqual(shown({ kind, amount: 60 }), ["amt", "$60.00"], kind);
+    assert.deepEqual(shown({ kind, amount: -60 }), ["amt", "$60.00"], kind);
+  }
+  assert.deepEqual(shown({ kind: "account_created", amount: 0 }), ["amt", ""]);
+  assert.deepEqual([{ kind: "income", amount: 9 }, { kind: "expense", amount: 9 }].map((n) => [amtClass(csvFlow(n)), amtText(csvFlow(n))]), [["amt amt-in", "+$9.00"], ["amt", "-$9.00"]], "the same before a file is saved");
+  assert.match(read("app/index.html"), /\.amt-in \{ color: var\(--ok\); \}/);
+});
+
+test("a row from the bank is coloured by what it is set to, not by which way it went", () => {
+  const show = (amount, choice) => evaluate(slice(APP, "const fmt = (n) => {", "// Same numeric formatting as fmt()") + slice(APP, "function bankItemHtml(", "\n}\n") + "\n}\n", {
+    bankPick: () => ({ choice, other: "" }), shortDay: String, acctName: String, bankRefusals: new Map(), choicesFor: () => [], esc: String, otherAccounts: () => [], debtsOnTheirOwn: () => [],
+    countableDebts: () => [], accounts: [], acctLabel: String, debtOnItsOwn: String,
+  }, ["bankItemHtml"]).bankItemHtml({ id: "1", name: "x", amount, date: "2031-03-07", account: "a" }).match(/<span class="(amt[^"]*)">([^<]*)</).slice(1);
+  assert.deepEqual(show(-500, "income"), ["amt amt-in", "+$500.00"]);
+  assert.deepEqual(show(14, "cat:Food"), ["amt", "-$14.00"]);
+  assert.deepEqual(show(-14, "cat:Food"), ["amt amt-in", "+$14.00"], "a refund");
+  assert.deepEqual(show(-500, "moved"), ["amt", "+$500.00"], "moved in from another account is not income");
+  assert.deepEqual(show(500, "moved"), ["amt", "$500.00"]);
+  assert.deepEqual(show(9, "interest"), ["amt", "$9.00"]);
 });

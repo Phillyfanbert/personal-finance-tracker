@@ -263,7 +263,7 @@ export const TOUR_STEPS = {
       // someone could finish this walkthrough and never learn Log exists.
       target: "navLog",
       title: "Where the everyday part is",
-      body: "Log is where you write down what you spend, your bills, what you have and what you owe. A blue dot beside it means something there is set up but not working yet. Beside the other pages, a blue dot means something new to look at. Go there when you are ready, it has its own short walkthrough.",
+      body: "Log is where you write down what you spend, your bills, what you have and what you owe. A blue dot beside a page's name means something there needs a look, and the same dot marks which part of the page. Go there when you are ready, it has its own short walkthrough.",
       placement: "bottom",
     },
     {

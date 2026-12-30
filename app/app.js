@@ -14069,9 +14069,10 @@ function renderSetupStrip() {
 // been seen is kept on this device, for each person who signs in on it.
 //
 // `mark` is the dot on the card's own heading, which says WHAT is new. The page's
-// dot is gone the moment the card is seen, so this one stays until the page is
-// left: otherwise opening a page would clear the dot and leave nothing to show
-// what it had been about (the user, 2026-12-29).
+// dot is gone the moment the card is seen, so this one stays a few seconds more:
+// otherwise opening a page would clear the dot and leave nothing to show what it
+// had been about. Then it goes too, or as soon as the card is tapped. It used to
+// stay until the page was left, which read as still waiting (the user, 2026-12-30).
 const TAB_NEWS = [
   { name: "budgets", card: "budgetsCard", mark: "budgetsDot", dots: ["navPlanDot"], keys: () => budgetKeys(budgetWarnings, budgetWarningsMonth) },
   { name: "goals", card: "sinkingFundsCard", mark: "goalsDot", dots: ["navPlanDot"], keys: () => goalKeys(sinkingFundStatus(sinkingFunds)) },
@@ -14080,7 +14081,9 @@ const TAB_NEWS = [
   { name: "report", card: "insightsCard", mark: "reportDot", dots: ["navReportsDot"], keys: () => [monthlyReport?.period] },
 ];
 const cardsOnScreen = new Set();
-const marked = new Set(); // headings carrying a dot on this visit to the page
+const marked = new Set(); // headings carrying a dot
+const MARK_SHOWN_MS = 5000;
+const markTimers = new Map();
 const seenThisVisit = new Map(); // stands in when the browser blocks storage
 
 function renderTabDots() {
@@ -14102,7 +14105,16 @@ function renderTabDots() {
     if (unseenKeys(keys, seen).length) news.dots.forEach((id) => lit.add(id));
   }
   for (const id of new Set(TAB_NEWS.flatMap((n) => n.dots))) $(id).classList.toggle("hidden", !lit.has(id));
-  for (const { mark } of TAB_NEWS) $(mark).classList.toggle("hidden", !marked.has(mark));
+  for (const { mark, card } of TAB_NEWS) {
+    $(mark).classList.toggle("hidden", !marked.has(mark));
+    // Only time in front of the person counts, so scrolling away starts it again.
+    if (!marked.has(mark) || !cardsOnScreen.has(card) || document.hidden) { clearTimeout(markTimers.get(mark)); markTimers.delete(mark); }
+    else if (!markTimers.has(mark)) markTimers.set(mark, setTimeout(() => clearMark(mark), MARK_SHOWN_MS));
+  }
+}
+function clearMark(mark) {
+  marked.delete(mark);
+  renderTabDots(); // marks it again if there is something there not seen yet
 }
 // Going to another page, or leaving the app, ends the visit. Anything not seen
 // yet is marked again straight away.
@@ -14119,7 +14131,10 @@ const cardWatcher = new IntersectionObserver((entries) => {
   for (const e of entries) cardsOnScreen[e.isIntersecting ? "add" : "delete"](e.target.id);
   renderTabDots();
 }, { rootMargin: "0px 0px -120px 0px" });
-for (const news of TAB_NEWS) cardWatcher.observe($(news.card));
+for (const news of TAB_NEWS) {
+  cardWatcher.observe($(news.card));
+  $(news.card).addEventListener("click", () => { if (marked.has(news.mark)) clearMark(news.mark); });
+}
 
 // One delegated listener: the rows are rebuilt on every render, so a handler
 // bound to a row would be gone the next time anything loaded.

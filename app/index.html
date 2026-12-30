@@ -1031,7 +1031,7 @@
     <!-- A blue dot means something on that page is waiting. Log's stays while
          something there is unfinished (renderSetupStrip in app.js); the others
          go once the new thing has been on screen (renderTabDots), and the heading
-         it is about keeps one until the page is left. Never a dot
+         it is about loses its own a few seconds later. Never a dot
          alone: the visually hidden text is what a screen reader hears. -->
     <button id="navLog" class="active">Log<span id="navLogTodo" class="nav-dot hidden"><span class="sr-only">, there are things to finish setting up</span></span></button>
     <button id="navPlan">Plan<span id="navPlanDot" class="nav-dot hidden"><span class="sr-only">, a budget or a savings goal needs a look</span></span></button>
@@ -3653,7 +3653,7 @@
           <p>Everything works without a mouse. Tab moves, Enter or Space activates, and whatever you are on has a visible outline.</p>
           <p>Anything that opens over the page closes with its Close button, the Escape key, or a tap outside it.</p>
           <p>A blue dot beside a page's name means something there is waiting for you. On Plan it is a budget nearly or fully used, or a savings goal past its date. On Investments it is a new daily recap or note, and the same dot shows which half it is in. On Reports it is a new monthly report. On Log it is the list called Finish setting up.</p>
-          <p>The section it is about has the same dot beside its heading. The dot beside the page's name goes once you have seen that section, and the one on the heading goes when you leave the page. The ones on Log stay until the list is dealt with.</p>
+          <p>The section it is about has the same dot beside its heading. The dot beside the page's name goes once you have seen that section, and the one on the heading a few seconds later, or when you tap that section. The ones on Log stay until the list is dealt with.</p>
           
           </div>
         </div>

@@ -43,11 +43,13 @@ test("a savings goal is pointed out only once its date has passed unfinished", (
 
 // The real renderTabDots() from app.js, over a page made of plain objects.
 function page({ ready = true, blocked = false } = {}) {
+  const timers = new Map(); let n = 0;
   const store = new Map();
   const nodes = {};
   const $ = (id) => (nodes[id] ??= { hidden: true, classList: { toggle(_c, on) { nodes[id].hidden = on; } } });
   const state = { recap: "2026-12-21", note: null, period: "2026-11", budgets: [], budgetsMonth: "2026-12", month: "2026-12", goals: [], hidden: false };
   const scope = {
+    setTimeout: (fn, ms) => { timers.set(++n, [fn, ms]); return n; }, clearTimeout: (id) => timers.delete(id),
     $, setupReady: ready, userId: "u1", unseenKeys, rememberSeen, budgetKeys, monthKey: () => state.month,
     document: { get hidden() { return state.hidden; } },
     prefGet: (k) => (blocked ? null : store.get(k) ?? null), prefSet: (k, v) => { if (!blocked) store.set(k, v); },
@@ -61,7 +63,7 @@ function page({ ready = true, blocked = false } = {}) {
   const code = slice(APP, "const TAB_NEWS = [", "// The bottom margin leaves out the strip");
   const { renderTabDots, cardsOnScreen, endDotVisit } = evaluate(code, scope, ["renderTabDots", "cardsOnScreen", "endDotVisit"]);
   const lit = (tab) => { renderTabDots(); return Object.keys(nodes).filter((id) => !nodes[id].hidden && /^(nav|invest)/.test(id) === tab).sort(); };
-  return { state, store, cardsOnScreen, leave: endDotVisit, dots: () => lit(true), marks: () => lit(false) };
+  return { state, store, cardsOnScreen, leave: endDotVisit, timers, wait() { for (const [id, [fn]] of [...timers]) { timers.delete(id); fn(); } }, dots: () => lit(true), marks: () => lit(false) };
 }
 
 test("each dot goes only when its own card has been on screen", () => {
@@ -81,23 +83,36 @@ test("each dot goes only when its own card has been on screen", () => {
   assert.deepEqual(p.dots(), ["investMarketDot", "navInvestDot", "navReportsDot"], "new ones light it again");
 });
 
-test("the section keeps a dot after the page's own has gone, until the page is left", () => {
+test("the section keeps its dot for a few seconds after it is seen, then it goes too", () => {
   const p = page();
   p.state.budgets = [{ category: "Food", warn: true, over: true, pct: 120 }];
   assert.deepEqual(p.marks(), ["budgetsDot", "recapDot", "reportDot"], "each section says it is the one");
+  assert.equal(p.timers.size, 0, "no time passes for a section nobody can see");
   p.cardsOnScreen.add("budgetsCard");
   assert.deepEqual([p.dots().includes("navPlanDot"), p.marks().includes("budgetsDot")], [false, true], "seen, and still marked");
-  p.cardsOnScreen.clear();
-  assert.ok(p.marks().includes("budgetsDot"), "scrolling past it is not leaving");
+  p.marks(); p.marks();
+  assert.deepEqual([...p.timers.values()].map(([, ms]) => ms), [5000], "drawing it again does not start the wait again");
+  p.wait();
+  assert.deepEqual(p.marks(), ["recapDot", "reportDot"], "gone by itself, and the unseen ones stay");
+  // Scrolled past before the time was up.
+  p.cardsOnScreen.add("dailyRecapCard"); p.marks();
+  p.cardsOnScreen.clear(); p.marks();
+  assert.equal(p.timers.size, 0);
+  assert.ok(p.marks().includes("recapDot"));
   p.leave();
-  assert.deepEqual(p.marks(), ["recapDot", "reportDot"], "what was not seen stays marked");
+  assert.deepEqual(p.marks(), ["reportDot"], "leaving the page clears what was seen");
   p.state.recap = "2026-12-22";
   p.cardsOnScreen.add("dailyRecapCard");
   assert.deepEqual([p.dots(), p.marks()], [["navReportsDot"], ["recapDot", "reportDot"]], "one arriving while its card is on screen is marked too");
+  p.state.hidden = true; p.marks();
+  assert.equal(p.timers.size, 0, "time in the background does not count");
+  p.state.hidden = false; p.marks(); p.wait();
+  assert.deepEqual(p.marks(), ["reportDot"]);
   p.state.period = null;
-  assert.deepEqual(p.marks(), ["recapDot"], "nothing left to point at");
+  assert.deepEqual(p.marks(), [], "nothing left to point at");
   assert.match(slice(APP, "function showView(v) {", "document.body.dataset.view = v;"), /if \(document\.body\.dataset\.view !== v\) endDotVisit\(\);/);
   assert.match(APP, /if \(document\.hidden\) return endDotVisit\(\);/);
+  assert.match(APP, /\$\(news\.card\)\.addEventListener\("click", \(\) => \{ if \(marked\.has\(news\.mark\)\) clearMark\(news\.mark\); \}\);/);
 });
 
 test("a new month starts clean, and going over in it is still news", () => {

@@ -54,7 +54,7 @@ import {
 import {
   sortBankRows, defaultChoice, choicesFor, otherAccounts, possibleAccounts, likelyAccount, newAccountType,
   expectedBalance, bankAlreadyHas, newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck,
-  isLoan, possibleDebts, paymentReached, loanShouldBe, loanFollows, unexplainedDrop, onlyTotal, listComing, isTypedIn, listSince, sameElsewhere, couldBe,
+  isLoan, possibleDebts, paymentReached, loanShouldBe, loanFollows, unexplainedDrop, onlyTotal, listComing, isTypedIn, listSince, sameElsewhere, couldBe, pendingRows,
   debtOnItsOwn, debtsOnTheirOwn,
 } from "./bank.js";
 
@@ -5999,7 +5999,16 @@ $("csvUndoImportBtn").onclick = async () => {
 function renderExpenseList(containerId, rows, emptyMsg, { selectable = false, hideTrip = false, account = false } = {}) {
   const el = $(containerId);
   if (!rows.length) { el.innerHTML = `<p class="muted">${emptyMsg}</p>`; return; }
-  el.innerHTML = rows.map((r, i) => r.kind ? `
+  const pending = rows.filter((r) => r.pending).length;
+  el.innerHTML = (pending ? `<p class="muted caption">Your bank hasn't finished with the pending ${pending === 1 ? "one" : "ones"} yet, so ${pending === 1 ? "it isn't" : "they aren't"} in any total.</p>` : "")
+    + rows.map((r, i) => r.pending ? `
+    <div class="exp" data-idx="${i}" style="cursor:default">
+      <div style="min-width:0">
+        <div>${esc(r.description)} <span class="tag-pending">Pending</span></div>
+        <div class="meta">${r.occurred_at} · ${esc(r.kind === "income" ? "Income" : r.kind ? ACTIVITY_LABEL[r.kind] : r.category || "Uncategorized")} · ${esc(acctName(r.account_id))}${r.like ? ` · You may already have this as ${esc(r.like)}` : ""}</div>
+      </div>
+      <span class="amt amt-pending">${amtText(flowOf(r), r.amount)}</span>
+    </div>` : r.kind ? `
     <div class="exp" data-idx="${i}" style="cursor:default">
       <div>
         <div>${esc(r.description)}</div>
@@ -6023,7 +6032,7 @@ function renderExpenseList(containerId, rows, emptyMsg, { selectable = false, hi
     </div>`).join("");
   el.querySelectorAll(".exp").forEach((rowEl) => {
     const row = rows[Number(rowEl.dataset.idx)];
-    if (row.kind) return; // account activity - informational only, nothing to edit (but still undoable)
+    if (row.kind || row.pending) return; // account activity - informational only, nothing to edit (but still undoable)
     rowEl.onclick = () => openEdit(row);
   });
   el.querySelectorAll("[data-undo-idx]").forEach((undoEl) => {
@@ -6411,23 +6420,24 @@ function undoRefusal(message) {
 // raw signed value, since a negative asset_adjust still renders as a
 // plain positive dollar figure in the list (renderExpenseList) - filtering
 // on the signed value would surprise a user searching "around $50".
-function recentTransactions(limit = 50, { paymentType = "", accountId = "", category = "", kind = "", search = "", minAmount = null, maxAmount = null } = {}) {
-  let rows = [...allExpenses, ...accountActivity];
-  if (kind === "expense") rows = rows.filter((r) => !r.kind);
-  else if (kind === "activity") rows = rows.filter((r) => !!r.kind);
-  if (paymentType) rows = rows.filter((r) => r.payment_type === paymentType);
-  if (accountId) rows = rows.filter((r) => r.account_id === accountId || r.related_account_id === accountId);
-  if (category) rows = rows.filter((r) => r.category === category);
-  if (search) {
-    const q = search.toLowerCase();
-    rows = rows.filter((r) => `${r.description || ""} ${r.merchant || ""}`.toLowerCase().includes(q));
-  }
-  if (minAmount !== null) rows = rows.filter((r) => Math.abs(Number(r.amount)) >= minAmount);
-  if (maxAmount !== null) rows = rows.filter((r) => Math.abs(Number(r.amount)) <= maxAmount);
-  return rows
+function keepTxn(r, { paymentType = "", accountId = "", category = "", kind = "", search = "", minAmount = null, maxAmount = null }) {
+  const size = Math.abs(Number(r.amount));
+  return !((kind === "expense" && r.kind) || (kind === "activity" && !r.kind)
+    || (paymentType && r.payment_type !== paymentType)
+    || (accountId && r.account_id !== accountId && r.related_account_id !== accountId)
+    || (category && r.category !== category)
+    || (search && !`${r.description || ""} ${r.merchant || ""}`.toLowerCase().includes(search.toLowerCase()))
+    || (minAmount !== null && !(size >= minAmount)) || (maxAmount !== null && !(size <= maxAmount)));
+}
+function recentTransactions(limit = 50, filters = {}) {
+  return [...allExpenses, ...accountActivity].filter((r) => keepTxn(r, filters))
     .sort((a, b) => (b.occurred_at || "").localeCompare(a.occurred_at || "") || (b.created_at || "").localeCompare(a.created_at || ""))
     .slice(0, limit);
 }
+// What the bank has not finished with. Only ever put on top of a list being
+// drawn: nothing that adds up, exports or answers a question reads these.
+const pendingBankRows = () => (bankAllowed && !loadFailedOutright("banks")
+  ? pendingRows({ rows: bankRows, bankAccounts: bankInUse(), accounts, expenses: allExpenses, activity: accountActivity, userRules, bills: subscriptions, today: localDateISO() }) : []);
 function renderRecentTransactions() {
   const minAmount = $("txnMinAmount").value !== "" ? parseFloat($("txnMinAmount").value) : null;
   const maxAmount = $("txnMaxAmount").value !== "" ? parseFloat($("txnMaxAmount").value) : null;
@@ -6443,7 +6453,7 @@ function renderRecentTransactions() {
   const emptyMsg = anyFilterActive
     ? "No history matches these filters."
     : "No history yet, add an expense above.";
-  renderExpenseList("expList", recentTransactions(50, filters), emptyMsg, { selectable: true });
+  renderExpenseList("expList", [...pendingBankRows().filter((r) => keepTxn(r, filters)), ...recentTransactions(50, filters)], emptyMsg, { selectable: true });
   updateBulkActionBar();
   // The bank card draws the Income log as well, and only changes here when a record
   // from a bank was just taken out.
@@ -6463,7 +6473,7 @@ function renderExpenseLog() {
   }
   const months = lastMonths(2), [before, now] = monthlyTotals(allExpenses, months);
   $("expenseLogNote").textContent = `${monthLabel(months[1])} so far: ${fmt(now)}. ${monthLabel(months[0])} was ${fmt(before)}.`;
-  renderExpenseList("expenseLogList", allExpenses.slice(0, LOG_ROWS), "Nothing spent yet. Purchases show here once they are saved.");
+  renderExpenseList("expenseLogList", [...pendingBankRows().filter((r) => !r.kind), ...allExpenses.slice(0, LOG_ROWS)], "Nothing spent yet. Purchases show here once they are saved.");
   onlyNewest("expenseLogList", allExpenses.length);
 }
 
@@ -6490,7 +6500,7 @@ function renderMoneyIn() {
   const waiting = list ? [...list.fresh, ...list.earlier].filter((i) => i.kind === "income").length : 0;
   $("moneyInReviewBtn").classList.toggle("hidden", !waiting);
   $("moneyInReviewBtn").textContent = `Look through ${waiting} deposit${waiting === 1 ? "" : "s"} from your bank`;
-  renderExpenseList("moneyInList", rows.slice(0, LOG_ROWS), "Nothing has come in yet. Tap Add income to write some down.", { account: true });
+  renderExpenseList("moneyInList", [...pendingBankRows().filter((r) => r.kind === "income"), ...rows.slice(0, LOG_ROWS)], "Nothing has come in yet. Tap Add income to write some down.", { account: true });
   onlyNewest("moneyInList", rows.length);
 }
 $("moneyInReviewBtn").onclick = () => openBankReview();
@@ -14307,7 +14317,7 @@ $("checkinSave").onclick = async () => {
 // ten connections for the whole app.
 const BANK_SERVICE = { name: "Plaid", manage: "https://my.plaid.com/" };
 // Never the sealed key, which nothing in the browser has a use for.
-const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,pending_count,last_synced_at,created_at";
+const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,last_synced_at,created_at";
 const BANK_CHECK_EVERY_MS = 60 * 60 * 1000;
 const BANK_ASK_AGAIN_MS = 5 * 60 * 1000;
 const BANK_ROWS_KEPT_DAYS = 120;
@@ -14409,6 +14419,8 @@ async function loadBanks() {
   renderBanks();
   // Which bills the bank records can have changed. Not over a list still to come.
   if (loadsGood(["bills"])) { renderSubscriptions(); renderRecurringCandidates(); }
+  // Nor pending purchases over records still to come.
+  if (loadsGood(["accounts", "expenses", "activity"])) { renderRecentTransactions(); renderExpenseLog(); }
 }
 
 const BANK_PROBLEMS = {
@@ -14594,8 +14606,9 @@ function renderBankCard() {
 function bankConnectionHtml(c, list) {
   const mine = bankAccounts.filter((b) => b.connection_id === c.id);
   const practice = bankPractice(c);
+  const waiting = pendingBankRows().filter((r) => r.connection_id === c.id).length;
   const state = c.status === "needs_sign_in" ? "Needs you to sign in again before it can be read"
-    : c.last_synced_at ? `Read ${timeAgo(c.last_synced_at)}${c.pending_count ? `, ${c.pending_count} still being processed by the bank` : ""}` : "Not read yet";
+    : c.last_synced_at ? `Read ${timeAgo(c.last_synced_at)}${waiting ? `, ${waiting} pending` : ""}` : "Not read yet";
   return `<div class="bank-conn">
     <h3>${esc(c.institution || "Your bank")}${practice ? " (practice)" : ""}</h3>
     <p class="muted caption">${esc(state)}</p>

@@ -10,7 +10,7 @@ import {
   kindOf, suggestCategory, sameName, possibleAccounts, likelyAccount, newAccountType, sortBankRows,
   otherAccounts, defaultChoice, choicesFor, expectedBalance, bankAlreadyHas,
   newInvestmentType, possibleInvestments, suggestInvestment, typedInOnly, holdingsCheck, isLoan, onlyTotal, listComing, isTypedIn, listSince, paymentReached, loanShouldBe, loanFollows, unexplainedDrop, possibleDebts,
-  sameElsewhere, couldBe,
+  sameElsewhere, couldBe, pendingRows,
 } from "../app/bank.js";
 
 const CHK = { id: "chk", name: "Checking", bank_name: "Oakline Bank", type: "debit", linked_asset_id: "a1" };
@@ -327,7 +327,7 @@ test("98 keeps each person's bank to themselves, and only the server decides who
 });
 
 test("the app never asks for the locked key, and nothing from a practice bank reaches real records", () => {
-  assert.match(APP, /const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,pending_count,last_synced_at,created_at";/);
+  assert.match(APP, /const BANK_CONNECTION_COLUMNS = "id,environment,status,institution,last_synced_at,created_at";/);
   assert.match(APP, /const USER_DATA_COLUMNS = \{ bank_connections: BANK_CONNECTION_COLUMNS \};/);
   assert.doesNotMatch(APP, /sealed["',]/);
   assert.match(APP, /const bankInUse = \(\) => bankAccounts\.filter\(\(b\) => !b\.left_out && [^;]*!bankPractice\(/);
@@ -431,7 +431,7 @@ test("a connection whose first read was cut short is read on the next load, prac
 
 test("a practice bank only says it works once something came through", () => {
   const code = slice(APP, "const bankPractice =", ";\n") + ";\n" + slice(APP, "function bankConnectionHtml(c, list) {", "\n}\n") + "\n}\n";
-  const html = (last_synced_at) => evaluate(code, { bankAccounts: [], location: { hostname: "app.example" }, timeAgo: () => "just now", esc: String, bankAccountHtml: () => "" },
+  const html = (last_synced_at) => evaluate(code, { bankAccounts: [], location: { hostname: "app.example" }, timeAgo: () => "just now", esc: String, bankAccountHtml: () => "", pendingBankRows: () => [] },
     ["bankConnectionHtml"]).bankConnectionHtml({ id: "p", environment: "sandbox", status: "active", last_synced_at }, {});
   assert.doesNotMatch(html(null), /It works/);
   assert.match(html("2026-12-23T00:00:00Z"), /It works/);
@@ -964,4 +964,55 @@ test("a card whose bank gives no balance asks for it once, until someone has typ
   make([]).sameBalanceTyped("visa");
   assert.equal(asks([]), false, "typing the figure already there counts");
   assert.equal(asks([], { started_on: "2031-05-01" }), true, "but not for a later connection");
+});
+
+test("a pending purchase is shown beside the records it will join, and is never one of them", () => {
+  const p = (ref, over = {}) => ({ ref, date: "2031-03-09", name: "GREENLEAF MARKET 0042", merchant: "Greenleaf Market", amount: 25, category: "FOOD_AND_DRINK_GROCERIES", ...over });
+  const show = (chk, over = {}, card = []) => pendingRows({ rows: [], accounts, expenses: [], activity: [], today: "2031-03-12",
+    bankAccounts: [{ ...bankAccounts[0], connection_id: "c", pending: chk }, { ...bankAccounts[1], connection_id: "c", pending: card }], ...over });
+  assert.deepEqual(show([p("x")]), [{ pending: true, id: "pending:b-chk:x", connection_id: "c", description: "Greenleaf Market", occurred_at: "2031-03-09", account_id: "chk", payment_type: "debit", like: null, amount: 25, category: "Food" }]);
+  const kinds = show([p("pay", { amount: -900, category: "INCOME_WAGES" }), p("int", { amount: -2, category: "INCOME_INTEREST_EARNED" }), p("card", { amount: 60, category: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" }), p("back", { amount: -8 })]);
+  assert.deepEqual(kinds.map((r) => [r.id.split(":")[2], r.kind, r.amount]), [["pay", "income", 900], ["int", "income", 2], ["card", "transfer", 60], ["back", undefined, -8]], "each drawn as what it will be");
+  assert.equal(show([p("a", { amount: 60, category: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" })], {}, [p("b", { amount: -60, category: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" })]).length, 1, "both ends of one payment are one line");
+  assert.deepEqual(show([p("old", { date: "2031-02-18" }), p("new", { date: "2031-03-11" }), p("mid")]).map((r) => r.id.split(":")[2]), ["new", "mid"], "newest first, and not for ever");
+  // Typed in already: left out when it is certainly that one, said when it might be.
+  assert.deepEqual(show([p("x")], { expenses: [exp()] }), []);
+  assert.equal(show([p("x")], { expenses: [exp({ merchant: "lunch", description: "lunch" })] })[0].like, "lunch");
+  assert.equal(show([p("x", { amount: 31 })], { expenses: [exp()] })[0].like, "greenleaf", "a tip added since");
+  // Typed in, and already found to be a different, finished one.
+  const e = exp();
+  assert.equal(show([p("x")], { expenses: [e], rows: [row({ status: "matched", expense_id: e.id })] }).length, 1);
+  assert.deepEqual(show([p("x")], { accounts: [] }), [], "nothing from an account that is not matched up");
+  assert.deepEqual(show(undefined), []);
+});
+
+test("nothing that counts, saves or exports reads a pending purchase", () => {
+  const uses = [...APP.matchAll(/pendingBankRows\(\)/g)].map((m) => APP.slice(APP.lastIndexOf("\n", m.index) + 1, APP.indexOf("\n", m.index)).trim());
+  assert.equal(uses.length, 4);
+  for (const line of uses) assert.match(line, /^(renderExpenseList\(|const waiting = pendingBankRows\(\)\.filter\(\(r\) => r\.connection_id === c\.id\)\.length;)/, line);
+  for (const f of ["export", "wiki", "qaRecords", "qaReader", "budgets", "charts", "networth"]) assert.doesNotMatch(read(`app/${f}.js`), /pendingRows|\.pending\b/, f);
+  const el = { querySelectorAll: () => [] };
+  const draw = (rows) => { evaluate(slice(APP, "const fmt = (n) => {", "// Same numeric formatting as fmt()") + slice(APP, "function renderExpenseList(", "\n}\n") + "\n}\n", {
+    $: () => el, esc: (s) => String(s).replaceAll("<", "&lt;"), acctName: () => "Checking", ACTIVITY_LABEL: { transfer: "Transfer" }, NON_UNDOABLE_ACTIVITY_KINDS: new Set(), selectedTxnIds: new Set(), accountTypeLabel: String, tripName: () => "", originalAmountLabel: () => "",
+  }, ["renderExpenseList"]).renderExpenseList("list", rows, "", { selectable: true }); return el.innerHTML; };
+  const pend = { pending: true, id: "pending:b:x", description: "<b>Cafe", occurred_at: "2031-03-09", account_id: "chk", amount: 14, category: "Food", like: null };
+  const html = draw([pend]);
+  assert.match(html, /&lt;b>Cafe <span class="tag-pending">Pending<\/span>/);
+  assert.match(html, /<span class="amt amt-pending">-\$14\.00<\/span>/);
+  assert.match(html, /isn't in any total/);
+  assert.doesNotMatch(html, /data-undo-idx|data-sel-idx|amt-in/, "nothing to undo, tick or edit");
+  assert.match(draw([{ ...pend, like: "lunch" }]), /You may already have this as lunch/);
+  assert.doesNotMatch(draw([{ id: "e", description: "Cafe", occurred_at: "2031-03-09", amount: 14, category: "Food" }]), /ending/);
+  assert.match(slice(APP, "function renderExpenseList(", "\n}\n"), /if \(row\.kind \|\| row\.pending\) return;/);
+});
+
+test("the pending list is stored beside the account, and only that is new in 102", () => {
+  const sql = read("supabase/102_pending_purchases.sql"), before = read("supabase/100_connected_loans_and_totals.sql");
+  const body = (s) => s.slice(s.indexOf("create or replace function public.bank_sync_store(")).split("\n").map((l) => l.trim());
+  const now = body(sql), was = new Set(body(before)), kept = new Set(now);
+  assert.ok(now.filter((l) => !was.has(l)).every((l) => /pending|could not be read this time|been dropped, so|b\.connection_id = p_connection and/.test(l) || l === "update bank_accounts b"), now.filter((l) => !was.has(l)).join("\n"));
+  assert.ok([...was].filter((l) => !kept.has(l)).every((l) => /unread|pending_count|balance_dropped_at/.test(l)), [...was].filter((l) => !kept.has(l)).join("\n"));
+  assert.match(sql, /case when b\.left_out then '\[\]'/, "an account left out keeps nothing");
+  assert.match(sql, /not p_removed \? \(p ->> 'ref'\)/, "one that has gone through is not left behind when the list can't be read");
+  assert.doesNotMatch(sql.replace(/^--.*$/gm, ""), /security definer|insert into expenses|insert into account_activity/i);
 });

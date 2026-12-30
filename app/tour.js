@@ -79,7 +79,7 @@ export const TOUR_STEPS = {
       target: "banksCard",
       subtab: "logSubSpending",
       title: "Your connected accounts",
-      body: "The banks, cards, investments and loans the app reads for you. New purchases and deposits wait in a list, and nothing counts until you save it. Connect adds another.",
+      body: "The banks, cards, investments and loans the app reads for you. A purchase your bank hasn't finished with yet is marked Pending further down, and isn't counted. After that it waits in a list, and nothing counts until you save it. Connect adds another.",
       placement: "top",
     },
     {

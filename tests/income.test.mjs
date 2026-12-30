@@ -80,7 +80,7 @@ test("the Income tile on top of Log is what came in this month, the same as the 
   const els = {};
   const $ = (id) => (els[id] ||= { textContent: "", classList: { toggle(name, on) { els[id][name] = on; } }, insertAdjacentHTML() {} });
   const draw = (failed) => evaluate(slice(APP, "const LOG_ROWS = 100;", "$(\"moneyInReviewBtn\").onclick"), {
-    $, loadFailedOutright: () => failed, renderLoadError() {}, loadProblems: new Map(), bankAllowed: false, renderExpenseList() {},
+    $, loadFailedOutright: () => failed, renderLoadError() {}, loadProblems: new Map(), bankAllowed: false, pendingBankRows: () => [], renderExpenseList() {},
     loggedIncomeActivity: () => [...got("Acme pay", ["2031-03-07", "2031-03-21"], 1000.1), ...got("Acme pay", ["2031-02-21"], 900)],
     lastMonths: () => ["2031-02", "2031-03"], monthLabel: (m) => m, monthlyTotals, fmt: (n) => `$${n.toFixed(2)}`,
   }, ["renderMoneyIn"]).renderMoneyIn();
@@ -99,7 +99,7 @@ test("the Expense log is only purchases, newest first, and never says $0 for a l
   const $ = (id) => (els[id] ||= { textContent: "", more: "", insertAdjacentHTML(_, h) { this.more = h; } });
   const rows = Array.from({ length: 130 }, (_, i) => ({ id: `e${i}`, amount: i === 0 ? -5 : 2, occurred_at: i < 40 ? "2031-03-09" : "2031-02-09" }));
   const draw = (over) => evaluate(slice(APP, "const LOG_ROWS = 100;", "// ---- INCOME LOG"), {
-    $, loadFailedOutright: () => false, renderLoadError: (id) => failed.push(id), loadProblems: new Map(), loadExpenses() {}, allExpenses: rows, monthlyTotals,
+    $, loadFailedOutright: () => false, renderLoadError: (id) => failed.push(id), loadProblems: new Map(), loadExpenses() {}, pendingBankRows: () => [], allExpenses: rows, monthlyTotals,
     lastMonths: () => ["2031-02", "2031-03"], monthLabel: (m) => m, fmt: (n) => `$${n.toFixed(2)}`, renderExpenseList: (id, list, _m, options) => drawn.push([id, list.length, list[0].id, options]), ...over,
   }, ["renderExpenseLog"]).renderExpenseLog();
   draw();

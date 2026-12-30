@@ -30,6 +30,7 @@ function reset() {
     "/link/token/get": () => ({ link_sessions: [{ finished_at: "x", results: { item_add_results: [{ public_token: "public-1", institution: { name: "Made Up Bank" } }] } }] }),
     "/item/public_token/exchange": () => ({ access_token: ACCESS, item_id: "item-1" }),
     "/transactions/sync": () => ({ accounts: [], added: [], modified: [], removed: [], next_cursor: "c1", has_more: false, transactions_update_status: "HISTORICAL_UPDATE_COMPLETE" }),
+    "/transactions/get": plaidError("PRODUCT_NOT_READY"),
     "/accounts/get": () => ({ accounts: [] }),
     "/item/remove": () => ({}),
     "/investments/holdings/get": () => ({ accounts: [], holdings: [], securities: [] }),
@@ -181,7 +182,7 @@ test("a check reads every page, keeps only finished US dollar purchases, and say
   const stored = calls.find((c) => c.path.endsWith("bank_sync_store")).body;
   assert.equal(stored.p_from, null);
   assert.equal(stored.p_to, "c2");
-  assert.equal(stored.p_pending, 1);
+  assert.equal(stored.p_pending, null, "a pending list that could not be read is left as it was, and stops nothing else");
   assert.deepEqual(stored.p_changed, [{ bank_ref: "a", account: "acc", posted_on: "2031-03-04", bought_on: "2031-03-02", name: "SHOP 1", merchant: "Shop", amount: 14, category: "FOOD_AND_DRINK_COFFEE" }]);
   assert.deepEqual(stored.p_removed, ["z", "c"]);
   assert.deepEqual(stored.p_accounts, [{ bank_ref: "acc", name: "Card", mask: "1234", side: "debt", subtype: "credit card", currency: "USD", balance: 40, unread: null }]);
@@ -190,6 +191,38 @@ test("a check reads every page, keeps only finished US dollar purchases, and say
   plaid["/transactions/sync"] = (asked) => { assert.equal(asked.cursor, "c2"); return { accounts: [], added: [], modified: [], removed: [], next_cursor: "c3", has_more: false }; };
   await ask("sync", { id: row.id });
   assert.equal(calls.filter((c) => c.path.endsWith("bank_sync_store")).at(-1).body.p_from, "c2");
+});
+
+test("what is still pending is sent by name, apart from the finished ones", async () => {
+  reset();
+  const row = await connect();
+  const acct = (id, type) => ({ account_id: id, type, name: id, balances: { current: 1, iso_currency_code: "USD" } });
+  const tx = (id, over = {}) => ({ transaction_id: id, account_id: "chk", amount: 5, date: "2031-03-04", name: "SHOP", merchant_name: "Shop", pending: true, iso_currency_code: "USD", personal_finance_category: { detailed: "FOOD_AND_DRINK_COFFEE" }, ...over });
+  const all = [tx("p1"), tx("done", { pending: false }), tx("p2", { account_id: "card", date: "2031-03-06", name: "x".repeat(300), merchant_name: null, amount: -9 }),
+    tx("p3", { date: "2031-03-05" }), tx("eur", { iso_currency_code: "EUR" }), tx("zero", { amount: 0 }), tx("loan", { account_id: "car" })];
+  const asks = [];
+  plaid["/accounts/get"] = () => ({ accounts: [acct("chk", "depository"), acct("card", "credit"), acct("car", "loan"), acct("brk", "investment")] });
+  plaid["/transactions/sync"] = () => ({ accounts: [], added: [tx("p1"), tx("done", { pending: false })], modified: [], removed: [], next_cursor: "c", has_more: false });
+  // Two answers at a time, however many are asked for: every one has to be fetched.
+  plaid["/transactions/get"] = (b) => { asks.push(b); return { transactions: all.slice(b.options.offset, b.options.offset + 2), total_transactions: all.length }; };
+  await ask("sync", { id: row.id });
+  const { p_accounts, p_changed, p_pending } = stored();
+  const of = Object.fromEntries(p_accounts.map((a) => [a.bank_ref, a.pending]));
+  assert.deepEqual(of.chk, [{ ref: "p3", date: "2031-03-05", name: "SHOP", merchant: "Shop", amount: 5, category: "FOOD_AND_DRINK_COFFEE" }, { ref: "p1", date: "2031-03-04", name: "SHOP", merchant: "Shop", amount: 5, category: "FOOD_AND_DRINK_COFFEE" }]);
+  assert.deepEqual([of.card.length, of.card[0].name.length, of.card[0].amount], [1, 200, -9]);
+  assert.deepEqual([of.car, of.brk], [undefined, undefined], "a loan and an investment account have none");
+  assert.deepEqual(p_changed.map((c) => c.bank_ref), ["done"], "only a finished one can be saved");
+  assert.equal(p_pending, 4);
+  assert.deepEqual(asks.map((a) => a.options.offset), [0, 2, 4, 6]);
+  const days = (Date.parse(asks[0].end_date) - Date.parse(asks[0].start_date)) / 86400000;
+  assert.equal(days, 21);
+  // Nothing pending any more is an answer; a failure is not one.
+  plaid["/transactions/get"] = () => ({ transactions: [], total_transactions: 0 });
+  await ask("sync", { id: row.id });
+  assert.deepEqual([stored().p_accounts.find((a) => a.bank_ref === "chk").pending, stored().p_pending], [[], 0]);
+  plaid["/transactions/get"] = plaidError("INTERNAL_SERVER_ERROR", 500);
+  assert.equal((await ask("sync", { id: row.id })).body.state, "done");
+  assert.ok(!("pending" in stored().p_accounts.find((a) => a.bank_ref === "chk")));
 });
 
 test("every account the person shared is stored, used lately or not", async () => {

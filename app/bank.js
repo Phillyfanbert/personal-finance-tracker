@@ -243,6 +243,31 @@ export function sortBankRows({ rows, bankAccounts, accounts, expenses, activity,
   return out;
 }
 
+// ---- Pending: what the bank has not finished with -----------------------------
+// Shown among the purchases so they can be seen coming, and never counted: these
+// are not records, and nothing here can turn one into one. They go through the
+// same sorting as finished rows, so each lands in the list its final one will, and
+// one the person already typed in is left out. Shaped like a record to be drawn
+// beside them, with `pending` on it so nothing can take it for one.
+const PENDING_SHOWN_DAYS = 21; // a bank that has stopped being read can't take one back
+export function pendingRows({ rows, bankAccounts, today, ...rest }) {
+  const waiting = bankAccounts.flatMap((b) => (b.pending || [])
+    .filter((p) => p.date && Number(p.amount) && dayNumber(today) - dayNumber(p.date) <= PENDING_SHOWN_DAYS)
+    .map((p) => ({ id: `pending:${b.id}:${p.ref}`, bank_account_id: b.id, status: "new", posted_on: p.date, bought_on: p.date,
+      name: p.name, merchant: p.merchant, amount: p.amount, bank_category: p.category })));
+  if (!waiting.length) return [];
+  const own = new Set(waiting.map((r) => r.id));
+  return sortBankRows({ rows: [...rows, ...waiting], bankAccounts, ...rest }).fresh.filter((i) => own.has(i.id))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+    .map((i) => {
+      const income = i.kind === "income" || (i.kind === "interest" && i.side === "asset");
+      return { pending: true, id: i.id, connection_id: bankAccounts.find((b) => b.id === i.row.bank_account_id).connection_id,
+        description: i.name, occurred_at: i.date, account_id: i.account.id, payment_type: i.account.type, like: (i.match || i.maybe)?.label || null,
+        ...(i.kind === "spent" ? { amount: i.amount, category: i.category }
+          : income ? { kind: "income", amount: -i.amount } : { kind: i.kind === "moved" ? "transfer" : "owed_adjust", amount: Math.abs(i.amount) }) };
+    });
+}
+
 const sameRecord = (a, b) => (a.expense_id && a.expense_id === b.expense_id) || (a.activity_id && a.activity_id === b.activity_id && a.bank_account_id === b.bank_account_id);
 
 // What a history row did to one account, as money out of it (or onto a card):

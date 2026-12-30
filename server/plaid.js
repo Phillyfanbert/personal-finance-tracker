@@ -5,6 +5,8 @@
 //   startLink(env, { returnTo, key, pick, investOnly }) -> { url, session }
 //   finishLink(env, session)        -> { done: [{ key, ref, institution }], tried }
 //   fetchChanges(env, key, cursor)  -> { cursor, accounts, changed, removed, pending, ready, shared }
+//     (pending is how many, or null when that could not be read; the purchases
+//     themselves are on each account)
 //   forget(env, key)
 //
 // One sign-in covers every kind of account a company has: what is read from
@@ -155,7 +157,7 @@ export async function fetchChanges(env, key, cursor, justConnected = true) {
   // A first read waits a few minutes for all of it to be there. After that a
   // slow investment answer must not hold up the rest.
   if (!lists && !cursor && justConnected) return { ready: false };
-  let bought = { cursor, changed: [], removed: [], pending: 0, ready: true, accounts: [] };
+  let bought = { cursor, changed: [], removed: [], ready: true, accounts: [] };
   // Agreed to when an account was added, and only now asked for the first time:
   // a company can turn out not to offer it, which must not stop the rest.
   if (spends) {
@@ -165,13 +167,17 @@ export async function fetchChanges(env, key, cursor, justConnected = true) {
   const accounts = new Map((listed || []).map((a) => [a.account_id, a]));
   // Read last, so theirs is the newer balance.
   for (const a of bought.accounts) accounts.set(a.account_id, a);
+  // Asked for after the finished ones, so a purchase that goes through in between
+  // is missing from both for one check instead of being in both.
+  const pending = spends && !noPurchases && bought.ready ? await fetchPending(env, key) : null;
   const loans = new Set([...accounts.values()].filter(isLoan).map((a) => a.account_id));
   return {
-    cursor: bought.cursor, pending: bought.pending, removed: bought.removed, ready: bought.ready,
+    cursor: bought.cursor, pending: pending && pending.length, removed: bought.removed, ready: bought.ready,
     changed: bought.changed.filter((t) => !loans.has(t.account)),
     accounts: [...accounts.values()].map(account).filter(Boolean)
       .map((a) => (a.side === "invest" ? { ...a, holdings: onePerSecurity(lists?.get(a.bank_ref)), unread: refused ? why(refused) : null }
-        : { ...a, unread: loans.has(a.bank_ref) ? null : noPurchases })),
+        : { ...a, unread: loans.has(a.bank_ref) ? null : noPurchases,
+          ...(pending && !loans.has(a.bank_ref) && { pending: pending.filter((p) => p.account === a.bank_ref).slice(0, MOST_PENDING).map(({ account: _, ...p }) => p) }) })),
     // What the bank shares today, or null when that could not be read.
     shared: listed && listed.map((a) => a.account_id),
   };
@@ -192,7 +198,6 @@ async function readAll(env, key, start) {
   let status = null;
   const changed = new Map();
   const removed = new Set();
-  const pending = new Set();
   for (let page = 0; page < MAX_PAGES; page++) {
     const body = { access_token: key, count: 500 };
     if (cursor) body.cursor = cursor;
@@ -202,19 +207,43 @@ async function readAll(env, key, start) {
     for (const a of data.accounts || []) accounts.set(a.account_id, a);
     status = data.transactions_update_status || status;
     for (const t of [...(data.added || []), ...(data.modified || [])]) {
-      // Still being processed by the bank: the amount can change (a tip, a
-      // petrol hold) and it comes back under a new id once it is final.
-      if (t.pending) { pending.add(t.transaction_id); continue; }
+      if (t.pending) continue; // not final yet, see fetchPending()
       const row = transaction(t);
       if (row) changed.set(row.bank_ref, row);
     }
-    for (const t of data.removed || []) { removed.add(t.transaction_id); changed.delete(t.transaction_id); pending.delete(t.transaction_id); }
+    for (const t of data.removed || []) { removed.add(t.transaction_id); changed.delete(t.transaction_id); }
     cursor = data.next_cursor || cursor;
     if (!data.has_more) {
-      return { cursor, pending: pending.size, removed: [...removed], changed: [...changed.values()], accounts: [...accounts.values()], ready: status !== "NOT_READY" };
+      return { cursor, removed: [...removed], changed: [...changed.values()], accounts: [...accounts.values()], ready: status !== "NOT_READY" };
     }
   }
   throw new ProviderError("other", "TOO_MANY_PAGES");
+}
+
+// What the bank has not finished with, newest first, or null when that could not
+// be read, which must never hold up the finished ones. The amount can still change
+// (a tip, a petrol hold), it comes back under a new id once it is final, and some
+// never go through. Asked for whole each time rather than kept up from what
+// changed: the first is right by itself, and shows ones from before this existed.
+const PENDING_DAYS = 21; // Plaid says up to 14
+const MOST_PENDING = 100;
+async function fetchPending(env, key) {
+  const day = (ago) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
+  const found = [];
+  try {
+    for (let read = 0, page = 0; page < 10; page++) {
+      const data = await call(env, "/transactions/get", { access_token: key, start_date: day(PENDING_DAYS), end_date: day(0), options: { count: 500, offset: read } });
+      const got = data.transactions || [];
+      for (const t of got) if (t.pending) found.push(transaction(t));
+      read += got.length;
+      if (!got.length || read >= data.total_transactions) break;
+    }
+  } catch (err) {
+    console.error(`bank pending: ${err.code || "error"}`);
+    return null;
+  }
+  return found.filter((p) => p && p.amount).sort((a, b) => (a.bought_on < b.bought_on ? 1 : a.bought_on > b.bought_on ? -1 : 0))
+    .map((p) => ({ ref: p.bank_ref, account: p.account, date: p.bought_on, name: p.name?.slice(0, 200) ?? null, merchant: p.merchant?.slice(0, 200) ?? null, amount: p.amount, category: p.category }));
 }
 
 // Every account the person shared, with its balance now. The purchases name only
